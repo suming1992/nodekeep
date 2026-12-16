@@ -2,6 +2,10 @@
 // --update 须与被测构建的 VITE_NODEKEEP_UPDATE 一致（默认 disabled：面板零更新查询）；
 // 源码模式下会据此设置 VITE_NODEKEEP_UPDATE 再起 dev server。
 // Add --real <sing-box-1.12.14-binary> to run only the isolated null and single-rule cases.
+// 面板 /upgrade/ui 裁决：内核 external-ui-url 无法核实，前端一律不得写入 /upgrade/ui。
+// 每个用例都断言页面侧与 mock 服务端的 /upgrade/ui 写入为零、无重载（sessionStorage 载入计数恒为 1）；
+// 源码模式下另外直接调用 upgradeUIAPI / driver().system.upgradeUI / upgradeUI，断言全部拒绝。
+// 调试可用 M3_ONLY=<用例名,...> 只跑指定 Clash 用例（原生 sing-box 用例总会运行）。
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,6 +19,7 @@ import { launchChrome } from './lib/chrome.mjs'
 import { createClashM3Mock, createClashRules } from './lib/clash-m3-mock.mjs'
 import { findFreePort } from './lib/ports.mjs'
 import { withSingboxClash } from './lib/singbox-clash.mjs'
+import { createSingboxMockServer } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
 
 const {
@@ -62,17 +67,54 @@ const cases = [
     rules: oneRule,
     version: { version: 'v1.19.18', meta: true },
   })),
+  // Honk + 显示全部：具备面板版本查询，但 /upgrade/ui 同样阻断；开启旧自动升级偏好
+  {
+    name: 'honk-all',
+    mode: 'new',
+    auto: true,
+    displayAll: true,
+    rules: oneRule,
+    version: { version: 'honk 1.2.3' },
+  },
+  // sing-box Clash API：无面板查询能力，零查询；开启旧自动升级偏好
+  {
+    name: 'singbox-clash',
+    mode: 'new',
+    auto: true,
+    checks: false,
+    rules: oneRule,
+    version: singbox,
+  },
 ]
+const availableModes = ['new', 'auto', 'cached', 'manual']
+const blockedMessage = 'external-ui-url'
 
 // Installed before the app runs. Only the ephemeral test servers may receive requests.
-function install({ port, password = '', mode, appVersion, updateUrl }) {
+function install({
+  port,
+  port2,
+  password = '',
+  mode,
+  auto,
+  displayAll,
+  backendType = 'clash',
+  appVersion,
+  updateUrl,
+}) {
+  // 重载探测：同一标签页每次载入文档都会重跑本脚本
+  const loads = Number(sessionStorage.getItem('nk-loads') || 0) + 1
+  sessionStorage.setItem('nk-loads', String(loads))
+  if (loads > 1) {
+    window.audit = { reloaded: true, loads }
+    return
+  }
   localStorage.clear()
   // 面板更新缓存（IndexedDB）同源跨页面持久：先删库再让应用打开（IDB 按请求顺序排队），
   // 否则前一个 Mihomo 用例的查询结果会在 1 小时内被后续用例命中，updates 计数恒为 0（基线 dae5056 同样受影响）
   indexedDB.deleteDatabase('zashboard-cache')
   const backend = {
     uuid: 'test',
-    type: 'clash',
+    type: backendType,
     protocol: 'http',
     host: '127.0.0.1',
     port: String(port),
@@ -84,12 +126,15 @@ function install({ port, password = '', mode, appVersion, updateUrl }) {
   const dist = [{ name: 'dist.zip' }, { name: 'dist.zip.sha256' }]
   const newer = { tag_name: 'v999.0.0', assets: dist }
   const backends = [backend]
-  if (mode === 'stale') backends.push({ ...backend, uuid: 'next', label: 'Next' })
+  // 切换到不同端口的后端（第二个 mock）
+  if (mode === 'stale')
+    backends.push({ ...backend, uuid: 'next', label: 'Next', port: String(port2) })
   const seed = {
     'setup/api-list': JSON.stringify(backends),
     'setup/active-uuid': 'test',
     'config/language': 'en-US',
-    'config/auto-upgrade': String(!!mode && !['manual', 'new', 'cached'].includes(mode)),
+    'config/auto-upgrade': String(auto ?? (!!mode && !['manual', 'new', 'cached'].includes(mode))),
+    'config/display-all-features': String(!!displayAll),
     'config/auto-ip-check': 'false',
     'config/check-upgrade-core': 'false',
     'config/overview-card-order': JSON.stringify([{ card: 'ChartsCard', visible: true }]),
@@ -108,6 +153,7 @@ function install({ port, password = '', mode, appVersion, updateUrl }) {
     updates: 0,
     blocked: [],
     writes: [],
+    loads,
     rules: 0,
     providers: 0,
   })
@@ -118,14 +164,23 @@ function install({ port, password = '', mode, appVersion, updateUrl }) {
       if (el.innerText && !audit.toasts.includes(el.innerText)) audit.toasts.push(el.innerText)
     }
   }).observe(document, { subtree: true, childList: true, characterData: true })
-  const api = 'http://127.0.0.1:' + port
+  const apis = [port, port2].filter(Boolean).map((p) => 'http://127.0.0.1:' + p)
+  const api = apis[0]
   function allow(method, url) {
     const u = new URL(url, location.href)
-    if (method === 'GET' && [location.origin, api].includes(u.origin)) return u
-    if (method === 'WS' && [location.origin, api].includes(u.origin.replace('ws:', 'http:')))
+    if (method === 'GET' && [location.origin, ...apis].includes(u.origin)) return u
+    if (method === 'WS' && [location.origin, ...apis].includes(u.origin.replace('ws:', 'http:')))
       return u
+    // 原生 gRPC-Web 只允许 daemon.StartedService 方法
+    if (
+      backendType === 'singbox' &&
+      method === 'POST' &&
+      u.origin === api &&
+      u.pathname.startsWith('/daemon.StartedService/')
+    )
+      return u
+    // 其余任何写入（含 /upgrade/ui）都记录并拦截：不允许放行到 mock
     if (method !== 'GET') audit.writes.push(method + ' ' + u.pathname)
-    if (mode && method === 'POST' && u.origin === api && u.pathname === '/upgrade/ui') return u
     audit.blocked.push(method + ' ' + u.origin + u.pathname)
     throw Error('unexpected request')
   }
@@ -153,9 +208,9 @@ function install({ port, password = '', mode, appVersion, updateUrl }) {
   const open = XMLHttpRequest.prototype.open
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
     const u = allow(method, url)
-    if (u.origin === api && u.pathname === '/rules')
+    if (apis.includes(u.origin) && u.pathname === '/rules')
       this.addEventListener('loadend', () => audit.rules++)
-    if (u.origin === api && u.pathname === '/providers/rules')
+    if (apis.includes(u.origin) && u.pathname === '/providers/rules')
       this.addEventListener('loadend', () => audit.providers++)
     return open.call(this, method, url, ...rest)
   }
@@ -175,12 +230,38 @@ async function until(page, expression) {
   )
 }
 
-async function checkUpdate(page, mode) {
+// 源码模式：直接调用三层 /upgrade/ui 入口，必须全部拒绝（不发请求、不返回成功）
+async function directCalls(page) {
+  if (dist) return 'skipped(dist)'
+  const result = await page.evaluate(`(async()=>{
+    const api=await import('/src/api/clash.ts')
+    const d=await import('/src/assembly/driver/index.ts')
+    const v=await import('/src/assembly/version.ts')
+    const b=await import('/src/assembly/backend.ts')
+    const run=async(fn)=>{try{await fn();return 'resolved'}catch(e){return 'rejected:'+e.message}}
+    return {
+      api:await run(()=>api.upgradeUIAPI()),
+      driver:await run(()=>d.driver().system.upgradeUI()),
+      version:await run(()=>v.upgradeUI()),
+      can:b.can('dashboardUpgrade'),
+      kernel:v.kernelUIUpgrade.value,
+      reason:v.panelUpdateReason.value??null,
+    }
+  })()`)
+  for (const key of ['api', 'driver', 'version']) assert.match(result[key], /^rejected:/, key)
+  assert.match(result.api, new RegExp(blockedMessage))
+  assert.match(result.version, new RegExp(blockedMessage))
+  assert.equal(result.can, false)
+  return result
+}
+
+async function checkUpdate(page, scenario) {
+  const { mode, checks = true } = scenario
   await page.evaluate("location.hash='#/settings?section=generalSettings'")
   const upgrade = `document.querySelector('[id$=".upgradeDashboard"] button')`
   // 品牌链接必须精确指向 NodeKeep 目标仓库（同步原 M3 设置链接断言，不削弱覆盖，不接受上游链接）
   const repoLink = `a[href="https://github.com/${BRAND.repo}"]`
-  await until(page, `!!${upgrade} && !!document.querySelector('.indicator ${repoLink}')`)
+  await until(page, `!!document.querySelector('.indicator ${repoLink}')`)
   const indicator = await page.evaluate(
     `!!document.querySelector('.indicator:has(${repoLink}) .indicator-item')`,
   )
@@ -190,7 +271,7 @@ async function checkUpdate(page, mode) {
     ),
     0,
   )
-  const available = updateEnabled && ['new', 'auto', 'cached', 'manual'].includes(mode)
+  const available = updateEnabled && checks && availableModes.includes(mode)
   assert.equal(indicator, available)
   if (!dist)
     assert.equal(
@@ -199,21 +280,27 @@ async function checkUpdate(page, mode) {
       ),
       available,
     )
-  if (mode === 'manual') {
+  // 面板升级按钮（如仍存在）：点击也不得产生写入、成功提示或重载
+  const button = await page.evaluate('!!' + upgrade)
+  if (button) {
     await page.evaluate(upgrade + '.click()')
-    await until(page, "window.audit.toasts.some(t=>t.includes('UI upgrade failed'))")
+    await sleep(1500)
   }
+  const direct = await directCalls(page)
+  await sleep(300)
   const audit = await page.evaluate('window.audit')
-  console.log(JSON.stringify({ mode, indicator, ...audit }))
+  const loads = await page.evaluate("Number(sessionStorage.getItem('nk-loads'))")
+  console.log(JSON.stringify({ mode, indicator, button, direct, loads, ...audit }))
+  assert.equal(loads, 1, '不得重载')
   assert.deepEqual(audit.errors, [])
   assert.deepEqual(audit.unhandled, [])
   assert.deepEqual(audit.blocked, [])
-  // 只有用户手动点击才会 POST /upgrade/ui；自动升级永不触发（内核下载目标不可确认）
-  assert.deepEqual(audit.writes, mode === 'manual' ? ['POST /upgrade/ui'] : [])
+  assert.deepEqual(audit.writes, [])
+  if (button) assert.match(audit.toasts.join(' '), new RegExp(blockedMessage))
 }
 
 async function check(browser, url, scenario, endpoint) {
-  const { name, version, hidden, invalid, status, rules, mode } = scenario
+  const { name, version, hidden, invalid, status, rules, mode, checks = true } = scenario
   const page = await browser.newPage(viewport)
   try {
     await page.call('Page.addScriptToEvaluateOnNewDocument', {
@@ -221,20 +308,29 @@ async function check(browser, url, scenario, endpoint) {
         '(' +
         install.toString() +
         ')(' +
-        JSON.stringify({ ...endpoint, mode, appVersion: pkg.version, updateUrl }) +
+        JSON.stringify({
+          ...endpoint,
+          mode,
+          auto: scenario.auto,
+          displayAll: scenario.displayAll,
+          appVersion: pkg.version,
+          updateUrl,
+        }) +
         ')',
     })
     await page.goto(url + '/#/proxies')
     const proxy = `location.hash==='#/proxies' && document.querySelector('[data-group-name="ClashGroup"]') && document.body.innerText.includes('Node-A')`
     await until(page, proxy + ' && window.audit.rules>0 && window.audit.providers>0')
-    if (mode === 'stale' && updateEnabled) {
-      await until(page, '!!window.releaseUpdate')
+    if (mode === 'stale') {
+      // 旧会话的查询挂起时切到不同端口的后端，再放行旧响应：不得跨会话提示、不得重载
+      if (updateEnabled) await until(page, '!!window.releaseUpdate')
       await page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'n'}))")
       await until(
         page,
         proxy + " && localStorage.getItem('setup/active-uuid')==='next' && window.audit.rules>=2",
       )
-      await page.evaluate('window.releaseUpdate()')
+      if (updateEnabled) await page.evaluate('window.releaseUpdate()')
+      await sleep(1000)
     }
     if (invalid) await until(page, 'window.audit.toasts.length>0')
     // Wait for the first /rules and /providers/rules results to reach the nav.
@@ -277,9 +373,9 @@ async function check(browser, url, scenario, endpoint) {
     if (version) {
       assert.ok(nav && result.route === '#/rules' && result.search)
       if (mode) {
-        assert.equal(result.updates, updateEnabled && mode !== 'cached' ? 1 : 0)
+        assert.equal(result.updates, updateEnabled && checks && mode !== 'cached' ? 1 : 0)
         assert.ok(result.payload && result.cards === 1)
-        await checkUpdate(page, mode)
+        await checkUpdate(page, scenario)
       }
     } else {
       const available = !hidden && !invalid
@@ -316,23 +412,69 @@ async function run(browser, url, scenario) {
   const { version = singbox, status = 200, rules } = scenario
   const execute = (endpoint) => check(browser, url, scenario, endpoint)
   if (real) return withSingboxClash(real, !!rules?.length, execute)
-  const mock = await createClashM3Mock({
+  const options = {
     version,
     rulesStatus: status,
-    upgradeUIStatus: scenario.mode === 'manual' ? 503 : 200,
     ruleProviders: { test: { name: 'test-provider' } },
-  })
+  }
+  const mock = await createClashM3Mock(options)
+  const mock2 = scenario.mode === 'stale' ? await createClashM3Mock(options) : undefined
   try {
     // undefined omits the JSON field, unlike explicit null.
     mock.state.rules = rules
-    await execute({ port: mock.port })
-    const writes = []
-    if (scenario.mode === 'manual') writes.push(['/upgrade/ui', 503])
-    assert.deepEqual(
-      mock.state.writes.map((r) => [r.path, r.status]),
-      writes,
-    )
+    if (mock2) mock2.state.rules = rules
+    await execute({ port: mock.port, port2: mock2?.port })
+    // 服务端侧：两个后端都不得收到任何写入（含 /upgrade/ui）
+    assert.deepEqual(mock.state.writes, [])
+    if (mock2) {
+      assert.deepEqual(mock2.state.writes, [])
+      assert.ok(
+        mock2.state.requests.some((r) => r.path === '/version'),
+        '应已切到第二个后端',
+      )
+    }
   } finally {
+    await mock.close()
+    await mock2?.close()
+  }
+}
+
+// 原生 sing-box（gRPC-Web）：无面板升级与查询能力，零查询、零 /upgrade/ui
+async function runNativeSingbox(browser, url) {
+  const mock = await createSingboxMockServer({ authToken: 'native-secret' })
+  const page = await browser.newPage(viewport)
+  try {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source:
+        '(' +
+        install.toString() +
+        ')(' +
+        JSON.stringify({
+          port: mock.port,
+          password: 'native-secret',
+          mode: 'new',
+          auto: true,
+          backendType: 'singbox',
+          appVersion: pkg.version,
+          updateUrl,
+        }) +
+        ')',
+    })
+    await page.goto(url + '/#/proxies')
+    await until(page, `!!document.querySelector('[data-group-name="Proxy"]')`)
+    await sleep(800)
+    const updates = await page.evaluate('window.audit.updates')
+    console.log(JSON.stringify({ name: 'singbox-native', updates }))
+    assert.equal(updates, 0, '原生 sing-box 不得查询面板版本')
+    await checkUpdate(page, { mode: 'new', checks: false })
+    const paths = mock.state.requests.map((r) => r.path)
+    assert.ok(
+      paths.every((p) => typeof p === 'string' && !p.includes('/upgrade')),
+      paths.join(','),
+    )
+    assert.ok(mock.state.getVersionRequests.length > 0, '应经原生 GetVersion 探测')
+  } finally {
+    await page.close()
     await mock.close()
   }
 }
@@ -372,10 +514,19 @@ try {
   console.log(dist || 'source', viewport, real ? 'sing-box' : 'local mock', 'update=' + update)
   for (const scenario of cases) {
     if (real && !['null', 'single'].includes(scenario.name)) continue
+    if (process.env.M3_ONLY && !process.env.M3_ONLY.split(',').includes(scenario.name)) continue
     try {
       await run(browser, app.url, scenario)
     } catch (error) {
       console.error(scenario.name, error)
+      process.exitCode = 1
+    }
+  }
+  if (!real) {
+    try {
+      await runNativeSingbox(browser, app.url)
+    } catch (error) {
+      console.error('singbox-native', error)
       process.exitCode = 1
     }
   }
