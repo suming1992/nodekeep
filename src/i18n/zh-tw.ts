@@ -135,7 +135,6 @@ const zhTW: LANG_MESSAGE = {
   expire: '到期時間',
   noExpire: '不限時',
   updated: '更新於',
-  upgradeDashboard: '升級面板',
   reloadConfigs: '重載配置',
   updateConfigs: '更新配置',
   updateConfigsSuccess: '配置更新成功',
@@ -202,8 +201,12 @@ const zhTW: LANG_MESSAGE = {
   restartCoreConfirm: '確定要重啟核心嗎？代理服務將短暫中斷，現有連接會被斷開。',
   checkCoreUpgrade: '檢查核心升級',
   autoUpgradeDashboard: '面板更新',
-  dashboardManualUpdateOnly: '僅檢查自有 Release，需手動更新',
-  dashboardUpdateCheckDisabled: '預設不檢查更新，請前往 Releases 手動更新',
+  dashboardManualUpdateOnly:
+    '僅檢查 NodeKeep 自有 Releases 是否有新版，不自動執行升級。請手動下載發佈包並替換靜態檔案（目標 Releases 位址以倉庫遷移上線後為準）。',
+  dashboardUpdateCheckDisabled:
+    '預設不檢查更新，面板也不會觸發核心升級。請自行下載 NodeKeep 發佈包並替換靜態檔案（目標 Releases 位址以倉庫遷移上線後為準）。',
+  dashboardMihomoExternalUiUrlNote:
+    'Mihomo 說明：核心拉取的面板來源由核心設定中的 external-ui-url 決定，本介面不會代改核心設定。',
   viewReleases: '查看發佈',
   autoUpgradeCore: '自動升級核心',
   secondaryPath: '二級路徑',
