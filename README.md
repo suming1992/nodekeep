@@ -22,7 +22,7 @@ No hosted instance is published for this fork (`suming1992/zashboard`). Download
 
 Release assets for this fork are published on [GitHub Releases](https://github.com/suming1992/zashboard/releases/latest):
 
-- [dist.zip](https://github.com/suming1992/zashboard/releases/latest/download/dist.zip) – Full static build with all bundled fonts. Extract it and serve the `dist/` directory as a static site (relative asset paths support subpath hosting).
+- [dist.zip](https://github.com/suming1992/zashboard/releases/latest/download/dist.zip) – Full static build with all bundled fonts. Extract it and serve the `dist/` directory as a static site (relative asset paths support subpath hosting). The archive also includes the repository `LICENSE` (`dist/LICENSE`) and `THIRD_PARTY_NOTICES.md`.
 
 > [!NOTE]
 > This fork keeps **both** Mihomo (Clash API) and **sing-box** support: sing-box Clash API backends plus the native gRPC-Web API service (`daemon.StartedService`, sing-box 1.14+). The upstream notice that sing-box support was removed does not apply to this fork.
@@ -63,6 +63,8 @@ docker run -d -p 80:80 zashboard-m3
 5. 面板的更新按钮和自动更新功能需要正确的配置核心的ui下载路径 ([mihomo](https://wiki.metacubex.one/config/general/#_9)), 否则可能会在点击更新后更新为核心默认面板
 
 ## URL params format
+
+> Avoid sharing or committing URLs that contain a real backend secret; enter the secret in the settings UI where possible.
 
 #### basic example
 
