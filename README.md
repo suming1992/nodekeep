@@ -6,23 +6,24 @@
 
 <p align="center"><strong>Multi-core proxy dashboard for Mihomo and sing-box</strong></p>
 
+<p align="center"><strong>Latest stable release: <a href="https://github.com/suming1992/nodekeep/releases/latest/download/dist.zip">Download dist.zip</a></strong> | <a href="https://github.com/suming1992/nodekeep/releases/latest">GitHub Releases</a> | <a href="https://github.com/suming1992/nodekeep/releases/latest/download/dist.zip.sha256">SHA-256</a> | <a href="https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt">Build info</a></p>
+
 NodeKeep is a modern web dashboard for **Mihomo** and **sing-box**, offering proxy groups, rules, connections, logs, and settings in a clean, self-hostable static UI. NodeKeep is the renamed continuation of the zashboard fork by Zephyruso (MIT): NodeKeep is the only product name, while existing UI translations, storage keys, import/export formats, and legacy compatibility paths are preserved.
 
 - **Mihomo**: connect through the Clash API.
 - **sing-box**: use either the **sing-box Clash API** or the **native gRPC-Web API** (sing-box 1.14+, `daemon.StartedService`).
 - The backend form also offers a `dae` backend type. Only static GitHub Release packages are published; there is **no hosted site, GitHub Pages deployment, or container image**.
 
-Only the existing NodeKeep logo is embedded in this README; no screenshot images are embedded or added.
-
 ## Quick Start
 
-1. Download the latest stable release from [GitHub Releases](https://github.com/suming1992/nodekeep/releases/latest): `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`.
-2. Verify `dist.zip` with `sha256sum dist.zip` (Linux/macOS) or `Get-FileHash .\dist.zip -Algorithm SHA256` (PowerShell), then compare the result with the single-line `dist.zip.sha256` and the fields in `dist-build-info.txt`.
-3. Extract `dist.zip` and serve the extracted `dist/` directory over HTTP (root or subpath). Open the served URL in a supported browser (Chrome 111+, Firefox 128+, Safari 16.4+). Do not open it through `file://`.
-4. Open **Settings -> Backends** and add your backend. Choose **`Clash API`** for Mihomo or the sing-box Clash API, or **`sing-box gRPC`** for the native sing-box gRPC-Web API (sing-box 1.14+). Enter the non-empty API secret in the password field; never put real secrets in URLs or bookmarks.
-5. Updates are manual: download and verify the new `dist.zip` from GitHub Releases, then replace or re-serve `dist/`. The official 3.32.0 build enables a query-only update indicator that checks only this repository's Releases; NodeKeep never auto-upgrades, never triggers kernel UI upgrades (`/upgrade/ui`), and never falls back to upstream releases.
+1. Download `dist.zip` from the direct link at the top of this page (or from [GitHub Releases](https://github.com/suming1992/nodekeep/releases/latest)), together with the matching `dist.zip.sha256` and `dist-build-info.txt`.
+2. Verify `dist.zip`: macOS `shasum -a 256 dist.zip`; Linux `sha256sum dist.zip`; Windows PowerShell `Get-FileHash .\dist.zip -Algorithm SHA256`. Compare the result with the single-line `dist.zip.sha256` and the fields in `dist-build-info.txt` (see [Download and Verification](#download-and-verification) for the current checksum table and build-info fields).
+3. Extract `dist.zip` and serve the extracted `dist/` directory over HTTP (root or subpath). Do not open it through `file://`; use a supported browser (Chrome 111+, Firefox 128+, Safari 16.4+).
+4. On first visit with no saved backend, NodeKeep shows the **Setup** form. Choose **Backend type** (`Clash API` for Mihomo or the sing-box Clash API, or `sing-box gRPC` for the native sing-box gRPC-Web API on sing-box 1.14+), set **Protocol**, **Host**, **Port**, optional **Secondary path** and **Label**, enter a non-empty secret in **Password**, and click **Submit**. Never put real secrets in URLs or bookmarks.
+5. To add or manage backends later, open the backend selector menu from the Proxies toolbar or **Settings -> Backend** and choose **Manage backends** (or **Add backend** when no backend is saved). In the backend manager, click **Add backend** to create another backend, use the pencil icon (**Edit backend**) to edit an entry, or the trash icon to delete one. The **Setup** page also shows **Manage backends** once a backend is saved.
+6. Updates are manual: download and verify the new `dist.zip` from GitHub Releases, then replace or re-serve `dist/`. The official 3.32.0 build enables a query-only own-Releases update indicator; NodeKeep never auto-upgrades, never triggers kernel UI upgrades (`/upgrade/ui`), and never falls back to upstream releases.
 
-## Download and Verify (Stable Release)
+## Download and Verification
 
 - Latest stable release: **[GitHub Releases / Latest](https://github.com/suming1992/nodekeep/releases/latest)**
 - Current stable release **v3.32.0**: [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.0)
@@ -39,14 +40,21 @@ Only the existing NodeKeep logo is embedded in this README; no screenshot images
 Verification commands:
 
 ```powershell
-# PowerShell
+# PowerShell (Windows)
 Get-FileHash .\dist.zip -Algorithm SHA256
 Get-Content .\dist.zip.sha256
 Get-Content .\dist-build-info.txt
 ```
 
 ```bash
-# Linux / macOS
+# macOS
+shasum -a 256 dist.zip
+cat dist.zip.sha256
+cat dist-build-info.txt
+```
+
+```bash
+# Linux
 sha256sum dist.zip
 cat dist.zip.sha256
 cat dist-build-info.txt
@@ -54,20 +62,15 @@ cat dist-build-info.txt
 
 - `dist.zip.sha256` must contain exactly one line `<64 lowercase hex chars>  dist.zip`, matching the actual SHA-256 of `dist.zip`.
 - `dist-build-info.txt` is bound to that release package: verify `package_name=nodekeep`, `version`, `checkout_head`/`short_sha`, `dist_file_count`, `license_sha256`, `third_party_notices_sha256`, `dist_manifest_sha256`, `dist_zip_sha256`, and `distributable=true`. For v3.32.0: 324 files, `checkout_head=1f1c7057bbbfd67cf32c668e0ccba66d0c6f0cf8`, `distributable=true`.
+- Serve `dist/` with any static HTTP server; root and subpath hosting both work with relative asset paths. Never open HTML directly through `file://`.
+- API secrets stay in local browser storage when entered in the **Password** field; never put real secrets in URLs, shared configurations, or bookmarks.
 - After extraction, verify `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` inside the package.
-
-## Deploy and Open
-
-1. Download and verify `dist.zip`, then extract it to get the `dist/` directory.
-2. Serve `dist/` with any static HTTP server. Both root and subpath hosting work because assets use relative paths. Do not open the HTML directly via `file://`.
-3. Open the served URL, go to **Settings -> Backends**, and add your core API endpoint.
-4. Enter API secrets only in the Settings password/secret field so they stay in local browser storage. **Never put real secrets in URLs, shared configurations, or bookmarks.**
-
-`nodekeep.net` is not live yet. To expose NodeKeep on a network, serve the static files yourself behind a trusted reverse proxy/HTTPS service.
 
 ## Connect a Backend (Actual UI Options)
 
-In **Settings -> Backends**, the **Backend type** control offers `Clash API`, `sing-box gRPC`, and `dae`. The form fields are protocol (`HTTP` or `HTTPS`), host, port, optional secondary path, label, and password. The three supported core paths are:
+On first visit with no saved backend, NodeKeep shows the **Setup** form. After a backend is saved, open the backend selector menu from the Proxies toolbar or **Settings -> Backend** and choose **Manage backends** or **Add backend**; in the backend manager, click **Add backend**, use the pencil icon (**Edit backend**) to edit a backend, or use the trash icon to remove it. **Settings -> Backend** (**Backend settings**) shows the current backend and core operations.
+
+The **Backend type** control offers `Clash API`, `sing-box gRPC`, and `dae`. The form fields are **Protocol** (`HTTP` or `HTTPS`), **Host**, **Port**, optional **Secondary path**, **Label**, and **Password**. The three supported core paths are:
 
 | Access path | Backend type | UI hint | Loopback example (host:port) | Password field |
 | --- | --- | --- | --- | --- |
@@ -76,7 +79,7 @@ In **Settings -> Backends**, the **Backend type** control offers `Clash API`, `s
 | sing-box (native gRPC-Web API) | `sing-box gRPC` | Native sing-box gRPC-Web API (supports optional path and secret) | `127.0.0.1:18080` (HTTP; use your actual `api` service port) | `<your-api-secret>` |
 
 - Examples bind to loopback (`127.0.0.1`) and use the non-empty secret placeholder `<your-api-secret>`. Use your own host, port, protocol, and a non-empty secret; do not expose an unauthenticated API to untrusted networks.
-- Set `secondaryPath` only when the core or reverse proxy actually uses a path prefix.
+- Set `Secondary path` only when the core or reverse proxy actually uses a path prefix.
 - The `dae` backend type keeps its own authentication mode and is not detailed here.
 
 ### Mihomo (Clash API)
@@ -90,7 +93,7 @@ external-ui: ui
 external-ui-url: https://github.com/suming1992/nodekeep/releases/latest/download/dist.zip
 ```
 
-In NodeKeep **Settings -> Backends**, select **`Clash API`**, protocol `HTTP`, host `127.0.0.1`, port `9090`, and enter the same non-empty secret (`<your-api-secret>` placeholder). If your Mihomo build cannot install the Release asset directly from `external-ui-url`, place the extracted `dist/` in the core UI directory or serve it statically and point the core UI path there. Do not commit or share a real secret.
+On the **Setup** form (or in the **Add backend** / **Edit backend** dialog), select **`Clash API`**, protocol `HTTP`, host `127.0.0.1`, port `9090`, and enter the same non-empty secret (`<your-api-secret>` placeholder). If your Mihomo build cannot install the Release asset directly from `external-ui-url`, place the extracted `dist/` in the core UI directory or serve it statically and point the core UI path there. Do not commit or share a real secret.
 
 ### sing-box (Clash API)
 
@@ -107,7 +110,7 @@ Enable the Clash API in your sing-box configuration (loopback listener with a no
 }
 ```
 
-In NodeKeep **Settings -> Backends**, select **`Clash API`** (the Clash API compatibility entry point, **not** `sing-box gRPC`), protocol `HTTP`, host `127.0.0.1`, port matching `external_controller` (example `9090`), and password `<your-api-secret>`. The header should identify the backend as sing-box; this path uses the Clash API compatibility interface.
+On the **Setup** form (or in the **Add backend** / **Edit backend** dialog), select **`Clash API`** (the Clash API compatibility entry point, **not** `sing-box gRPC`), protocol `HTTP`, host `127.0.0.1`, port matching `external_controller` (example `9090`), and password `<your-api-secret>`. The header should identify the backend as sing-box; this path uses the Clash API compatibility interface.
 
 ### sing-box Native gRPC-Web API (sing-box 1.14+)
 
@@ -128,7 +131,7 @@ Enable an `api` service in sing-box 1.14+ (loopback listener, non-empty placehol
 }
 ```
 
-In NodeKeep **Settings -> Backends**, select **`sing-box gRPC`**, protocol `HTTP`, host `127.0.0.1`, port `18080` (use your actual `listen_port`), and password `<your-api-secret>`. Fill the optional secondary path only if the core is configured with a path prefix. After connecting, the UI displays `API v4` or the matching native API version.
+On the **Setup** form (or in the **Add backend** / **Edit backend** dialog), select **`sing-box gRPC`**, protocol `HTTP`, host `127.0.0.1`, port `18080` (use your actual `listen_port`), and password `<your-api-secret>`. Fill the optional **Secondary path** only if the core is configured with a path prefix. After connecting, the UI displays `API v4` or the matching native API version.
 
 Keep `listen` on loopback, use a non-empty random secret, and restrict `access_control_allow_origin` to the actual dashboard origin. Never expose the API to untrusted networks. If the dashboard is served over HTTPS while the core only listens on HTTP loopback, configure TLS or local HTTP access according to your browser's mixed-content/private-network policy.
 
@@ -143,14 +146,15 @@ Keep `listen` on loopback, use a non-empty random secret, and restrict `access_c
 
 NodeKeep 3.32.0 is the renamed continuation of the zashboard fork. The repository was renamed in place from `suming1992/zashboard` to `suming1992/nodekeep` (repository ID and history preserved; old links normally redirect to the new repository; historical tags and Releases are kept for audit).
 
-- Saved backends, settings, storage keys, import/export formats, and legacy paths remain compatible. If you reused an old site origin, refresh and confirm the Service Worker/PWA precache switched to the NodeKeep build; clear site data or the old Service Worker if old branding or icons remain.
+- **Back up first**: Before changing your deployment or clearing anything, back up your settings (export them if available or save the relevant browser storage) and record each backend's connection details (backend type, protocol, host, port, secondary path, password/secret) separately in a secure place. **Do not clear site data directly**: clearing browser site data or Service Worker storage can delete saved settings and backends.
+- Saved backends, settings, storage keys, import/export formats, and legacy paths remain compatible. If you reused an old site origin, refresh and confirm the Service Worker/PWA precache switched to the NodeKeep build; if old branding or icons remain after your backup, clear the old Service Worker/site data, reload, and restore or re-enter your saved settings and backends from the backup.
 - Update old `external-ui-url` values or bookmarks from the previous repository name to the NodeKeep Release page or verified asset URLs.
 - Keep the previous verified `dist/` or `dist.zip` for rollback. Verify rollback files against that older version's own manifest and checksums (file counts and hashes are version-specific). Do not retag/move old tags or reuse the 3.32.0 checksums for another version.
 - Full old-link mapping, compatibility boundaries, and rollback steps: [docs/migration-plan.md](docs/migration-plan.md).
 
 ## Common Parameters (Legacy URL Query Compatibility)
 
-> Do not share or bookmark URLs containing real backend secrets. Prefer entering secrets in the Settings page. The URL parameters below exist only for legacy reuse and integration compatibility.
+> Do not share or bookmark URLs containing real backend secrets. Prefer entering secrets in the **Setup** form or backend manager. The URL parameters below exist only for legacy reuse and integration compatibility.
 
 Secret-free example on loopback (do not put a real secret in a shared URL): `http://127.0.0.1:9090/#/setup?hostname=127.0.0.1&port=9090`
 
@@ -160,7 +164,7 @@ Secret-free example on loopback (do not put a real secret in a shared URL): `htt
 | `hostname` | Backend host (IP or domain); loopback example `127.0.0.1`. |
 | `port` | Backend port; example `9090` (Clash API) or `18080` (sing-box native API). |
 | `secondaryPath` | Optional secondary path prefix; empty by default. |
-| `secret` | Legacy password parameter; for real use, enter a non-empty secret in Settings instead of passing it in a URL. |
+| `secret` | Legacy password parameter; for real use, enter a non-empty secret in the **Password** field instead of passing it in a URL. |
 | `type` | Backend type: `clash` (default; Clash API for Mihomo and sing-box Clash API), `singbox` or `singbox-grpc` (native sing-box gRPC-Web API), `dae`. |
 | `label` | Optional backend display label. |
 | `disableUpgradeCore` | Set to `1` (or legacy value `core`) to hide the core upgrade entry. |
@@ -171,7 +175,7 @@ Secret-free example on loopback (do not put a real secret in a shared URL): `htt
 
 When no backend is saved and the URL does not provide `hostname`, NodeKeep tries to connect to the Clash API at the current page origin (same protocol, host, and port). URL `protocol` and `port` do not change that address; other parameters (`secondaryPath`, `label`, `type`, `disableUpgradeCore`, `disableTunMode`) still apply and are saved with the detected backend.
 
-If same-origin probing fails, the legacy loopback fallback probe to `http://127.0.0.1:9090` without a secret is kept only for backward compatibility. For real deployments, configure a non-empty secret and enter it in Settings so an unauthenticated API is not exposed. Editing or submitting the form during detection cancels automatic connection; saved backends and explicit URL backend parameters are not overridden by auto-detection.
+If same-origin probing fails, the legacy loopback fallback probe to `http://127.0.0.1:9090` without a secret is kept only for backward compatibility. For real deployments, configure a non-empty secret and enter it in the **Setup** form or backend manager so an unauthenticated API is not exposed. Editing or submitting the form during detection cancels automatic connection; saved backends and explicit URL backend parameters are not overridden by auto-detection.
 
 ## Browser and Deployment Requirements
 
