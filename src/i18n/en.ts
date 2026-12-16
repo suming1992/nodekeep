@@ -1,5 +1,4 @@
 const en = {
-  brandLocalName: '',
   setup: 'Setup',
   overview: 'Overview',
   proxies: 'Proxies',

@@ -1,7 +1,6 @@
 import type { LANG_MESSAGE } from './en'
 
 const zhTW: LANG_MESSAGE = {
-  brandLocalName: '節點管家',
   setup: '配置',
   overview: '概覽',
   proxies: '代理',

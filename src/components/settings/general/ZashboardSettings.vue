@@ -23,12 +23,6 @@
             class="inline-flex flex-wrap items-baseline gap-x-1.5 text-lg leading-tight font-semibold"
           >
             <span>{{ BRAND.name }}</span>
-            <span
-              v-if="localizedBrandName"
-              class="text-base-content/70 text-xs font-medium"
-            >
-              {{ localizedBrandName }}
-            </span>
             <span class="text-sm font-normal opacity-50">
               {{ zashboardVersion }}
               <span
@@ -63,21 +57,11 @@
 <script setup lang="ts">
 import { isUIUpdateAvailable, zashboardVersion } from '@/assembly/version'
 import { BRAND } from '@/config/brand'
-import { LANG } from '@/constant'
-import { language } from '@/store/settings'
-import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import GeneralSettings from './GeneralSettings.vue'
 import StyleSettings from './StyleSettings.vue'
 
-const { t } = useI18n()
 const commitId = __COMMIT_ID__
 const brandIconUrl = `${import.meta.env.BASE_URL}icon.svg`
 const repoUrl = `https://github.com/${BRAND.repo}`
 const homepageHost = new URL(BRAND.homepage).host
-const localizedBrandName = computed(() => {
-  if (language.value === LANG.ZH_CN) return BRAND.nameZh
-  if (language.value === LANG.ZH_TW) return t('brandLocalName')
-  return ''
-})
 </script>

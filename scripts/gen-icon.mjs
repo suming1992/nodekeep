@@ -1,9 +1,8 @@
 /*
- * 生成 public/ 下的全套 NodeKeep 品牌图标：原创极简 N 与节点连线。
+ * 生成 public/ 下的全套 NodeKeep 原创品牌图标：盾构菱枢（双护翼六边形 + 中心守护菱核）。
  *
  *   pnpm gen:icon
  *
- * 品牌配色：极光青 #14B8A6、蓝 #3B82F6、深底 #0B1120。
  * 三条产物分支：
  *   - favicon / pwa    带圆角底板，直接照原样显示；
  *   - apple-touch      满幅出血深底，iOS 自带圆角遮罩，避免裁切露白边；
@@ -24,39 +23,38 @@ const THEMES = {
   light: {
     plate: '#FFFFFF',
     plateBorder: '#E2E8F0',
-    glowStart: '#14B8A6',
-    glowEnd: '#3B82F6',
-    glowOpacity: '0.07',
-    strokeStart: '#14B8A6',
-    strokeEnd: '#3B82F6',
-    leftNode: '#14B8A6',
-    rightNode: '#3B82F6',
-    nodeCore: '#FFFFFF',
+    glowA: '#6366F1',
+    glowB: '#A855F7',
+    glowOpacity: '0.06',
+    upperStart: '#4F46E5',
+    upperEnd: '#6366F1',
+    lowerStart: '#7C3AED',
+    lowerEnd: '#9333EA',
+    coreStart: '#312E81',
+    coreEnd: '#1E1B4B',
   },
   dark: {
-    plate: '#0B1120',
-    plateBorder: '#1E293B',
-    glowStart: '#14B8A6',
-    glowEnd: '#3B82F6',
-    glowOpacity: '0.16',
-    strokeStart: '#14B8A6',
-    strokeEnd: '#3B82F6',
-    leftNode: '#14B8A6',
-    rightNode: '#3B82F6',
-    nodeCore: '#0B1120',
+    plate: '#11131A',
+    plateBorder: '#252A3D',
+    glowA: '#6366F1',
+    glowB: '#A855F7',
+    glowOpacity: '0.18',
+    upperStart: '#818CF8',
+    upperEnd: '#6366F1',
+    lowerStart: '#C084FC',
+    lowerEnd: '#8B5CF6',
+    coreStart: '#FFFFFF',
+    coreEnd: '#E0E7FF',
   },
 }
 
 const PLATE_RADIUS = 114 // 512 的 ~22%
-const MASKABLE_SCALE = 0.8
-const APPLE_SCALE = 0.9
+const MASKABLE_SCALE = 0.78
+const APPLE_SCALE = 0.88
 
-const NODES = [
-  { cx: 152, cy: 356, side: 'left' },
-  { cx: 152, cy: 156, side: 'left' },
-  { cx: 360, cy: 356, side: 'right' },
-  { cx: 360, cy: 156, side: 'right' },
-]
+// 180° 中心对称双护翼，形成带流量开口的六边形盾构轮廓
+const UPPER_WING_PATH = 'M124 286V186Q124 164 143 153L237 99Q256 88 275 99L366 151'
+const LOWER_WING_PATH = 'M388 226V326Q388 348 369 359L275 413Q256 424 237 413L146 361'
 
 const svg = (theme, { radius = PLATE_RADIUS, scale = 1 } = {}) => {
   const t = THEMES[theme]
@@ -68,29 +66,32 @@ const svg = (theme, { radius = PLATE_RADIUS, scale = 1 } = {}) => {
     ? `\n  <rect x="4" y="4" width="504" height="504" rx="${radius - 4}" fill="none" stroke="${t.plateBorder}" stroke-width="8"/>`
     : ''
 
-  const nodeCircles = NODES.map(({ cx, cy, side }) => {
-    const outer = side === 'left' ? t.leftNode : t.rightNode
-    return `<circle cx="${cx}" cy="${cy}" r="32" fill="${outer}"/>
-    <circle cx="${cx}" cy="${cy}" r="13" fill="${t.nodeCore}"/>`
-  }).join('\n    ')
-
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="${idPrefix}-line" x1="152" y1="256" x2="360" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="${t.strokeStart}"/>
-      <stop offset="100%" stop-color="${t.strokeEnd}"/>
-    </linearGradient>
-    <radialGradient id="${idPrefix}-glow" cx="30%" cy="22%" r="75%">
-      <stop offset="0%" stop-color="${t.glowStart}" stop-opacity="${t.glowOpacity}"/>
-      <stop offset="60%" stop-color="${t.glowEnd}" stop-opacity="0.04"/>
+    <radialGradient id="${idPrefix}-glow" cx="28%" cy="20%" r="76%">
+      <stop offset="0%" stop-color="${t.glowA}" stop-opacity="${t.glowOpacity}"/>
+      <stop offset="58%" stop-color="${t.glowB}" stop-opacity="0.06"/>
       <stop offset="100%" stop-color="${t.plate}" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="${idPrefix}-upper" x1="124" y1="286" x2="366" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="${t.upperStart}"/>
+      <stop offset="100%" stop-color="${t.upperEnd}"/>
+    </linearGradient>
+    <linearGradient id="${idPrefix}-lower" x1="388" y1="226" x2="146" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="${t.lowerStart}"/>
+      <stop offset="100%" stop-color="${t.lowerEnd}"/>
+    </linearGradient>
+    <linearGradient id="${idPrefix}-core" x1="210" y1="210" x2="302" y2="302" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="${t.coreStart}"/>
+      <stop offset="100%" stop-color="${t.coreEnd}"/>
+    </linearGradient>
   </defs>
   <rect width="512" height="512"${radius ? ` rx="${radius}"` : ''} fill="${t.plate}"/>
   <rect width="512" height="512"${radius ? ` rx="${radius}"` : ''} fill="url(#${idPrefix}-glow)"/>${borderRect}
   <g${transform}>
-    <path d="M152 356V156L360 356V156" fill="none" stroke="url(#${idPrefix}-line)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
-    ${nodeCircles}
+    <path d="${UPPER_WING_PATH}" fill="none" stroke="url(#${idPrefix}-upper)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${LOWER_WING_PATH}" fill="none" stroke="url(#${idPrefix}-lower)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="210" y="210" width="92" height="92" rx="22" transform="rotate(45 256 256)" fill="url(#${idPrefix}-core)"/>
   </g>
 </svg>
 `
@@ -254,7 +255,6 @@ img{display:block;width:${size}px;height:${size}px;}
     child.kill()
   }
 
-  // 用 Pillow 剥离非确定性元数据并打包多分辨率 favicon.ico
   const pyScript = join(tmp, 'finalize.py')
   const pngPaths = jobs.map((j) => j.out)
   const icoInputs = icoSpecs.map((s) => s.out)
@@ -262,7 +262,7 @@ img{display:block;width:${size}px;height:${size}px;}
   writeFileSync(
     pyScript,
     `
-import json, struct
+import struct
 from pathlib import Path
 from PIL import Image
 
@@ -281,7 +281,6 @@ for p in ico_inputs:
     im.save(buf_path, format='PNG', optimize=True)
     frames.append((im.width, im.height, buf_path.read_bytes()))
 
-# 写入标准 PNG-in-ICO 多尺寸图标（16 / 32 / 48）
 header = struct.pack('<HHH', 0, 1, len(frames))
 offset = 6 + 16 * len(frames)
 entries = []
@@ -315,7 +314,6 @@ const main = async () => {
     const darkRoundedSvg = emitSvg('favicon-dark.svg', dark)
     emitSvg('icon.svg', dark)
 
-    // 满幅版本不落进 public/，作为 maskable 与 apple-touch-icon 的中间产物
     const maskableSvg = join(tmp, 'maskable.svg')
     writeFileSync(maskableSvg, svg('dark', { radius: 0, scale: MASKABLE_SCALE }))
 
@@ -361,7 +359,6 @@ const main = async () => {
       }
       run('magick', [...icoSpecs.map((s) => s.out), join(PUBLIC_DIR, 'favicon.ico')])
 
-      // rsvg 会写入时间戳一类的块，去掉后同样的输入才有同样的字节
       const pngs = readdirSync(PUBLIC_DIR).filter((f) => f.endsWith('.png'))
       run('magick', ['mogrify', '-strip', ...pngs.map((f) => join(PUBLIC_DIR, f))])
     } else {

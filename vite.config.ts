@@ -53,8 +53,8 @@ export default defineConfig({
         name: 'NodeKeep',
         short_name: 'NodeKeep',
         description: 'Multi-Core Proxy Dashboard',
-        theme_color: '#0B1120',
-        background_color: '#0B1120',
+        theme_color: '#11131A',
+        background_color: '#11131A',
         icons: [
           {
             src: './pwa-192x192.png',

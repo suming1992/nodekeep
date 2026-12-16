@@ -1,7 +1,6 @@
 import type { LANG_MESSAGE } from './en'
 
 const ru: LANG_MESSAGE = {
-  brandLocalName: '',
   setup: 'Настройка',
   overview: 'Обзор',
   proxies: 'Прокси',
