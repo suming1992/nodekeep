@@ -3,11 +3,19 @@
 // release workflow scripts. No external network: a local mock GitHub API server is
 // used; no real tag/release is ever created. Run: node scripts/nk-release-selftest.mjs
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import {
   computeDistManifest,
@@ -22,12 +30,14 @@ import {
 } from './nk-archive-verify.mjs'
 import {
   ARTIFACT_FILES,
+  expandAssetUploadUrl,
   INPUT_ENV_KEYS,
   LOCKED_OUTPUT_KEYS,
-  TARGET_REPOSITORY,
   runCli,
   runPreflight,
   runPublish,
+  TARGET_REPOSITORY,
+  validateUploadUrlTemplate,
 } from './nk-release.mjs'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -621,7 +631,13 @@ function makeFixture(repoRoot) {
     nextAssetId: 990001,
     faults: {},
     requests: [],
+    uploadRequests: [],
+    spyRequests: [],
     uploads: [],
+    apiAssetUploadAttempts: 0,
+    baseUrl: '',
+    uploadBaseUrl: '',
+    spyBaseUrl: '',
   }
 }
 
@@ -658,6 +674,20 @@ function makeMockServer(initialState) {
     }
     const repoBase = `/repos/${state.repo}`
     const fault = state.faults
+    const makeUploadUrl = (id) => {
+      const override = typeof fault.uploadUrlFor === 'function' ? fault.uploadUrlFor(id) : undefined
+      if (override !== undefined) return override
+      return `${state.uploadBaseUrl}/repos/${state.repo}/releases/${id}/assets{?name,label}`
+    }
+    const withFaultFields = (rel) => {
+      if (!rel || typeof rel !== 'object') return rel
+      const copy = { ...rel }
+      if (typeof fault.releaseUploadUrl === 'function') {
+        const v = fault.releaseUploadUrl(copy)
+        if (v !== undefined) copy.upload_url = v
+      }
+      return copy
+    }
 
     if (req.method === 'GET' && pathname === `${repoBase}/git/ref/heads/main`) {
       return sendJson(200, {
@@ -668,6 +698,18 @@ function makeMockServer(initialState) {
     if (req.method === 'GET' && pathname.startsWith(`${repoBase}/git/ref/tags/`)) {
       const tag = pathname.slice(`${repoBase}/git/ref/tags/`.length)
       if (!state.tags.has(tag)) return notFound()
+      if (
+        fault.tagDrift &&
+        state.releases.some((r) => r.draft === true && r.assets?.length === 3)
+      ) {
+        if ((fault.tagDrift.skip ?? 0) > 0) fault.tagDrift.skip--
+        else {
+          return sendJson(200, {
+            ref: `refs/tags/${tag}`,
+            object: { sha: fault.tagDrift.sha || OTHER_SHA, type: 'commit' },
+          })
+        }
+      }
       return sendJson(200, {
         ref: `refs/tags/${tag}`,
         object: { sha: state.tags.get(tag), type: 'commit' },
@@ -741,18 +783,51 @@ function makeMockServer(initialState) {
     }
     if (req.method === 'GET' && pathname === `${repoBase}/releases`) {
       const page = Number(url.searchParams.get('page') || '1')
-      return sendJson(200, page === 1 ? state.releases : [])
+      return sendJson(200, page === 1 ? state.releases.map((r) => withFaultFields(r)) : [])
     }
     if (req.method === 'GET' && pathname === `${repoBase}/releases/latest`) {
       const rel = state.releases.find((r) => r.id === state.latestId && r.draft === false)
       if (!rel) return notFound()
-      return sendJson(200, rel)
+      return sendJson(200, withFaultFields(rel))
     }
     if (req.method === 'GET' && pathname.startsWith(`${repoBase}/releases/`)) {
       const id = Number(pathname.slice(`${repoBase}/releases/`.length))
       const rel = state.releases.find((r) => r.id === id)
       if (!rel) return notFound()
-      return sendJson(200, rel)
+      if (
+        fault.prepublishDrift &&
+        rel.draft === true &&
+        Array.isArray(rel.assets) &&
+        rel.assets.length === 3
+      ) {
+        if ((fault.prepublishDrift.skip ?? 0) > 0) fault.prepublishDrift.skip--
+        else if (typeof fault.prepublishDrift.apply === 'function') {
+          fault.prepublishDrift.applied = true
+          return sendJson(
+            200,
+            withFaultFields(fault.prepublishDrift.apply(JSON.parse(JSON.stringify(rel)))),
+          )
+        }
+      }
+      if (
+        fault.postPublishDrift &&
+        rel.draft === false &&
+        rel.published_at &&
+        typeof fault.postPublishDrift.apply === 'function'
+      ) {
+        return sendJson(
+          200,
+          withFaultFields(fault.postPublishDrift.apply(JSON.parse(JSON.stringify(rel)))),
+        )
+      }
+      const outRel = withFaultFields(rel)
+      if (fault.uploadUrlOnByIdRead) {
+        fault.uploadUrlOnByIdRead.calls = (fault.uploadUrlOnByIdRead.calls ?? 0) + 1
+        if (fault.uploadUrlOnByIdRead.calls > (fault.uploadUrlOnByIdRead.skip ?? 0)) {
+          outRel.upload_url = fault.uploadUrlOnByIdRead.url(rel.id)
+        }
+      }
+      return sendJson(200, outRel)
     }
     if (req.method === 'POST' && pathname === `${repoBase}/releases`) {
       const b = jsonBody()
@@ -777,6 +852,7 @@ function makeMockServer(initialState) {
         prerelease: Boolean(b.prerelease),
         published_at: null,
         html_url: `https://github.com/${state.repo}/releases/tag/untagged-${id}`,
+        upload_url: makeUploadUrl(id),
         assets: [],
       }
       if (fault.releaseCreate === 'null-id') return sendJson(201, { ...rel, id: null })
@@ -786,52 +862,15 @@ function makeMockServer(initialState) {
         return sendJson(201, withoutId)
       }
       state.releases.push(rel)
-      return sendJson(201, rel)
+      return sendJson(201, withFaultFields(rel))
     }
     if (
       req.method === 'POST' &&
       pathname.startsWith(`${repoBase}/releases/`) &&
       pathname.endsWith('/assets')
     ) {
-      const relId = Number(pathname.slice(`${repoBase}/releases/`.length).split('/')[0])
-      const rel = state.releases.find((r) => r.id === relId)
-      if (!rel) return notFound()
-      const name = url.searchParams.get('name') || ''
-      if (rel.assets.some((a) => a.name === name))
-        return sendJson(422, { message: 'already_exists' })
-      const f = fault.upload?.[name]
-      if (f === 'fail-before-store')
-        return sendJson(500, { message: 'simulated upload failure before store' })
-      if (f === 'null-id') {
-        state.uploads.push({ name, size: bodyBuf.length })
-        return sendJson(201, {
-          id: null,
-          name,
-          size: bodyBuf.length,
-          digest: `sha256:${sha256(bodyBuf)}`,
-          state: 'uploaded',
-        })
-      }
-      const asset = {
-        id: state.nextAssetId++,
-        name,
-        size: bodyBuf.length,
-        digest: `sha256:${sha256(bodyBuf)}`,
-        state: 'uploaded',
-        content_type: req.headers['content-type'] || '',
-        browser_download_url: `https://github.com/${state.repo}/releases/download/${rel.tag_name}/${name}`,
-      }
-      state.uploads.push({ name, size: bodyBuf.length, id: asset.id })
-      if (f === 'fail-after-store') {
-        rel.assets.push(asset)
-        res.destroy()
-        return
-      }
-      rel.assets.push(asset)
-      if (f === 'wrong-digest')
-        return sendJson(201, { ...asset, digest: `sha256:${'0'.repeat(64)}` })
-      if (f === 'wrong-size') return sendJson(201, { ...asset, size: asset.size + 1 })
-      return sendJson(201, asset)
+      state.apiAssetUploadAttempts += 1
+      return sendJson(500, { message: 'asset upload must use release upload_url host, not API' })
     }
     if (req.method === 'PATCH' && pathname.startsWith(`${repoBase}/releases/`)) {
       const relId = Number(pathname.slice(`${repoBase}/releases/`.length))
@@ -866,16 +905,133 @@ function makeMockServer(initialState) {
   return { server, state }
 }
 
+// Separate upload host (simulates uploads.github.com): receives only release asset uploads
+// using the draft's upload_url template; the API host must never receive asset uploads.
+function makeUploadServer(initialState) {
+  const state = initialState
+  const server = http.createServer(async (req, res) => {
+    const rawUrl = req.url || '/'
+    const url = new URL(rawUrl, 'http://127.0.0.1')
+    const pathname = decodeURIComponent(url.pathname)
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    const bodyBuf = Buffer.concat(chunks)
+    state.uploadRequests.push({
+      method: req.method,
+      pathname,
+      rawUrl,
+      query: url.search,
+      assetNameQuery: url.searchParams.get('name'),
+      hasAuth: Boolean(req.headers.authorization),
+      contentType: req.headers['content-type'] || '',
+      size: bodyBuf.length,
+    })
+    const sendJson = (status, obj) => {
+      const s = JSON.stringify(obj)
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(s)
+    }
+    const notFound = () => sendJson(404, { message: 'Not Found' })
+    const repoBase = `/repos/${state.repo}`
+    const fault = state.faults
+    if (
+      req.method !== 'POST' ||
+      !pathname.startsWith(`${repoBase}/releases/`) ||
+      !pathname.endsWith('/assets')
+    ) {
+      return notFound()
+    }
+    const rest = pathname.slice(`${repoBase}/releases/`.length)
+    const parts = rest.split('/')
+    if (parts.length !== 2 || parts[1] !== 'assets') return notFound()
+    const relId = Number(parts[0])
+    const rel = state.releases.find((r) => r.id === relId)
+    if (!rel) return notFound()
+    const name = url.searchParams.get('name') || ''
+    if (!name) return sendJson(422, { message: 'missing asset name' })
+    if (rel.assets.some((a) => a.name === name)) return sendJson(422, { message: 'already_exists' })
+    const redirect = fault.uploadRedirect?.[name] ?? fault.uploadRedirectAll
+    if (redirect) {
+      res.writeHead(302, { Location: redirect })
+      return res.end()
+    }
+    const f = fault.upload?.[name]
+    if (f === 'fail-before-store')
+      return sendJson(500, { message: 'simulated upload failure before store' })
+    if (f === 'null-id') {
+      state.uploads.push({ name, size: bodyBuf.length })
+      return sendJson(201, {
+        id: null,
+        name,
+        size: bodyBuf.length,
+        digest: `sha256:${sha256(bodyBuf)}`,
+        state: 'uploaded',
+      })
+    }
+    const asset = {
+      id: state.nextAssetId++,
+      name,
+      size: bodyBuf.length,
+      digest: `sha256:${sha256(bodyBuf)}`,
+      state: 'uploaded',
+      content_type: req.headers['content-type'] || '',
+      browser_download_url: `https://github.com/${state.repo}/releases/download/${rel.tag_name}/${name}`,
+    }
+    state.uploads.push({ name, size: bodyBuf.length, id: asset.id })
+    if (f === 'fail-after-store') {
+      rel.assets.push(asset)
+      res.destroy()
+      return
+    }
+    rel.assets.push(asset)
+    if (f === 'wrong-digest') return sendJson(201, { ...asset, digest: `sha256:${'0'.repeat(64)}` })
+    if (f === 'wrong-size') return sendJson(201, { ...asset, size: asset.size + 1 })
+    return sendJson(201, asset)
+  })
+  return { server, state }
+}
+
+// Records any request that should never receive credentials (e.g. redirect target / wrong host).
+function makeSpyServer(initialState) {
+  const state = initialState
+  const server = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const c of req) chunks.push(c)
+    state.spyRequests.push({
+      method: req.method,
+      url: req.url || '/',
+      hasAuth: Boolean(req.headers.authorization),
+      size: Buffer.concat(chunks).length,
+    })
+    res.writeHead(200, { 'Content-Type': 'text/plain' })
+    res.end('spy')
+  })
+  return { server, state }
+}
+
+const listenServer = (server) =>
+  new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
+const closeServer = async (server) => {
+  server.closeAllConnections?.()
+  await new Promise((resolveClose) => server.close(resolveClose))
+}
+
 async function withServer(state, fn) {
+  const spy = makeSpyServer(state)
+  await listenServer(spy.server)
+  state.spyBaseUrl = `http://127.0.0.1:${spy.server.address().port}`
+  const upload = makeUploadServer(state)
+  await listenServer(upload.server)
+  state.uploadBaseUrl = `http://127.0.0.1:${upload.server.address().port}`
   const { server } = makeMockServer(state)
-  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen))
-  const port = server.address().port
-  state.baseUrl = `http://127.0.0.1:${port}`
+  await listenServer(server)
+  state.baseUrl = `http://127.0.0.1:${server.address().port}`
   try {
     return await fn(state.baseUrl, state)
   } finally {
-    server.closeAllConnections?.()
-    await new Promise((resolveClose) => server.close(resolveClose))
+    await closeServer(server)
+    await closeServer(upload.server)
+    await closeServer(spy.server)
   }
 }
 
@@ -912,10 +1068,108 @@ function readOutputs(path) {
   }
   return map
 }
-function outputsToLockedEnv(outputs) {
-  const env = {}
-  for (const [k, v] of outputs) env[`LOCKED_${k.toUpperCase()}`] = v
-  return env
+
+// Real YAML parsing of the checked-in workflows: use the `yaml` package already pinned
+// in the frozen pnpm lockfile (transitive store) without adding a repo dependency.
+let releaseWorkflow = null
+let verifyWorkflow = null
+async function loadRealYamlParser() {
+  try {
+    return await import('yaml')
+  } catch {
+    // pnpm does not hoist transitive packages to the root node_modules; resolve from the frozen store.
+  }
+  const pnpmRoot = join(REPO_ROOT, 'node_modules/.pnpm')
+  const candidates = []
+  if (existsSync(pnpmRoot)) {
+    for (const d of readdirSync(pnpmRoot).filter((x) => /^yaml@/.test(x))) {
+      candidates.push(join(pnpmRoot, d, 'node_modules/yaml/dist/index.js'))
+    }
+    candidates.push(join(pnpmRoot, 'node_modules/yaml/dist/index.js'))
+  }
+  candidates.push(join(REPO_ROOT, 'node_modules/yaml/dist/index.js'))
+  for (const p of candidates) {
+    if (existsSync(p)) return await import(pathToFileURL(p).href)
+  }
+  throw new Error('real YAML parser (yaml package from frozen pnpm lockfile) is not available')
+}
+
+const INPUT_ENV_BY_NAME = {
+  verify_run_id: 'VERIFY_RUN_ID',
+  verify_run_attempt: 'VERIFY_RUN_ATTEMPT',
+  expected_dist_sha256: 'EXPECTED_DIST_SHA256',
+  expected_sha256_file_sha256: 'EXPECTED_SHA256_FILE_SHA256',
+  expected_build_info_sha256: 'EXPECTED_BUILD_INFO_SHA256',
+  confirm_repository: 'CONFIRM_REPOSITORY',
+  confirm_tag: 'CONFIRM_TAG',
+  confirm_sha: 'CONFIRM_SHA',
+  approval_record: 'APPROVAL_RECORD',
+}
+
+function findWorkflowStep(workflow, jobId) {
+  const job = workflow?.jobs?.[jobId]
+  if (!job || !Array.isArray(job.steps)) return null
+  if (jobId === 'preflight') return job.steps.find((s) => s && s.id === 'lock')
+  return job.steps.find(
+    (s) => s && typeof s.run === 'string' && s.run.includes('nk-release.mjs publish'),
+  )
+}
+
+function computeWorkflowJobOutputs(workflow, stepOutputsMap) {
+  const def = workflow?.jobs?.preflight?.outputs
+  if (!def || typeof def !== 'object') return new Map()
+  const map = new Map()
+  for (const [key, expr] of Object.entries(def)) {
+    const m = /^\$\{\{\s*steps\.lock\.outputs\.([a-z0-9_]+)\s*\}\}$/.exec(String(expr).trim())
+    map.set(key, m ? String(stepOutputsMap.get(m[1]) ?? '') : '')
+  }
+  return map
+}
+
+function evaluateWorkflowEnvExpression(expr, { baseEnv, jobOutputs }) {
+  const s = typeof expr === 'string' ? expr.trim() : ''
+  let m = /^\$\{\{\s*inputs\.([a-z0-9_]+)\s*\}\}$/.exec(s)
+  if (m) {
+    const envKey = INPUT_ENV_BY_NAME[m[1]]
+    return envKey ? (baseEnv[envKey] ?? '') : ''
+  }
+  if (/^\$\{\{\s*github\.token\s*\}\}$/.test(s)) return baseEnv.GH_TOKEN ?? ''
+  m = /^\$\{\{\s*needs\.preflight\.outputs\.([a-z0-9_]+)\s*\}\}$/.exec(s)
+  if (m) return jobOutputs?.get(m[1]) ?? ''
+  // Only recognized workflow expressions are accepted; literal/hand-filled env is ignored
+  // so the offline simulation cannot bypass the step->job->publish wiring.
+  return ''
+}
+
+// Render a job step's env exclusively from the parsed workflow definitions (step outputs are
+// mapped through jobs.preflight.outputs and publish env expressions). Unknown/missing
+// mappings become empty values so the script refuses instead of using hand-filled env.
+function renderJobStepEnv(
+  workflow,
+  jobId,
+  baseEnv,
+  { stepOutputs = new Map(), overrides = {} } = {},
+) {
+  const step = findWorkflowStep(workflow, jobId)
+  assert(step && step.env && typeof step.env === 'object', `workflow ${jobId} step env missing`)
+  const jobOutputs =
+    jobId === 'publish' ? computeWorkflowJobOutputs(workflow, stepOutputs) : new Map()
+  const rendered = {}
+  for (const [key, expr] of Object.entries(step.env)) {
+    rendered[key] = evaluateWorkflowEnvExpression(expr, { baseEnv, jobOutputs })
+  }
+  const out = {}
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (k in rendered) continue
+    if (k.startsWith('GITHUB_') || k.startsWith('NK_') || k.startsWith('RUNNER_')) out[k] = v
+  }
+  for (const [k, v] of Object.entries(rendered)) out[k] = v
+  for (const [k, v] of Object.entries(overrides)) out[k] = v
+  return out
+}
+
+function makePublishEnv(baseEnv, stepOutputs, overrides = {}) {
+  return renderJobStepEnv(releaseWorkflow, 'publish', baseEnv, { stepOutputs, overrides })
 }
 
 function assertNoSecrets(ioLogs, summaries) {
@@ -925,20 +1179,40 @@ function assertNoSecrets(ioLogs, summaries) {
     assert(!/sig=/.test(s), 'signed query parameter leaked into logs/summary')
   }
 }
+function summaryText(env) {
+  return env.GITHUB_STEP_SUMMARY && existsSync(env.GITHUB_STEP_SUMMARY)
+    ? readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8')
+    : ''
+}
 const mutating = (state) => state.requests.filter((r) => r.method !== 'GET')
 
 // ---------- release workflow tests ----------
 async function runReleaseTests() {
   const tmp = mkdtempSync(join(tmpdir(), 'nk-selftest-release-'))
   try {
+    const yaml = await loadRealYamlParser()
+    releaseWorkflow = yaml.parse(
+      readFileSync(join(REPO_ROOT, '.github/workflows/release.yml'), 'utf8'),
+    )
+    verifyWorkflow = yaml.parse(
+      readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml'), 'utf8'),
+    )
     // Normal preflight + publish
     {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
-        const env = baseEnv(fixture, apiBase, tmp)
+        const rawEnv = baseEnv(fixture, apiBase, tmp)
+        const env = renderJobStepEnv(releaseWorkflow, 'preflight', rawEnv)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        const pre = await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        const pre = await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         assert.equal(pre.locked.main_sha, MAIN_SHA)
         assert.equal(pre.locked.verify_workflow_path, '.github/workflows/verify.yml')
         assert.equal(pre.locked.verify_workflow_id, String(WORKFLOW_ID))
@@ -967,6 +1241,11 @@ async function runReleaseTests() {
         )
         assert(summary.includes('External prerequisites are NOT verifiable'))
         const outputs = readOutputs(env.GITHUB_OUTPUT)
+        assert.deepEqual(
+          [...outputs.keys()].sort(),
+          [...LOCKED_OUTPUT_KEYS].sort(),
+          'preflight GITHUB_OUTPUT must contain exactly the 29 locked output keys',
+        )
         assert.equal(outputs.get('main_sha'), MAIN_SHA)
         assert.equal(outputs.get('verify_workflow_path'), '.github/workflows/verify.yml')
         assert.equal(outputs.get('verify_run_attempt'), String(RUN_ATTEMPT))
@@ -974,11 +1253,23 @@ async function runReleaseTests() {
           'preflight resolves/locks explicit objects read-only and writes approval summary (no writes, no auth on signed blob download)',
         )
 
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_OUTPUT: join(tmp, 'pub-out.txt'),
           GITHUB_STEP_SUMMARY: join(tmp, 'pub-summary.md'),
+        })
+        for (const key of LOCKED_OUTPUT_KEYS) {
+          const lockedName = `LOCKED_${key.toUpperCase()}`
+          assert.equal(
+            pubEnv[lockedName],
+            outputs.get(key),
+            `workflow three-layer pass-through mismatch for ${key}`,
+          )
+          assert.ok(outputs.get(key), `preflight output ${key} missing/empty`)
+          assert.equal(
+            env[key] ?? env[lockedName],
+            undefined,
+            `input env must not pre-fill locked output ${key}`,
+          )
         }
         const pub = await runPublish({
           env: pubEnv,
@@ -986,6 +1277,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'published')
         assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
@@ -1013,13 +1305,43 @@ async function runReleaseTests() {
           `https://github.com/${TARGET_REPOSITORY}/releases/tag/${fixture.tag}`,
         )
         const muts = mutating(state)
+        // Asset uploads go to the separate upload host via the draft's upload_url template,
+        // never to the API host.
         assert.deepEqual(
           muts.map((m) => m.method),
-          ['POST', 'POST', 'POST', 'POST', 'POST', 'PATCH'],
+          ['POST', 'POST', 'PATCH'],
         )
         assert.equal(muts[0].pathname, `/repos/${TARGET_REPOSITORY}/git/refs`)
         assert.equal(muts[1].pathname, `/repos/${TARGET_REPOSITORY}/releases`)
-        assert.equal(muts[5].pathname, `/repos/${TARGET_REPOSITORY}/releases/${rel.id}`)
+        assert.equal(muts[2].pathname, `/repos/${TARGET_REPOSITORY}/releases/${rel.id}`)
+        assert.equal(state.apiAssetUploadAttempts, 0, 'API host must not receive asset uploads')
+        assert.equal(
+          state.spyRequests.length,
+          0,
+          'unexpected host/redirect target must not be contacted',
+        )
+        assert.equal(
+          state.uploadRequests.length,
+          3,
+          'upload host must receive exactly three asset uploads',
+        )
+        assert.deepEqual(
+          state.uploadRequests.map((r) => r.assetNameQuery).sort(),
+          [...ARTIFACT_FILES].sort(),
+        )
+        for (const r of state.uploadRequests) {
+          assert.equal(r.method, 'POST')
+          assert.equal(r.pathname, `/repos/${TARGET_REPOSITORY}/releases/${rel.id}/assets`)
+          assert.equal(r.hasAuth, true, 'authorized upload host should receive the token')
+          assert.match(r.rawUrl, /\?name=[A-Za-z0-9._-]+$/, 'asset name must be query-encoded')
+        }
+        assert.deepEqual(
+          state.uploadRequests.map((r) => r.size).sort((a, b) => a - b),
+          [fixture.buildInfoBuf.length, fixture.shaFileBuf.length, fixture.innerZip.length].sort(
+            (a, b) => a - b,
+          ),
+          'three uploaded assets must be byte-for-byte the expected artifact bytes',
+        )
         // publish by ID: no tag-based PATCH
         assert(!muts.some((m) => m.method === 'PATCH' && /tags|untagged/.test(m.pathname)))
         const pubSummary = readFileSync(pubEnv.GITHUB_STEP_SUMMARY, 'utf8')
@@ -1040,6 +1362,224 @@ async function runReleaseTests() {
       })
     }
 
+    // Workflow mapping negatives: missing or wrongly mapped outputs must refuse before writes,
+    // even when inputs are present; publish env is derived only from parsed release.yml.
+    {
+      const expectWorkflowMappingReject = async (name, mutateWorkflow, mutateOutputs, pattern) => {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const rawEnv = baseEnv(fixture, apiBase, tmp)
+          const preEnv = renderJobStepEnv(releaseWorkflow, 'preflight', rawEnv)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env: preEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(preEnv.GITHUB_OUTPUT)
+          if (mutateOutputs) mutateOutputs(outputs)
+          const wf = JSON.parse(JSON.stringify(releaseWorkflow))
+          if (mutateWorkflow) mutateWorkflow(wf)
+          const suffix = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+          const pubEnv = renderJobStepEnv(wf, 'publish', preEnv, {
+            stepOutputs: outputs,
+            overrides: {
+              GITHUB_OUTPUT: join(tmp, `map-out-${suffix}.txt`),
+              GITHUB_STEP_SUMMARY: join(tmp, `map-summary-${suffix}.md`),
+            },
+          })
+          await expectRejects(
+            `workflow mapping rejected: ${name}`,
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            pattern,
+          )
+          assert.equal(
+            mutating(state).length,
+            0,
+            `${name}: mapping failure must happen before writes`,
+          )
+          assert.equal(state.uploadRequests.length, 0, `${name}: no upload requests`)
+          assert.equal(state.spyRequests.length, 0, `${name}: no unauthorized host requests`)
+          assertNoSecrets(logs, [])
+        })
+      }
+      await expectWorkflowMappingReject(
+        'preflight job outputs missing main_sha',
+        (wf) => {
+          delete wf.jobs.preflight.outputs.main_sha
+        },
+        null,
+        /missing locked preflight output|locked main_sha/,
+      )
+      await expectWorkflowMappingReject(
+        'preflight job output main_sha mapped to wrong step output',
+        (wf) => {
+          wf.jobs.preflight.outputs.main_sha = '${{ steps.lock.outputs.tag }}'
+        },
+        null,
+        /locked main_sha|mismatch|invalid/,
+      )
+      await expectWorkflowMappingReject(
+        'publish env consumes wrong job output',
+        (wf) => {
+          const step = findWorkflowStep(wf, 'publish')
+          step.env.LOCKED_VERIFY_RUN_ID = '${{ needs.preflight.outputs.tag }}'
+        },
+        null,
+        /locked verify_run_id|mismatch|invalid/,
+      )
+      await expectWorkflowMappingReject(
+        'publish env missing mapped locked output',
+        (wf) => {
+          const step = findWorkflowStep(wf, 'publish')
+          delete step.env.LOCKED_APPROVAL_RECORD
+        },
+        null,
+        /missing locked preflight output/,
+      )
+      await expectWorkflowMappingReject(
+        'preflight step output missing verify_artifact_id',
+        null,
+        (outputs) => {
+          outputs.delete('verify_artifact_id')
+        },
+        /missing locked preflight output/,
+      )
+      await expectWorkflowMappingReject(
+        'preflight job output verify_artifact_id mapped to wrong key',
+        (wf) => {
+          wf.jobs.preflight.outputs.verify_artifact_id =
+            '${{ steps.lock.outputs.verify_artifact_name }}'
+        },
+        null,
+        /locked verify_artifact_id|invalid/,
+      )
+      await expectWorkflowMappingReject(
+        'publish env hand-filled literal instead of needs.preflight.outputs',
+        (wf) => {
+          const step = findWorkflowStep(wf, 'publish')
+          step.env.LOCKED_MAIN_SHA = MAIN_SHA
+        },
+        null,
+        /missing locked preflight output/,
+      )
+    }
+
+    // Upload URL template / asset name encoding direct validation (production target strictness).
+    {
+      const template123 = `https://uploads.github.com/repos/${TARGET_REPOSITORY}/releases/123/assets{?name,label}`
+      const opts123 = { repo: TARGET_REPOSITORY, releaseId: 123 }
+      assert.equal(validateUploadUrlTemplate(template123, opts123), template123)
+      assert.equal(
+        expandAssetUploadUrl(template123, 'dist.zip'),
+        `https://uploads.github.com/repos/${TARGET_REPOSITORY}/releases/123/assets?name=dist.zip`,
+      )
+      assert.equal(
+        expandAssetUploadUrl(template123, 'dist info+1.txt'),
+        `https://uploads.github.com/repos/${TARGET_REPOSITORY}/releases/123/assets?name=dist%20info%2B1.txt`,
+      )
+      const uploadRejects = [
+        ['missing upload_url', null, opts123],
+        ['empty upload_url', '', opts123],
+        ['http upload_url in production', template123.replace('https://', 'http://'), opts123],
+        [
+          'wrong upload host in production',
+          template123.replace('uploads.github.com', 'example.invalid'),
+          opts123,
+        ],
+        [
+          'lookalike upload host',
+          template123.replace('uploads.github.com', 'uploads.github.com.evil.invalid'),
+          opts123,
+        ],
+        [
+          'upload host with port',
+          template123.replace('uploads.github.com', 'uploads.github.com:444'),
+          opts123,
+        ],
+        [
+          'upload_url with credentials',
+          template123.replace('https://', 'https://user:pass@'),
+          opts123,
+        ],
+        [
+          'upload_url wrong repo',
+          template123.replace(TARGET_REPOSITORY, 'suming1992/other'),
+          opts123,
+        ],
+        [
+          'upload_url wrong release id',
+          template123.replace('/releases/123/', '/releases/124/'),
+          opts123,
+        ],
+        [
+          'upload_url wrong path',
+          template123.replace('/assets{?name,label}', '/assets-other{?name,label}'),
+          opts123,
+        ],
+        ['upload_url missing template suffix', template123.replace('{?name,label}', ''), opts123],
+        [
+          'upload_url extra template braces',
+          template123.replace('/assets{?name,label}', '/assets/{?name,label}'),
+          opts123,
+        ],
+        [
+          'upload_url query in base',
+          template123.replace('/assets{?name,label}', '/assets?x=1{?name,label}'),
+          opts123,
+        ],
+        [
+          'upload_url fragment in base',
+          template123.replace('/assets{?name,label}', '/assets#frag{?name,label}'),
+          opts123,
+        ],
+        [
+          'upload_url missing release id',
+          template123.replace('/releases/123/', '/releases//'),
+          opts123,
+        ],
+      ]
+      for (const [name, url, opts] of uploadRejects) {
+        await expectRejects(`upload_url validation rejected: ${name}`, () =>
+          validateUploadUrlTemplate(url, opts),
+        )
+      }
+      await expectRejects('upload_url offline wrong allowed origin', () =>
+        validateUploadUrlTemplate(
+          `http://127.0.0.1:1234/repos/${TARGET_REPOSITORY}/releases/123/assets{?name,label}`,
+          {
+            repo: TARGET_REPOSITORY,
+            releaseId: 123,
+            offlineTest: true,
+            allowedUploadOrigin: 'http://127.0.0.1:9999',
+          },
+        ),
+      )
+      await expectRejects('upload_url offline missing allowed origin', () =>
+        validateUploadUrlTemplate(
+          `http://127.0.0.1:1234/repos/${TARGET_REPOSITORY}/releases/123/assets{?name,label}`,
+          { repo: TARGET_REPOSITORY, releaseId: 123, offlineTest: true },
+        ),
+      )
+      for (const badName of ['', 'a/b', 'a\\b', '..', 'bad\u0007name', 'x'.repeat(129)]) {
+        await expectRejects(`asset upload name rejected: ${JSON.stringify(badName)}`, () => {
+          expandAssetUploadUrl(template123, badName)
+        })
+      }
+    }
+
     // Preflight rejections
     const preflightReject = async (name, mutate, envMutate, pattern) => {
       const fixture = makeFixture(REPO_ROOT)
@@ -1057,6 +1597,7 @@ async function runReleaseTests() {
               io: { log: (...a) => logs.push(a.join(' ')) },
               apiBase,
               offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
             }),
           pattern,
         )
@@ -1406,21 +1947,34 @@ async function runReleaseTests() {
         const env = baseEnv(state, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
         const baseMut = mutating(state).length
         if (opts.afterPreflight) await opts.afterPreflight(state, apiBase)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, `rej-${Math.random().toString(36).slice(2)}.md`),
-        }
+        })
         if (opts.pubEnvMutate) opts.pubEnvMutate(pubEnv, outputs, state, pubEnv.GITHUB_STEP_SUMMARY)
         const releasesSnapshot = JSON.stringify(state.releases)
         const tagsSnapshot = JSON.stringify([...state.tags])
         await expectRejects(
           `publish rejected: ${name}`,
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           opts.pattern,
         )
         if (opts.expectNoWrite !== false)
@@ -1627,6 +2181,190 @@ async function runReleaseTests() {
       pattern: /release body differs/,
     })
 
+    // Upload target: only the draft's validated upload_url on the separate upload host is used.
+    // Wrong host/repo/release ID/path/scheme/missing template reject before any upload; no
+    // credential ever reaches an unauthorized host, and the API host never receives uploads.
+    {
+      const badTargets = [
+        [
+          'wrong host',
+          (s, id) => `${s.spyBaseUrl}/repos/${s.repo}/releases/${id}/assets{?name,label}`,
+        ],
+        [
+          'wrong repo',
+          (s, id) => `${s.uploadBaseUrl}/repos/suming1992/other/releases/${id}/assets{?name,label}`,
+        ],
+        [
+          'wrong release id',
+          (s, id) => `${s.uploadBaseUrl}/repos/${s.repo}/releases/${id + 1}/assets{?name,label}`,
+        ],
+        [
+          'wrong path',
+          (s, id) => `${s.uploadBaseUrl}/repos/${s.repo}/releases/${id}/assets-evil{?name,label}`,
+        ],
+        [
+          'missing template suffix',
+          (s, id) => `${s.uploadBaseUrl}/repos/${s.repo}/releases/${id}/assets`,
+        ],
+        [
+          'wrong scheme',
+          (s, id) =>
+            `${s.uploadBaseUrl.replace('http://', 'https://')}/repos/${s.repo}/releases/${id}/assets{?name,label}`,
+        ],
+        ['missing upload_url', () => null],
+        [
+          'credentials in upload_url',
+          (s, id) =>
+            `${s.uploadBaseUrl.replace('http://', 'http://user:pass@')}/repos/${s.repo}/releases/${id}/assets{?name,label}`,
+        ],
+      ]
+      for (const [name, buildUrl] of badTargets) {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, `bad-upload-url-${name.replace(/\W+/g, '-')}.md`),
+          })
+          state.faults.uploadUrlFor = (id) => buildUrl(state, id)
+          await expectRejects(
+            `upload target rejected: ${name}`,
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /upload_url|upload origin|upload/,
+          )
+          assert.equal(
+            state.apiAssetUploadAttempts,
+            0,
+            `${name}: API host upload attempt forbidden`,
+          )
+          assert.equal(state.uploadRequests.length, 0, `${name}: no upload request to upload host`)
+          assert.equal(
+            state.spyRequests.length,
+            0,
+            `${name}: unauthorized host must not be contacted`,
+          )
+          assert.equal(
+            state.requests.filter((r) => r.method === 'PATCH').length,
+            0,
+            `${name}: no PATCH`,
+          )
+          assert.equal(state.uploads.length, 0, `${name}: no asset stored`)
+          assertNoSecrets(logs, [])
+        })
+      }
+      // Draft creation and first by-ID read have a valid upload_url; only the fresh read right
+      // before the first upload returns a wrong target -> reject before any upload request.
+      {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, 'fresh-read-bad-upload-url.md'),
+          })
+          state.faults.uploadUrlOnByIdRead = {
+            skip: 1,
+            url: (id) =>
+              `${state.spyBaseUrl}/repos/${state.repo}/releases/${id}/assets{?name,label}`,
+          }
+          await expectRejects(
+            'upload target rejected: fresh pre-upload by-ID read wrong host',
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /upload_url|upload origin|upload/,
+          )
+          assert.equal(state.uploadRequests.length, 0)
+          assert.equal(state.spyRequests.length, 0)
+          assert.equal(state.requests.filter((r) => r.method === 'PATCH').length, 0)
+          assert.equal(state.apiAssetUploadAttempts, 0)
+          assertNoSecrets(logs, [])
+        })
+      }
+      // Redirect response from the upload host: reject, do not follow, never forward credentials.
+      {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, 'upload-redirect.md'),
+          })
+          state.faults.uploadRedirect = {
+            'dist.zip': `${state.spyBaseUrl}/steal?token=${SIGNED_QUERY_SECRET}`,
+          }
+          await expectRejects(
+            'upload target rejected: redirect from upload host is not followed',
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /redirect; refusing to follow or forward credentials/,
+          )
+          assert.equal(state.uploadRequests.length, 1, 'redirect must not be retried/followed')
+          assert.equal(state.uploadRequests[0].assetNameQuery, 'dist.zip')
+          assert.equal(
+            state.spyRequests.length,
+            0,
+            'redirect target must receive no request/credentials',
+          )
+          assert.equal(state.requests.filter((r) => r.method === 'PATCH').length, 0)
+          assert.equal(state.uploads.length, 0)
+          assert.equal(state.apiAssetUploadAttempts, 0)
+          assertNoSecrets(logs, [summaryText(pubEnv)])
+        })
+      }
+    }
+
     // Null / missing ID responses from draft creation, then safe resume after tag-only state.
     for (const faultName of ['null-id', 'missing-id']) {
       const fixture = makeFixture(REPO_ROOT)
@@ -1635,17 +2373,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, `nullid-${faultName}.md`),
-        }
+        })
         // Re-preflight in this fixture passed before fault set? fault only affects POST create; preflight read-only passes.
         await expectRejects(
           `publish rejected: draft response ${faultName}`,
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /unique integer id|id missing|missing a valid/,
         )
         assert.equal(
@@ -1673,6 +2424,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'published')
         assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
@@ -1700,17 +2452,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-upload.md'),
-        }
+        })
         state.faults.upload = { 'dist.zip': 'fail-after-store' }
         await expectRejects(
           'publish interruption after first asset stored',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /request failed|HTTP 500|fetch failed|socket|aborted|terminated/i,
         )
         assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
@@ -1726,6 +2491,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'published')
         assert.equal(state.releases.length, 1, 'resume must not create another release')
@@ -1740,6 +2506,12 @@ async function runReleaseTests() {
           uploadsBefore,
           'existing dist.zip asset must not be re-uploaded',
         )
+        assert.deepEqual(
+          state.uploadRequests.map((r) => r.assetNameQuery).sort(),
+          [...ARTIFACT_FILES].sort(),
+          'partial interruption resume must upload only missing assets once each',
+        )
+        assert.equal(state.apiAssetUploadAttempts, 0)
         assert.equal(state.releases[0].assets.length, 3)
         assert.equal(state.releases[0].assets.filter((a) => a.name === 'dist.zip').length, 1)
         assert.equal(state.releases[0].draft, false)
@@ -1757,17 +2529,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-draft.md'),
-        }
+        })
         state.faults.upload = { 'dist.zip': 'fail-before-store' }
         await expectRejects(
           'publish interruption after draft before assets',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /HTTP 500|failed/,
         )
         assert.equal(state.releases.length, 1)
@@ -1781,6 +2566,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'published')
         assert.equal(state.releases.length, 1)
@@ -1799,17 +2585,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-patch.md'),
-        }
+        })
         state.faults.patch = 'fail-after-apply'
         await expectRejects(
           'publish interruption after PATCH applied',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /request failed|failed|socket/i,
         )
         assert.equal(state.releases.length, 1)
@@ -1823,6 +2622,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'already-published')
         assert.equal(
@@ -1846,17 +2646,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-patch-before.md'),
-        }
+        })
         state.faults.patch = 'fail-before'
         await expectRejects(
           'publish PATCH fails before apply',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /HTTP 500/,
         )
         assert.equal(state.releases.length, 1)
@@ -1870,6 +2683,7 @@ async function runReleaseTests() {
           io,
           apiBase,
           offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pub.status, 'published')
         assert.equal(
@@ -1893,17 +2707,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'conflict-draft.md'),
-        }
+        })
         state.faults.releaseCreate = 'conflict-422'
         await expectRejects(
           'draft create conflict 422',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /HTTP 422/,
         )
         assert.equal(state.releases.length, 0)
@@ -1923,17 +2750,30 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'wrong-digest.md'),
-        }
+        })
         state.faults.upload = { 'dist.zip.sha256': 'wrong-digest' }
         await expectRejects(
           'asset upload response digest mismatch',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /digest mismatch/,
         )
         assert.equal(state.releases.length, 1)
@@ -1951,13 +2791,18 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         const io = { log: (...a) => logs.push(a.join(' ')) }
-        await runPreflight({ env, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true })
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
         const outputs = readOutputs(env.GITHUB_OUTPUT)
-        const pubEnv = {
-          ...env,
-          ...outputsToLockedEnv(outputs),
+        const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'main-move-late.md'),
-        }
+        })
         const originalSha = state.mainSha
         Object.defineProperty(state, 'mainSha', {
           configurable: true,
@@ -1977,7 +2822,15 @@ async function runReleaseTests() {
         })
         await expectRejects(
           'main moved after assets before publish',
-          () => runPublish({ env: pubEnv, repoRoot: REPO_ROOT, io, apiBase, offlineTest: true }),
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
           /main moved before publish/,
         )
         assert.equal(state.releases.length, 1)
@@ -1987,6 +2840,365 @@ async function runReleaseTests() {
         assert.equal(state.latestId, null)
         check(
           'main moved after asset upload aborts before publish PATCH, leaving draft unpublished',
+        )
+      })
+    }
+
+    // Final pre-PATCH re-read: drift that appears only on the last read must cause zero PATCH.
+    {
+      const driftCases = [
+        ['release id', /release response id mismatch/, (rel) => (rel.id += 1)],
+        ['title', /release title mismatch/, (rel) => (rel.name = 'drifted title')],
+        ['body', /release body differs/, (rel) => (rel.body = 'drifted notes')],
+        ['tag_name', /release tag_name mismatch/, (rel) => (rel.tag_name = 'v0.0.0')],
+        ['target_commitish', /target_commitish/, (rel) => (rel.target_commitish = OTHER_SHA)],
+        ['draft false', /no longer a draft/, (rel) => (rel.draft = false)],
+        ['prerelease true', /no longer a draft/, (rel) => (rel.prerelease = true)],
+        [
+          'asset digest',
+          /digest mismatch/,
+          (rel) => (rel.assets[0].digest = `sha256:${'0'.repeat(64)}`),
+        ],
+        ['asset size', /size mismatch/, (rel) => (rel.assets[0].size += 1)],
+        [
+          'asset id',
+          /pre-publish asset id changed|asset id changed/,
+          (rel) => (rel.assets[0].id += 1),
+        ],
+        ['asset name', /unexpected asset name/, (rel) => (rel.assets[0].name = 'drifted.zip')],
+        ['asset state', /state is not uploaded/, (rel) => (rel.assets[0].state = 'starter')],
+        [
+          'extra asset',
+          /unexpected asset name|asset count mismatch/,
+          (rel) =>
+            rel.assets.push({
+              id: 123456,
+              name: 'extra.txt',
+              size: 1,
+              digest: `sha256:${'0'.repeat(64)}`,
+              state: 'uploaded',
+            }),
+        ],
+        ['missing asset', /asset count mismatch/, (rel) => rel.assets.pop()],
+      ]
+      for (const [name, pattern, applyDrift] of driftCases) {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, `drift-${name.replace(/\W+/g, '-')}.md`),
+          })
+          state.faults.prepublishDrift = {
+            skip: 1,
+            apply: (rel) => {
+              applyDrift(rel)
+              return rel
+            },
+          }
+          await expectRejects(
+            `final pre-PATCH re-read rejected: ${name} drift only on last read`,
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            pattern,
+          )
+          assert.equal(
+            state.faults.prepublishDrift.applied,
+            true,
+            `${name}: drift must have occurred on the final read`,
+          )
+          assert.equal(
+            state.requests.filter((r) => r.method === 'PATCH').length,
+            0,
+            `${name}: drift at final re-read must cause zero PATCH`,
+          )
+          assert.equal(state.releases.length, 1)
+          assert.equal(state.releases[0].draft, true)
+          assert.equal(state.releases[0].assets.length, 3)
+          assert.equal(state.latestId, null)
+          assertNoSecrets(logs, [summaryText(pubEnv)])
+        })
+      }
+      // Tag target drift that appears only on the last tag read before PATCH.
+      {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, 'drift-tag-target.md'),
+          })
+          state.faults.tagDrift = { skip: 1, sha: OTHER_SHA }
+          await expectRejects(
+            'final pre-PATCH re-read rejected: tag target drift only on last read',
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /tag target changed before publish/,
+          )
+          assert.equal(state.requests.filter((r) => r.method === 'PATCH').length, 0)
+          assert.equal(state.releases.length, 1)
+          assert.equal(state.releases[0].draft, true)
+          assert.equal(state.releases[0].assets.length, 3)
+          assert.equal(state.latestId, null)
+          assertNoSecrets(logs, [summaryText(pubEnv)])
+        })
+      }
+      // Post-publish verification remains: freeze drift after PATCH is still detected (error, not success).
+      // Asset ID drift immediately on the post-upload read is caught against upload responses too.
+      {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, 'drift-post-upload-asset-id.md'),
+          })
+          state.faults.prepublishDrift = {
+            skip: 0,
+            apply: (rel) => {
+              rel.assets[0].id += 1
+              return rel
+            },
+          }
+          await expectRejects(
+            'post-upload read rejected: asset ID differs from upload response before PATCH',
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /asset id changed between upload and post-upload read/,
+          )
+          assert.equal(state.requests.filter((r) => r.method === 'PATCH').length, 0)
+          assert.equal(state.releases[0].draft, true)
+          assertNoSecrets(logs, [summaryText(pubEnv)])
+        })
+      }
+      // Post-publish verification remains: freeze drift after PATCH is still detected (error, not success).
+      {
+        const fixture = makeFixture(REPO_ROOT)
+        await withServer(fixture, async (apiBase, state) => {
+          const env = baseEnv(fixture, apiBase, tmp)
+          const logs = []
+          const io = { log: (...a) => logs.push(a.join(' ')) }
+          await runPreflight({
+            env,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          })
+          const outputs = readOutputs(env.GITHUB_OUTPUT)
+          const pubEnv = makePublishEnv(env, outputs, {
+            GITHUB_STEP_SUMMARY: join(tmp, 'post-publish-drift.md'),
+          })
+          state.faults.postPublishDrift = {
+            apply: (rel) => {
+              rel.assets[0].digest = `sha256:${'0'.repeat(64)}`
+              return rel
+            },
+          }
+          await expectRejects(
+            'post-publish verification detects asset digest drift after PATCH',
+            () =>
+              runPublish({
+                env: pubEnv,
+                repoRoot: REPO_ROOT,
+                io,
+                apiBase,
+                offlineTest: true,
+                allowedUploadOrigin: state.uploadBaseUrl,
+              }),
+            /digest mismatch/,
+          )
+          assert.equal(
+            state.requests.filter((r) => r.method === 'PATCH').length,
+            1,
+            'PATCH already applied before final post-publish read',
+          )
+          assert.equal(state.releases[0].draft, false)
+          assert.equal(state.latestId, state.releases[0].id)
+          assertNoSecrets(logs, [summaryText(pubEnv)])
+        })
+      }
+    }
+
+    // Whole workflow rerun (fresh preflight) after an interrupted publish must reject the
+    // old tag/draft; only retrying the publish job with the same preflight lock resumes.
+    {
+      // (a) Tag-only state after draft creation response lost/ID null.
+      const fixture = makeFixture(REPO_ROOT)
+      await withServer(fixture, async (apiBase, state) => {
+        const env = baseEnv(fixture, apiBase, tmp)
+        const logs = []
+        const io = { log: (...a) => logs.push(a.join(' ')) }
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
+        const outputs = readOutputs(env.GITHUB_OUTPUT)
+        const pubEnv = makePublishEnv(env, outputs, {
+          GITHUB_STEP_SUMMARY: join(tmp, 'rerun-preflight-tagonly.md'),
+        })
+        state.faults.releaseCreate = 'null-id'
+        await expectRejects(
+          'publish interrupted leaving only tag',
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
+          /unique integer id|missing a valid/,
+        )
+        state.faults.releaseCreate = null
+        assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
+        assert.equal(state.releases.length, 0)
+        const writesBefore = mutating(state).length
+        const rerunEnv = {
+          ...env,
+          GITHUB_OUTPUT: join(tmp, 'rerun-tagonly-out.txt'),
+          GITHUB_STEP_SUMMARY: join(tmp, 'rerun-tagonly-summary.md'),
+        }
+        await expectRejects(
+          'whole workflow rerun rejected with existing tag (new preflight refused)',
+          () =>
+            runPreflight({
+              env: rerunEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
+          /already exists; refusing preflight/,
+        )
+        assert.equal(mutating(state).length, writesBefore, 'rejected full rerun must not write')
+        assert.equal(state.releases.length, 0)
+        assert.equal(state.uploads.length, 0)
+        assertNoSecrets(logs, [summaryText(pubEnv)])
+        check(
+          'whole workflow rerun after tag-only interruption is rejected by new preflight (resume only publish job)',
+        )
+      })
+      // (b) Tag + draft state after upload failure before first asset store.
+      const fixture2 = makeFixture(REPO_ROOT)
+      await withServer(fixture2, async (apiBase, state) => {
+        const env = baseEnv(fixture2, apiBase, tmp)
+        const logs = []
+        const io = { log: (...a) => logs.push(a.join(' ')) }
+        await runPreflight({
+          env,
+          repoRoot: REPO_ROOT,
+          io,
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+        })
+        const outputs = readOutputs(env.GITHUB_OUTPUT)
+        const pubEnv = makePublishEnv(env, outputs, {
+          GITHUB_STEP_SUMMARY: join(tmp, 'rerun-preflight-draft.md'),
+        })
+        state.faults.upload = { 'dist.zip': 'fail-before-store' }
+        await expectRejects(
+          'publish interrupted with tag and draft',
+          () =>
+            runPublish({
+              env: pubEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
+          /HTTP 500/,
+        )
+        state.faults.upload = null
+        assert.equal(state.tags.get(fixture2.tag), MAIN_SHA)
+        assert.equal(state.releases.length, 1)
+        assert.equal(state.releases[0].draft, true)
+        assert.equal(state.releases[0].assets.length, 0)
+        const writesBefore = mutating(state).length
+        const rerunEnv = {
+          ...env,
+          GITHUB_OUTPUT: join(tmp, 'rerun-draft-out.txt'),
+          GITHUB_STEP_SUMMARY: join(tmp, 'rerun-draft-summary.md'),
+        }
+        await expectRejects(
+          'whole workflow rerun rejected with existing tag/draft (new preflight refused)',
+          () =>
+            runPreflight({
+              env: rerunEnv,
+              repoRoot: REPO_ROOT,
+              io,
+              apiBase,
+              offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
+            }),
+          /already exists; refusing preflight/,
+        )
+        assert.equal(mutating(state).length, writesBefore, 'rejected full rerun must not write')
+        assert.equal(state.releases.length, 1)
+        assert.equal(state.releases[0].assets.length, 0)
+        assertNoSecrets(logs, [summaryText(pubEnv)])
+        check(
+          'whole workflow rerun after tag+draft interruption is rejected by new preflight (resume only publish job)',
         )
       })
     }
@@ -2042,6 +3254,7 @@ async function runReleaseTests() {
               io: { log: (...a) => logs.push(a.join(' ')) },
               apiBase,
               offlineTest: true,
+              allowedUploadOrigin: state.uploadBaseUrl,
             }),
           /control characters/,
         )
@@ -2054,6 +3267,71 @@ async function runReleaseTests() {
     {
       const releaseText = readFileSync(join(REPO_ROOT, '.github/workflows/release.yml'), 'utf8')
       const verifyText = readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml'), 'utf8')
+      assert(
+        releaseWorkflow && verifyWorkflow,
+        'release.yml and verify.yml must parse as real YAML',
+      )
+      const jobs = releaseWorkflow.jobs || {}
+      assert.deepEqual(Object.keys(jobs).sort(), ['preflight', 'publish'])
+      assert.deepEqual(
+        Object.keys(jobs.preflight.outputs || {}).sort(),
+        [...LOCKED_OUTPUT_KEYS].sort(),
+      )
+      for (const key of LOCKED_OUTPUT_KEYS) {
+        assert.equal(
+          String(jobs.preflight.outputs[key]).trim(),
+          `\${{ steps.lock.outputs.${key} }}`,
+          `preflight job output ${key} must map to steps.lock.outputs.${key}`,
+        )
+      }
+      const preflightStep = findWorkflowStep(releaseWorkflow, 'preflight')
+      const publishStep = findWorkflowStep(releaseWorkflow, 'publish')
+      assert(preflightStep && preflightStep.id === 'lock')
+      assert(publishStep)
+      assert.deepEqual(
+        Object.keys(preflightStep.env).sort(),
+        ['GH_TOKEN', ...INPUT_ENV_KEYS].sort(),
+      )
+      assert.equal(String(preflightStep.env.GH_TOKEN).trim(), '\${{ github.token }}')
+      for (const key of INPUT_ENV_KEYS) {
+        const inputName = key.toLowerCase()
+        assert.equal(
+          String(preflightStep.env[key]).trim(),
+          `\${{ inputs.${inputName} }}`,
+          `preflight input ${key} mapping`,
+        )
+        assert.equal(
+          String(publishStep.env[key]).trim(),
+          `\${{ inputs.${inputName} }}`,
+          `publish input ${key} mapping`,
+        )
+      }
+      const expectedLockedEnvKeys = LOCKED_OUTPUT_KEYS.map((k) => `LOCKED_${k.toUpperCase()}`)
+      assert.deepEqual(
+        Object.keys(publishStep.env)
+          .filter((k) => k.startsWith('LOCKED_'))
+          .sort(),
+        [...expectedLockedEnvKeys].sort(),
+      )
+      assert.deepEqual(
+        Object.keys(publishStep.env).sort(),
+        ['GH_TOKEN', ...INPUT_ENV_KEYS, ...expectedLockedEnvKeys].sort(),
+      )
+      for (const key of LOCKED_OUTPUT_KEYS) {
+        const envKey = `LOCKED_${key.toUpperCase()}`
+        assert.equal(
+          String(publishStep.env[envKey]).trim(),
+          `\${{ needs.preflight.outputs.${key} }}`,
+          `publish env ${envKey} must consume needs.preflight.outputs.${key}`,
+        )
+      }
+      assert.equal(jobs.preflight.environment, undefined)
+      assert.equal(jobs.publish.environment, 'release')
+      assert.equal(jobs.publish.needs, 'preflight')
+      assert.deepEqual(jobs.preflight.permissions, { contents: 'read', actions: 'read' })
+      assert.deepEqual(jobs.publish.permissions, { contents: 'write', actions: 'read' })
+      assert.deepEqual(releaseWorkflow.permissions, {})
+      assert.equal(jobs.publish['if'], "github.ref == 'refs/heads/main'")
       for (const key of LOCKED_OUTPUT_KEYS) {
         assert(
           releaseText.includes(
@@ -2105,7 +3383,7 @@ async function runReleaseTests() {
       assert(verifyText.includes('VITE_NODEKEEP_UPDATE: nodekeep'))
       assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update nodekeep'))
       check(
-        'workflow wiring/static safety: all locked outputs & inputs mapped, protected environment, minimal permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
+        'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, protected environment, minimal permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
       )
     }
   } finally {

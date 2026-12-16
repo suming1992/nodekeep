@@ -8,11 +8,14 @@
 //     tracked release-notes file and two license/notice blobs. Writes outputs + a human
 //     approval summary. Never mutates GitHub.
 //   publish (protected environment "release", contents:write + actions:read): reads
-//     only the locked preflight outputs, re-verifies everything by API/artifact ID,
+//     only the locked preflight outputs (mapped through jobs.preflight.outputs to
+//     LOCKED_* env), re-verifies everything by API/artifact ID,
 //     re-checks main before the first write, then creates tag, draft release (using
 //     the unique ID from the creation response), uploads missing expected assets only
-//     and publishes by release ID. Safe to re-run after interruption; conflicts or
-//     drift fail closed and never overwrite/delete existing GitHub objects.
+//     via the draft's validated HTTPS uploads.github.com upload_url template, does a
+//     final complete main/tag/release/assets re-read before PATCH, and publishes by
+//     release ID. Interrupted publishes resume only by retrying this job with the same
+//     preflight lock; conflicts or drift fail closed and never overwrite/delete objects.
 //
 // Pure Node built-ins; no npm dependencies, no rebuild commands. Offline selftest uses
 // an injected local HTTP API server via --offline-api-base (only with NK_OFFLINE_SELFTEST=1).
@@ -97,6 +100,8 @@ export const INPUT_ENV_KEYS = [
   'CONFIRM_SHA',
   'APPROVAL_RECORD',
 ]
+export const ALLOWED_UPLOAD_HOST = 'uploads.github.com'
+export const UPLOAD_TEMPLATE_SUFFIX = '{?name,label}'
 
 export class ReleaseError extends Error {
   constructor(message) {
@@ -261,8 +266,94 @@ function readLocalPackage(repoRoot) {
   return pkg
 }
 
+// Validate a release object's upload_url template before any asset upload:
+// production requires https://uploads.github.com/repos/<target repo>/releases/<draft id>/assets{?name,label};
+// offline selftest may point only at the explicitly supplied mock upload origin.
+export function validateUploadUrlTemplate(
+  uploadUrl,
+  { repo, releaseId, offlineTest = false, allowedUploadOrigin = null } = {},
+) {
+  assert(
+    typeof repo === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo),
+    'invalid repository for upload_url validation',
+  )
+  assert(isPositiveInt(releaseId), 'invalid release id for upload_url validation')
+  assert(
+    typeof uploadUrl === 'string' && uploadUrl.length > 0,
+    'release upload_url missing; refusing asset upload',
+  )
+  assert(
+    uploadUrl.endsWith(UPLOAD_TEMPLATE_SUFFIX),
+    `release upload_url must end with template ${UPLOAD_TEMPLATE_SUFFIX}`,
+  )
+  const base = uploadUrl.slice(0, -UPLOAD_TEMPLATE_SUFFIX.length)
+  assert(!/[{}]/.test(base), 'release upload_url contains unexpected template braces')
+  let u
+  try {
+    u = new URL(base)
+  } catch {
+    fail('release upload_url is not a valid URL')
+  }
+  assert(!u.username && !u.password, 'release upload_url must not contain credentials')
+  assert(
+    u.search === '' && u.hash === '',
+    'release upload_url template must not contain query or fragment',
+  )
+  if (offlineTest) {
+    assert(
+      typeof allowedUploadOrigin === 'string' && allowedUploadOrigin.length > 0,
+      'offline allowed upload origin missing',
+    )
+    let allowed
+    try {
+      allowed = new URL(allowedUploadOrigin)
+    } catch {
+      fail('offline allowed upload origin is invalid')
+    }
+    assert(
+      (allowed.protocol === 'http:' || allowed.protocol === 'https:') &&
+        allowed.pathname === '/' &&
+        !allowed.search &&
+        !allowed.hash &&
+        !allowed.username &&
+        !allowed.password,
+      'offline allowed upload origin must be scheme://host[:port]',
+    )
+    assert(
+      u.protocol === allowed.protocol && u.host === allowed.host,
+      `release upload_url does not match allowed upload origin ${allowed.origin}`,
+    )
+  } else {
+    assert(
+      u.protocol === 'https:' && u.host === ALLOWED_UPLOAD_HOST,
+      `release upload_url must target https://${ALLOWED_UPLOAD_HOST}`,
+    )
+  }
+  assert(
+    u.pathname === `/repos/${repo}/releases/${releaseId}/assets`,
+    'release upload_url repository/release/path mismatch',
+  )
+  return `${u.protocol}//${u.host}${u.pathname}${UPLOAD_TEMPLATE_SUFFIX}`
+}
+
+export function expandAssetUploadUrl(uploadTemplate, assetName) {
+  assert(
+    typeof uploadTemplate === 'string' && uploadTemplate.endsWith(UPLOAD_TEMPLATE_SUFFIX),
+    'invalid upload template for asset',
+  )
+  assert(
+    typeof assetName === 'string' && assetName.length > 0 && assetName.length <= 128,
+    'invalid asset name',
+  )
+  assert(
+    !/[\u0000-\u001f\u007f-\u009f/\\]/.test(assetName) && assetName !== '.' && assetName !== '..',
+    'asset name contains forbidden characters',
+  )
+  return uploadTemplate.replace(UPLOAD_TEMPLATE_SUFFIX, `?name=${encodeURIComponent(assetName)}`)
+}
+
 class GitHubApi {
-  constructor({ baseUrl, token, io, offlineTest = false }) {
+  constructor({ baseUrl, token, io, offlineTest = false, allowedUploadOrigin = null }) {
     assert(typeof baseUrl === 'string' && baseUrl.length > 0, 'API base URL missing')
     if (baseUrl !== DEFAULT_API_BASE) {
       assert(offlineTest === true, 'non-default API base is allowed only for offline selftest')
@@ -275,6 +366,13 @@ class GitHubApi {
     this.token = token
     this.io = io
     this.offlineTest = offlineTest
+    if (offlineTest) {
+      assert(
+        typeof allowedUploadOrigin === 'string' && allowedUploadOrigin.length > 0,
+        'offline selftest requires an explicit allowed upload origin',
+      )
+    }
+    this.allowedUploadOrigin = allowedUploadOrigin
     this.requestLog = []
   }
 
@@ -390,6 +488,63 @@ class GitHubApi {
     const r = await this.get(`/repos/${repo}/releases/${id}`)
     assert(isPositiveInt(r.data?.id) && r.data.id === id, 'release response id mismatch')
     return r.data
+  }
+
+  validateReleaseUploadUrl(rel, repo, expectedReleaseId) {
+    return validateUploadUrlTemplate(rel?.upload_url, {
+      repo,
+      releaseId: expectedReleaseId,
+      offlineTest: this.offlineTest,
+      allowedUploadOrigin: this.allowedUploadOrigin,
+    })
+  }
+
+  async uploadReleaseAsset({ repo, releaseId, uploadTemplate, asset }) {
+    const template = validateUploadUrlTemplate(uploadTemplate, {
+      repo,
+      releaseId,
+      offlineTest: this.offlineTest,
+      allowedUploadOrigin: this.allowedUploadOrigin,
+    })
+    const url = expandAssetUploadUrl(template, asset.name)
+    const contentType = asset.name === 'dist.zip' ? 'application/zip' : 'text/plain; charset=utf-8'
+    const res = await this.rawFetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'NodeKeep-Release-Workflow',
+        'Content-Type': contentType,
+        'Content-Length': String(asset.bytes.length),
+      },
+      body: asset.bytes,
+      redirect: 'manual',
+    })
+    this.requestLog.push({ method: 'POST', url: safeUrl(url), status: res.status, kind: 'upload' })
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      fail(
+        `release asset upload ${asset.name} returned HTTP ${res.status} redirect; refusing to follow or forward credentials`,
+      )
+    }
+    if (res.status !== 201) {
+      let detail = ''
+      try {
+        detail = this.safeErrorText(await res.text())
+      } catch {
+        detail = ''
+      }
+      fail(
+        `release asset upload ${asset.name} returned HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
+      )
+    }
+    let data
+    try {
+      data = await res.json()
+    } catch {
+      fail(`release asset upload ${asset.name} returned invalid JSON`)
+    }
+    return data
   }
 
   async listRunArtifacts(repo, runId) {
@@ -1094,6 +1249,7 @@ export async function runPreflight({
   io = console,
   apiBase,
   offlineTest = false,
+  allowedUploadOrigin = null,
 } = {}) {
   const inputs = validateInputStrings(env)
   const ctx = validateGitHubEnv(env, inputs)
@@ -1106,6 +1262,7 @@ export async function runPreflight({
     token: ctx.token,
     io,
     offlineTest: ctx.offlineTest,
+    allowedUploadOrigin,
   })
 
   // Read-only preflight: resolve everything from GitHub APIs + tracked blobs + artifact by ID.
@@ -1209,6 +1366,7 @@ export async function runPublish({
   io = console,
   apiBase,
   offlineTest = false,
+  allowedUploadOrigin = null,
 } = {}) {
   const inputs = validateInputStrings(env)
   const ctx = validateGitHubEnv(env, inputs)
@@ -1226,6 +1384,7 @@ export async function runPublish({
     token: ctx.token,
     io,
     offlineTest: ctx.offlineTest,
+    allowedUploadOrigin,
   })
   const resumedNotes = []
 
@@ -1414,6 +1573,7 @@ export async function runPublish({
       created.data.draft === true && created.data.prerelease === false,
       'created release is not a non-prerelease draft',
     )
+    api.validateReleaseUploadUrl(created.data, ctx.repository, id)
     const byId = await api.getReleaseById(ctx.repository, id)
     assert(
       byId.draft === true && byId.prerelease === false,
@@ -1426,6 +1586,7 @@ export async function runPublish({
       notesText,
       label: 'draft by id',
     })
+    api.validateReleaseUploadUrl(byId, ctx.repository, id)
     assert(
       Array.isArray(byId.assets) && byId.assets.length === 0,
       'new draft release unexpectedly already has assets',
@@ -1460,13 +1621,14 @@ export async function runPublish({
       existing = freshExisting
       continue
     }
-    const contentType = asset.name === 'dist.zip' ? 'application/zip' : 'text/plain; charset=utf-8'
-    const uploaded = await api.post(
-      `/repos/${ctx.repository}/releases/${relId}/assets?name=${encodeURIComponent(asset.name)}`,
-      asset.bytes,
-      { expected: [201], headers: { 'Content-Type': contentType } },
-    )
-    const a = uploaded.data
+    // Use only this draft's upload_url template on the upload host, never the API base.
+    const uploadTemplate = api.validateReleaseUploadUrl(fresh, ctx.repository, relId)
+    const a = await api.uploadReleaseAsset({
+      repo: ctx.repository,
+      releaseId: relId,
+      uploadTemplate,
+      asset,
+    })
     assert(isPositiveInt(a?.id), `uploaded asset ${asset.name} response missing id`)
     assert(a.name === asset.name, `uploaded asset name mismatch for ${asset.name}`)
     assert(a.state === 'uploaded', `uploaded asset ${asset.name} state is not uploaded`)
@@ -1497,18 +1659,56 @@ export async function runPublish({
     allowMissing: false,
   })
   assert(rel.assets.length === 3, 'draft must have exactly three assets before publishing')
+  for (const [name, a] of assetsBeforePublish) {
+    const known = existing.get(name)
+    assert(
+      known && known.id === a.id,
+      `asset id changed between upload and post-upload read for ${name}`,
+    )
+  }
 
-  // 4) Publish by release ID (never by tag), after re-checking main and draft state.
+  // 4) Publish by release ID (never by tag), after the final complete re-read of main, tag and draft object.
+  // This reduces drift risk; it cannot eliminate platform-side races, so post-publish verification remains.
   const mainBeforePublish = await api.getMainSha(ctx.repository)
   assert(
     mainBeforePublish === locked.main_sha,
     'main moved before publish; leaving draft unpublished',
   )
+  const tagBeforePublish = await api.getTagRef(ctx.repository, locked.tag)
+  assert(
+    tagBeforePublish &&
+      tagBeforePublish.object?.sha === locked.main_sha &&
+      tagBeforePublish.object?.type === 'commit',
+    'tag target changed before publish; leaving draft unpublished',
+  )
   const current = await api.getReleaseById(ctx.repository, relId)
+  assert(current.id === relId, 'release id changed before publish')
+  validateReleaseCore(current, {
+    tag: locked.tag,
+    mainSha: locked.main_sha,
+    mainRef: mainBeforePublish,
+    notesText,
+    label: 'pre-publish final re-read',
+  })
   assert(
     current.draft === true && current.prerelease === false,
     'release is no longer a draft before publish',
   )
+  const currentAssets = validateDraftAssets(current, expectedAssets, 'pre-publish final re-read', {
+    allowMissing: false,
+  })
+  assert(current.assets.length === 3, 'pre-publish final re-read asset count mismatch')
+  for (const [name, a] of assetsBeforePublish) {
+    const nowAsset = currentAssets.get(name)
+    assert(nowAsset.id === a.id, `pre-publish asset id changed for ${name}`)
+    assert(
+      nowAsset.name === a.name &&
+        nowAsset.size === a.size &&
+        nowAsset.digest === a.digest &&
+        nowAsset.state === a.state,
+      `pre-publish asset fields changed for ${name}`,
+    )
+  }
   const publishRes = await api.patch(`/repos/${ctx.repository}/releases/${relId}`, {
     draft: false,
     prerelease: false,

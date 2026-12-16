@@ -7,7 +7,7 @@
 | 工作流 | 触发 | 权限 | 作用 |
 |---|---|---|---|
 | `.github/workflows/verify.yml`（`Verify NodeKeep`） | `pull_request`、`push` main、`workflow_dispatch`、`workflow_call` | `contents: read` | 自动编译验证：离线发布/归档反例自测、冻结安装、类型检查、构建、品牌/更新安全/版本/缓存单测、M1–M3 与 m3-compat 回归、许可/第三方声明校验、**先由专用脚本完整验归档再解包比对**、打包上传绑定 SHA 的 artifact。无发布/写入步骤。 |
-| `.github/workflows/release.yml`（`Publish NodeKeep release (manual approval)`） | **仅 `workflow_dispatch`**（main） | 顶层 `{}`；`preflight`：`contents: read` + `actions: read`（无 environment）；`publish`：`contents: write` + `actions: read`，`environment: release` | 两阶段：只读预检锁定明确对象并输出审批摘要；受保护环境批准后由 `publish` 按锁定输出/制品 ID 复验并发布。无任何安装、构建、打包步骤，无 PAT/secrets。 |
+| `.github/workflows/release.yml`（`Publish NodeKeep release (manual approval)`） | **仅 `workflow_dispatch`**（main） | 顶层 `{}`；`preflight`：`contents: read` + `actions: read`（无 environment）；`publish`：`contents: write` + `actions: read`，`environment: release` | 两阶段：只读预检锁定明确对象并输出审批摘要；受保护环境批准后由 `publish` 按锁定输出/制品 ID 复验并发布。29 项 `steps.lock.outputs` 逐项映射为同名 `jobs.preflight.outputs` 并由 `publish` 的 `needs.preflight.outputs` 消费；无任何安装、构建、打包步骤，无 PAT/secrets。 |
 | 旧 `deploy.yml` | — | — | 已删除（旧版含 PAT、release-please、多 gh-pages 分支与 GHCR 镜像发布）；NodeKeep 不自动发布、不启用 Pages、不推送镜像。 |
 
 ## 2. 自动编译验证（verify.yml）
@@ -76,13 +76,13 @@ gh workflow run release.yml --ref main \
 3. **固定文稿与受跟踪文件**：通过 `GET git/trees/<main_sha>?recursive=1` 证明 `docs/release-notes.md`、`LICENSE`、`public/THIRD_PARTY_NOTICES.md`、`.github/workflows/verify.yml` 均为受跟踪常规 blob（mode `100644`，拒绝 symlink `120000`/子模块/目录/缺失）；通过 `GET git/blobs/<sha>` 校验 blob SHA 并读取内容：本地检出文件与 API blob 逐字节一致；发布说明通过 UTF-8/控制字符/大小校验；`LICENSE` 保留 MIT 全文；记录各 blob SHA/文件 SHA-256。
 4. **Verify 运行身份（不只看同名工作流）**：获取 run 与 attempt；要求 `run.id == run_id`、`run.run_attempt == attempt`、`name == Verify NodeKeep`、`path == .github/workflows/verify.yml`、`event == push`、`head_branch == main`、`head_sha == main_sha`、`repository/head_repository == 目标仓`、`status == completed`、`conclusion == success`；`GET actions/workflows/<workflow_id>` 证明同一 workflow id 的 name/path/state 与上述一致；attempt 记录同样成功；attempt jobs 全部成功且时间戳有效；同时锁定 `verify.yml` 在 main SHA 的 blob SHA/SHA-256。
 5. **artifact ID 与独立预期摘要**：run artifacts 必须恰好 1 个且 name 为 `nodekeep-dist-<main_sha>`、未过期、`digest` 为 `sha256:<hex>`、`size_in_bytes` 有效、`created_at` 位于锁定 attempt 的 job 时间窗内；按 ID 再次查询一致；按 artifact ID 下载归档（不转发 Authorization 到签名下载 URL、不记录签名查询串），复算外层归档 SHA-256 与 `size` 必须匹配 API 元数据；校验外层归档恰为 3 个根级常规文件；校验三份文件实际 SHA-256 分别等于**独立输入**的三份预期摘要；校验 `dist.zip.sha256` 单条精确指向 `dist.zip`、内层 `dist.zip` 严格归档规则与两份声明逐字一致、build-info 键集合与字段绑定。
-6. **输出**：把上述全部对象写入 `GITHUB_OUTPUT`（供 `publish` job 通过 `needs.preflight.outputs` 读取）并写入人类审批摘要 `GITHUB_STEP_SUMMARY`（仓库、main SHA、tag、工作流路径/id/blob、run/attempt/URL、artifact ID/name/外层摘要/大小、三份预期摘要、固定文稿路径/blob/sha256、LICENSE/声明/文件数/manifest、`approval_record`、外部前提警告）。预检不写 GitHub、不打标、不建 Release。
+6. **输出**：把上述全部 29 个对象写入步骤 `GITHUB_OUTPUT`，再在 `release.yml` 中逐项映射为同名 **`jobs.preflight.outputs.<key>`**（`${{ steps.lock.outputs.<key> }}`），由 `publish` 的 `LOCKED_<KEY>` 环境变量以 **`${{ needs.preflight.outputs.<key> }}`** 消费；并写入人类审批摘要 `GITHUB_STEP_SUMMARY`（仓库、main SHA、tag、工作流路径/id/blob、run/attempt/URL、artifact ID/name/外层摘要/大小、三份预期摘要、固定文稿路径/blob/sha256、LICENSE/声明/文件数/manifest、`approval_record`、外部前提警告）。任一输出缺失或 job/publish 映射缺失、错配都会使 `publish` 收不到/收到错误 `LOCKED_*` 并在写前拒绝，不能靠手填环境绕过工作流映射；离线自测以真实 YAML 解析逐项校验三层传递并注入缺失/错映射反例。预检不写 GitHub、不打标、不建 Release。
 
 ### 3.4 阶段二：受保护环境批准后发布（`publish` job）
 
 `publish` 依赖 `preflight` 并绑定 `environment: release`（受保护环境的审核人应先核对预检摘要中的明确对象再批准）。`node scripts/nk-release.mjs publish` 仅在批准后运行，且全程**不重建**：
 
-1. **锁定输出完整性与输入一致性**：逐一要求 29 个 `LOCKED_*` 输出非空、单行、无控制字符，并与输入/本地 package/目标仓/main SHA/tag/三份摘要/批准记录/nodekeep 包名严格一致；任一缺失/空值/篡改即拒绝，且发生在任何写操作前。
+1. **锁定输出完整性与输入一致性**：逐一要求 29 个 `LOCKED_*` 输出非空、单行、无控制字符，并与输入/本地 package/目标仓/main SHA/tag/三份摘要/批准记录/nodekeep 包名严格一致；任一缺失/空值/篡改/映射错配即拒绝，且发生在任何写操作前。
 2. **写前复验（全部通过才进入写入）**：
    - 重新检查 main 仍等于锁定 SHA；重新通过 API tree/blob 验证固定发布说明、LICENSE、第三方声明、verify 工作流的 blob/hash 与锁定值一致，固定说明无控制字符；
    - 重新解析 run/attempt：必须是当前最新 attempt、成功、同一 workflow id/path、main SHA、仓库一致；artifact 仍为同一 ID/name/外层 digest/size、未过期、仍在 attempt 窗口；
@@ -91,13 +91,13 @@ gh workflow run release.yml --ref main \
 3. **写入顺序（按 ID，不按 tag 发布）**：
    - 标签：不存在则 `POST git/refs` 创建指向锁定 main SHA 的轻量标签并回读验证；已存在则必须指向同一 SHA（否则冲突拒绝，不覆盖/不移动）。
    - 草稿 Release：不存在则 `POST releases` 创建非预发布草稿，**直接取本次创建响应中的唯一整数 ID**（缺失、null、非正整数立即失败，不再上传/发布）；按 ID 回读校验 tag/target、draft/prerelease、固定发布说明正文与标题，并确认同 tag 仅此一个 Release/草稿。已有草稿只能按 ID 验证后继续。
-   - 资产：仅上传缺失的预期三份文件（`dist.zip`、`dist.zip.sha256`、`dist-build-info.txt`），按 release ID 上传；已存在同名资产必须已符合锁定大小/摘要/uploaded 状态并被复用，不重复上传、不覆盖、不删除；每份上传响应校验 id/name/size/digest/state。
+- 资产：仅上传缺失的预期三份文件（`dist.zip`、`dist.zip.sha256`、`dist-build-info.txt`），严格使用**本次草稿响应/按 ID 回读返回的 `upload_url` 模板**上传到独立上传主机（绝不向 API 主机上传）：校验模板为 HTTPS 且主机为 `uploads.github.com`（离线自测仅允许显式指定的本地上传源）、路径仓库/Release ID/`/assets` 与草稿一致、模板尾缀 `{?name,label}` 完整、无凭据/额外查询/片段，资产名用 `encodeURIComponent` 编码；上传前按 ID 再回读草稿并复核 `upload_url`；禁止跟随重定向（遇到 3xx 直接失败，不向重定向目标转发凭据），错误目标/重定向目标不发起请求；每份上传响应校验 id/name/size/digest/state；已存在同名资产必须已符合锁定大小/摘要/uploaded 状态并被复用，不重复上传、不覆盖、不删除。
    - 复核：按 ID 重读草稿，确认 tag 指向锁定 SHA、draft/prerelease、正文/标题、恰好三份资产（名称/大小/digest/state/id 唯一）。
-   - 公开：再次核对 main 仍为锁定 SHA 且草稿仍为草稿；**按 release ID** `PATCH releases/{id}`（`draft=false, prerelease=false, make_latest=true`），绝不按 tag 编辑；随后按 ID 复核 `draft=false`、`prerelease=false`、`published_at`、正文/标题/三份资产 ID/大小/摘要、tag 指向、`/releases/latest` 为该 release ID。摘要只输出 release URL、资产 ID/大小/摘要与锁定对象，不含 token 或签名查询参数。
+- 公开：在 PATCH 前做**最后一次完整回读**：重核 main 仍为锁定 SHA、标签存在且轻量指向锁定 main SHA、按 ID 读取的 Release 对象 `id`/`tag_name`/`target_commitish`/标题/锁定正文/`draft=true`/`prerelease=false` 与三份资产 `id`/名称/大小/摘要/`uploaded` 状态逐项未漂移（任何一项漂移，包括仅在该最后回读出现的漂移，都零 PATCH 失败）；随后**按 release ID** `PATCH releases/{id}`（`draft=false, prerelease=false, make_latest=true`），绝不按 tag 编辑；随后按 ID 复核 `draft=false`、`prerelease=false`、`published_at`、正文/标题/三份资产 ID/大小/摘要、tag 指向、`/releases/latest` 为该 release ID（保留发布后复核，**不宣称最后回读消除平台侧竞态**）。摘要只输出 release URL、资产 ID/大小/摘要与锁定对象，不含 token 或签名查询参数。
 4. **空值/冲突/中断与安全续办**：
    - 空值/畸形：空/缺失/非整数的草稿 ID、缺失/空 `LOCKED_*`、缺失输入、畸形 JSON、非 2xx 均失败关闭；不猜测、不继续写。
    - 冲突：标签指向其他 SHA、同 tag 多个 Release/草稿、已有 Release/草稿字段/正文/资产大小/摘要不匹配、额外资产、草稿无 tag、主分支漂移、重跑 attempt 变化、artifact ID/摘要漂移、无批准/篡改预期摘要 → 一律拒绝且不覆盖/不删除/不强制移动。
-   - 中断后安全续办（可重跑同一预检输出/同一输入）：仅标签已建（草稿无/ID 响应无效）→ 复用匹配标签并创建草稿；草稿已建但资产未齐或部分已上传 → 复用匹配草稿与已上传匹配资产，仅补缺失资产；资产齐但 PATCH 未应用/失败 → 复用草稿按 ID 公开；PATCH 已应用但响应丢失 → 重跑识别 `published` 且与锁定对象完全一致，作为幂等 no-op 成功，不重复创建/上传；所有续办前仍复验 main/artifact/说明与冲突状态。若状态不匹配，则保留现场并失败，由人工核清后处理，禁止自动删除或覆盖。
+- 中断后安全续办：**必须保留同一次已核预检锁定**，只重试 `publish` job（例如仅重跑失败作业，消费同一 run 的 `needs.preflight.outputs`；不重新预检、不手填/替换锁定环境）。仅标签已建（草稿无/ID 响应无效）→ 复用匹配标签并创建草稿；草稿已建但资产未齐或部分已上传 → 复用匹配草稿与已上传匹配资产，仅补缺失资产；资产齐但 PATCH 未应用/失败 → 复用草稿按 ID 公开；PATCH 已应用但响应丢失 → 重跑识别 `published` 且与锁定对象完全一致，作为幂等 no-op 成功，不重复创建/上传；所有续办前仍复验 main/artifact/说明与冲突状态。**整次重跑工作流**会重新执行只读预检并遇到中断遗留的旧标签/草稿，按冲突规则拒绝（必须停下人工核清，不得删除/覆盖旧对象）；若状态不匹配，则保留现场并失败，禁止自动删除或覆盖。
 5. **不重建/不换包**：`publish` 作业无 install/build/zip 命令，仅下载按 ID 锁定的 verify artifact；三份上传字节与验证时字节完全一致。
 
 ## 4. 失败/冲突与回滚
@@ -123,5 +123,5 @@ gh workflow run release.yml --ref main \
 
 ## 7. 离线自测与未测边界
 
-- `scripts/nk-release-selftest.mjs`（verify.yml 自动运行；仅本地 mock HTTP API 与合成归档，无外网、无真实打标/发布）覆盖：归档/摘要/发布说明正常与拒绝反例；预检正常/拒绝（未改名、错 ref/SHA、PR、同名异工作流、重跑换 attempt、artifact ID/摘要漂移、外部文件/链接/控制字符、缺失预期摘要等）；发布拒绝（空/缺失锁定输出、main 漂移、artifact 漂移、冲突标签/发布/草稿/资产、未改名、缺批准）；草稿创建返回 null/缺失 ID、上传 422、PATCH 前/后中断与安全续办；工作流接线/权限/禁重建/固定文稿/先验归档静态核对。**它只证明本地逻辑与拒绝路径，不证明 GitHub 远端环境已受保护、群主批准已存在或真实仓库已改名/可访问。**
-- 未在远端执行任何真实发布工作流/打标/Release；未配置或验证 GitHub `release` environment 保护/分支保护；未做真实 Actions 运行；待 A/B 面板路径修订合并后仍需按后续授权流程另行验证。
+- `scripts/nk-release-selftest.mjs`（verify.yml 自动运行；仅本地 mock HTTP API/独立本地上传主机与合成归档，无外网、无真实打标/发布）覆盖：归档/摘要/发布说明正常与拒绝反例；预检正常/拒绝（未改名、错 ref/SHA、PR、同名异工作流、重跑换 attempt、artifact ID/摘要漂移、外部文件/链接/控制字符、缺失预期摘要等）；**真实 YAML 解析 + 离线样本逐项验证 29 个 step 输出→job 输出→publish 消费三层传递，缺失/错映射（含删键、错表达式、缺步骤输出）零写入拒绝**；上传目标（独立上传主机、API 主机零上传、`upload_url` 模板主机/仓库/ID/路径/协议/凭据/模板缺失拒绝、上传前 fresh 回读、302 重定向不跟随且不泄露凭据/不触碰探测目标、资产名编码）与三件原样上传/部分中断只补缺件；**PATCH 前最后一次回读漂移仅在最后出现**（标题/正文/tag/target、草稿/预发布、三资产 ID/名称/大小/摘要/状态/多缺、标签指向）零 PATCH 反例与发布后复核；中断续办与整次重跑遇旧标签/草稿拒绝；草稿创建返回 null/缺失 ID、上传 422、PATCH 前/后中断；工作流接线/权限/禁重建/固定文稿/先验归档静态核对。**它只证明本地逻辑与拒绝路径，不证明 GitHub 远端环境已受保护、群主批准已存在或真实仓库已改名/可访问。**
+- 未在远端执行任何真实发布工作流/打标/Release；未配置或验证 GitHub `release` environment 保护/分支保护；未做真实 Actions 运行；**真实 GitHub Actions artifact 外层 zip 格式适配为非阻断未测项**（工作流按“精确三份根级常规文件”严格校验，若实际平台布局不同将失败关闭，需上线前首跑人工核实）；待 A/B 面板路径修订合并后仍需按后续授权流程另行验证。
