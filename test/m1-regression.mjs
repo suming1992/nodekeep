@@ -249,7 +249,7 @@ const createClashMock = async ({
 
 // ---------- 隔离浏览器与页面脚本 ----------
 const EXTERNAL_UPDATE_URLS = {
-  'https://api.github.com/repos/Zephyruso/zashboard/releases/latest': () => ({
+  'https://api.github.com/repos/suming1992/nodekeep/releases/latest': () => ({
     tag_name: `v${APP_VERSION}`,
   }),
   'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest': () => ({

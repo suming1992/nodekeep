@@ -231,7 +231,7 @@ const createClashMock = async ({
 
 // ---------- 隔离浏览器与页面脚本（保持外部网络拦截） ----------
 const EXTERNAL_UPDATE_URLS = {
-  'https://api.github.com/repos/Zephyruso/zashboard/releases/latest': () => ({
+  'https://api.github.com/repos/suming1992/nodekeep/releases/latest': () => ({
     tag_name: `v${APP_VERSION}`,
   }),
   'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest': () => ({
@@ -1732,7 +1732,7 @@ const runClashPathScenarios = async ({ appUrl, browser }) => {
               variant.version.meta === true &&
               item.kind === 'fetch' &&
               item.method === 'GET' &&
-              item.url === 'https://api.github.com/repos/Zephyruso/zashboard/releases/latest',
+              item.url === 'https://api.github.com/repos/suming1992/nodekeep/releases/latest',
           ),
         describeExternal(beforeReload),
       )

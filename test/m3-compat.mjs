@@ -1,4 +1,6 @@
-// node test/m3-compat.mjs [--mobile] [--dist <build-directory>]
+// node test/m3-compat.mjs [--mobile] [--dist <build-directory>] [--update disabled|nodekeep]
+// --update 须与被测构建的 VITE_NODEKEEP_UPDATE 一致（默认 disabled：面板零更新查询）；
+// 源码模式下会据此设置 VITE_NODEKEEP_UPDATE 再起 dev server。
 // Add --real <sing-box-1.12.14-binary> to run only the isolated null and single-rule cases.
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -7,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { createServer } from 'vite'
 import pkg from '../package.json' with { type: 'json' }
+import { BRAND } from '../src/config/brand.ts'
 import { connectBrowser, sleep, waitFor } from './lib/cdp.mjs'
 import { launchChrome } from './lib/chrome.mjs'
 import { createClashM3Mock, createClashRules } from './lib/clash-m3-mock.mjs'
@@ -15,14 +18,18 @@ import { withSingboxClash } from './lib/singbox-clash.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
 
 const {
-  values: { dist, mobile, real },
+  values: { dist, mobile, real, update },
 } = parseArgs({
   options: {
     dist: { type: 'string' },
     mobile: { type: 'boolean', default: false },
     real: { type: 'string' },
+    update: { type: 'string', default: 'disabled' },
   },
 })
+assert.ok(['disabled', 'nodekeep'].includes(update), '--update 只能是 disabled 或 nodekeep')
+const updateEnabled = update === 'nodekeep'
+const updateUrl = `https://api.github.com/repos/${BRAND.repo}/releases/latest`
 const viewport = mobile ? { mobile, width: 390, height: 844 } : { width: 1440, height: 980 }
 const singbox = { version: 'sing-box 1.12.14' }
 const oneRule = [{ ...createClashRules()[0], payload: 'val.invalid' }]
@@ -36,6 +43,8 @@ const updateModes = [
   'cached',
   'stale',
   'manual',
+  'no-asset',
+  'invalid-tag',
 ]
 const cases = [
   { name: 'null', rules: null },
@@ -56,8 +65,11 @@ const cases = [
 ]
 
 // Installed before the app runs. Only the ephemeral test servers may receive requests.
-function install({ port, password = '', mode, appVersion }) {
+function install({ port, password = '', mode, appVersion, updateUrl }) {
   localStorage.clear()
+  // 面板更新缓存（IndexedDB）同源跨页面持久：先删库再让应用打开（IDB 按请求顺序排队），
+  // 否则前一个 Mihomo 用例的查询结果会在 1 小时内被后续用例命中，updates 计数恒为 0（基线 dae5056 同样受影响）
+  indexedDB.deleteDatabase('zashboard-cache')
   const backend = {
     uuid: 'test',
     type: 'clash',
@@ -69,8 +81,8 @@ function install({ port, password = '', mode, appVersion }) {
     label: 'Test',
     disableUpgradeCore: true,
   }
-  const updateUrl = 'https://api.github.com/repos/Zephyruso/zashboard/releases/latest'
-  const newer = { tag_name: 'v999.0.0' }
+  const dist = [{ name: 'dist.zip' }, { name: 'dist.zip.sha256' }]
+  const newer = { tag_name: 'v999.0.0', assets: dist }
   const backends = [backend]
   if (mode === 'stale') backends.push({ ...backend, uuid: 'next', label: 'Next' })
   const seed = {
@@ -125,11 +137,15 @@ function install({ port, password = '', mode, appVersion }) {
       if (mode === 'reject') throw Error('offline fixture')
       if (mode === '503') return Response.json(newer, { status: 503 })
       if (mode === 'bad-json') return new Response('{')
+      if (mode === 'no-asset') return Response.json({ ...newer, assets: [] })
+      if (mode === 'invalid-tag') return Response.json({ tag_name: 'latest', assets: dist })
       if (mode === 'stale')
         await new Promise((resolve) => {
           window.releaseUpdate = resolve
         })
-      return Response.json(mode && mode !== 'current' ? newer : { tag_name: 'v' + appVersion })
+      return Response.json(
+        mode && mode !== 'current' ? newer : { tag_name: 'v' + appVersion, assets: dist },
+      )
     }
     allow(init?.method || input?.method || 'GET', url)
     return original(input, init)
@@ -162,14 +178,13 @@ async function until(page, expression) {
 async function checkUpdate(page, mode) {
   await page.evaluate("location.hash='#/settings?section=generalSettings'")
   const upgrade = `document.querySelector('[id$=".upgradeDashboard"] button')`
-  await until(
-    page,
-    `!!${upgrade} && !!document.querySelector('.indicator a[href$="/Zephyruso/zashboard"]')`,
-  )
+  // 品牌链接由 A 决定，这里同时接受上游与 nodekeep 链接
+  const brandLink = 'a[href$="/Zephyruso/zashboard"], a[href*="nodekeep"]'
+  await until(page, `!!${upgrade} && !!document.querySelector('.indicator :is(${brandLink})')`)
   const indicator = await page.evaluate(
-    `!!document.querySelector('.indicator:has(a[href$="/Zephyruso/zashboard"]) .indicator-item')`,
+    `!!document.querySelector('.indicator:has(:is(${brandLink})) .indicator-item')`,
   )
-  const available = ['new', 'auto', 'cached', 'manual'].includes(mode)
+  const available = updateEnabled && ['new', 'auto', 'cached', 'manual'].includes(mode)
   assert.equal(indicator, available)
   if (!dist)
     assert.equal(
@@ -187,7 +202,8 @@ async function checkUpdate(page, mode) {
   assert.deepEqual(audit.errors, [])
   assert.deepEqual(audit.unhandled, [])
   assert.deepEqual(audit.blocked, [])
-  assert.deepEqual(audit.writes, ['manual', 'auto'].includes(mode) ? ['POST /upgrade/ui'] : [])
+  // 只有用户手动点击才会 POST /upgrade/ui；自动升级永不触发（内核下载目标不可确认）
+  assert.deepEqual(audit.writes, mode === 'manual' ? ['POST /upgrade/ui'] : [])
 }
 
 async function check(browser, url, scenario, endpoint) {
@@ -199,13 +215,13 @@ async function check(browser, url, scenario, endpoint) {
         '(' +
         install.toString() +
         ')(' +
-        JSON.stringify({ ...endpoint, mode, appVersion: pkg.version }) +
+        JSON.stringify({ ...endpoint, mode, appVersion: pkg.version, updateUrl }) +
         ')',
     })
     await page.goto(url + '/#/proxies')
     const proxy = `location.hash==='#/proxies' && document.querySelector('[data-group-name="ClashGroup"]') && document.body.innerText.includes('Node-A')`
     await until(page, proxy + ' && window.audit.rules>0 && window.audit.providers>0')
-    if (mode === 'stale') {
+    if (mode === 'stale' && updateEnabled) {
       await until(page, '!!window.releaseUpdate')
       await page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'n'}))")
       await until(
@@ -244,7 +260,7 @@ async function check(browser, url, scenario, endpoint) {
     console.log(JSON.stringify({ name, proxyReady: true, nav, ...result }))
     assert.deepEqual(result.errors, [])
     assert.deepEqual(result.unhandled, [])
-    assert.deepEqual(result.writes, mode === 'auto' ? ['POST /upgrade/ui'] : [])
+    assert.deepEqual(result.writes, [])
     assert.deepEqual(result.blocked, [])
     if (invalid)
       assert.match(
@@ -255,7 +271,7 @@ async function check(browser, url, scenario, endpoint) {
     if (version) {
       assert.ok(nav && result.route === '#/rules' && result.search)
       if (mode) {
-        assert.equal(result.updates, mode === 'cached' ? 0 : 1)
+        assert.equal(result.updates, updateEnabled && mode !== 'cached' ? 1 : 0)
         assert.ok(result.payload && result.cards === 1)
         await checkUpdate(page, mode)
       }
@@ -306,7 +322,6 @@ async function run(browser, url, scenario) {
     await execute({ port: mock.port })
     const writes = []
     if (scenario.mode === 'manual') writes.push(['/upgrade/ui', 503])
-    if (scenario.mode === 'auto') writes.push(['/upgrade/ui', 200])
     assert.deepEqual(
       mock.state.writes.map((r) => [r.path, r.status]),
       writes,
@@ -321,6 +336,7 @@ let app, chrome, browser
 try {
   if (dist) app = await serveDirectory(resolve(dist))
   else {
+    process.env.VITE_NODEKEEP_UPDATE = updateEnabled ? 'nodekeep' : ''
     const server = await createServer({
       cacheDir,
       logLevel: 'error',
@@ -347,7 +363,7 @@ try {
     ],
   })
   browser = await connectBrowser(port)
-  console.log(dist || 'source', viewport, real ? 'sing-box' : 'local mock')
+  console.log(dist || 'source', viewport, real ? 'sing-box' : 'local mock', 'update=' + update)
   for (const scenario of cases) {
     if (real && !['null', 'single'].includes(scenario.name)) continue
     try {
