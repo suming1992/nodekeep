@@ -1,13 +1,12 @@
 // NodeKeep 品牌与面板更新源的唯一出处。
 // 纯 TS：不依赖浏览器、Vue 或 store，可在 Node（原生剥离类型）中直接 import。
-// - BRAND：品牌名与自有仓库。
+// - BRAND：品牌名与自有仓库。唯一产品名为 BRAND.name，所有语言原样使用，不设译名或别名。
 // - UPDATE：面板自身更新源。默认 'disabled'；仅当构建变量 VITE_NODEKEEP_UPDATE === 'nodekeep' 时启用，
 //   且所有地址都由 BRAND.repo 派生，绝不回退上游 zephyruso/zashboard。
 // - LEGACY：必须保持兼容、不得改名或迁移的旧标识（取值以仓库现有代码为准，test/brand.mjs 会逐项对照源码）。
 
 export const BRAND = {
   name: 'NodeKeep',
-  nameZh: '节点管家',
   tagline: 'Multi-Core Proxy Dashboard',
   homepage: 'https://nodekeep.net',
   repo: 'suming1992/nodekeep',

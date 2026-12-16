@@ -27,12 +27,12 @@ const check = (name, fn) => {
   }
 }
 
-check('BRAND 取值', () =>
+// deepEqual 严格比较键集合：BRAND 只能有这四个键，不得出现译名或别名字段
+check('BRAND 取值（键集合严格一致）', () =>
   assert.deepEqual(
     { ...BRAND },
     {
       name: 'NodeKeep',
-      nameZh: '节点管家',
       tagline: 'Multi-Core Proxy Dashboard',
       homepage: 'https://nodekeep.net',
       repo: 'suming1992/nodekeep',
@@ -49,9 +49,12 @@ check('UPDATE 地址由 BRAND.repo 派生', () => {
   assert.equal(UPDATE.distAsset, 'dist.zip')
   assert.equal(releasesApiOf('a/b'), 'https://api.github.com/repos/a/b/releases/latest')
 })
-check('UPDATE 不含上游 zephyruso', () =>
-  assert.doesNotMatch(JSON.stringify(UPDATE), /zephyruso/i),
-)
+check('UPDATE 不含上游 zephyruso', () => assert.doesNotMatch(JSON.stringify(UPDATE), /zephyruso/i))
+check('BRAND 只含 ASCII 产品名，所有语言原样使用', () => {
+  assert.equal(BRAND.name, 'NodeKeep')
+  assert.deepEqual(Object.keys(BRAND).sort(), ['homepage', 'name', 'repo', 'tagline'])
+  assert.match(JSON.stringify(BRAND), /^[\x20-\x7e]*$/)
+})
 check('brand.ts 源码无浏览器/Vue/store 依赖', () => {
   const text = src('config/brand.ts').replace(/\/\/.*$/gm, '')
   assert.doesNotMatch(text, /^\s*import\s/m)
