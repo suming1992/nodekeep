@@ -135,7 +135,6 @@ const zh: LANG_MESSAGE = {
   expire: '到期时间',
   noExpire: '不限时',
   updated: '更新于',
-  upgradeDashboard: '升级面板',
   reloadConfigs: '重载配置',
   updateConfigs: '更新配置',
   updateConfigsSuccess: '配置更新成功',
@@ -202,8 +201,12 @@ const zh: LANG_MESSAGE = {
   restartCoreConfirm: '确定要重启核心吗？代理服务将短暂中断，现有连接会被断开。',
   checkCoreUpgrade: '检查核心升级',
   autoUpgradeDashboard: '面板更新',
-  dashboardManualUpdateOnly: '仅检查自有 Release，需手动更新',
-  dashboardUpdateCheckDisabled: '默认不检查更新，请前往 Releases 手动更新',
+  dashboardManualUpdateOnly:
+    '仅检查 NodeKeep 自有 Releases 是否有新版，不自动执行升级。请手动下载发布包并替换静态文件（目标 Releases 地址以仓库迁移上线后为准）。',
+  dashboardUpdateCheckDisabled:
+    '默认不检查更新，面板也不会触发内核升级。请自行下载 NodeKeep 发布包并替换静态文件（目标 Releases 地址以仓库迁移上线后为准）。',
+  dashboardMihomoExternalUiUrlNote:
+    'Mihomo 说明：内核拉取的面板来源由内核配置中的 external-ui-url 决定，本界面不会代改内核配置。',
   viewReleases: '查看发布',
   autoUpgradeCore: '自动升级核心',
   secondaryPath: '二级路径',

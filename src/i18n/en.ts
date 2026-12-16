@@ -133,7 +133,6 @@ const en = {
   expire: 'Expires',
   noExpire: 'No expiry',
   updated: 'Updated',
-  upgradeDashboard: 'Upgrade dashboard',
   reloadConfigs: 'Reload configs',
   updateConfigs: 'Update configs',
   updateConfigsSuccess: 'Configs updated successfully',
@@ -203,8 +202,12 @@ const en = {
     'Restart the core now? The proxy service will be briefly interrupted and existing connections will be dropped.',
   checkCoreUpgrade: 'Check for core upgrades',
   autoUpgradeDashboard: 'Dashboard updates',
-  dashboardManualUpdateOnly: 'Checks own releases only; manual update required',
-  dashboardUpdateCheckDisabled: 'Update checks disabled by default; update manually via Releases',
+  dashboardManualUpdateOnly:
+    'Checks NodeKeep Releases only and never upgrades automatically. Download the release archive manually and replace the static files (target Releases URL applies once the repository migration is live).',
+  dashboardUpdateCheckDisabled:
+    'Update checks are disabled by default and the UI never triggers core dashboard upgrades. Download the NodeKeep release archive manually and replace the static files (target Releases URL applies once the repository migration is live).',
+  dashboardMihomoExternalUiUrlNote:
+    'Mihomo note: core-fetched UI packages are controlled by external-ui-url in your core config; this UI does not modify it.',
   viewReleases: 'Releases',
   autoUpgradeCore: 'Auto-upgrade core',
   secondaryPath: 'Secondary path',
