@@ -927,10 +927,10 @@ const runMigrationScenario = async ({ appUrl, browser }) => {
       })
 
       try {
-        const nativeProbed = await waitFor(
-          () => nativeTrap.state.getVersionRequests.length > 0,
-          { timeout: 5000, interval: 100 },
-        )
+        const nativeProbed = await waitFor(() => nativeTrap.state.getVersionRequests.length > 0, {
+          timeout: 5000,
+          interval: 100,
+        })
         await sleep(800)
         check(
           '活跃原生记录只走原生 gRPC-Web 探测，不触发 Clash /version 探测',
@@ -952,6 +952,8 @@ const runMigrationScenario = async ({ appUrl, browser }) => {
     await Promise.all([clashMock.close(), nativeTrap.close(), channelTrap.close()])
   }
 }
+
+const pathOf = (item) => item.path.split('?')[0]
 
 const runVersionScenarios = async ({ appUrl, browser }) => {
   section('版本识别与自动升级隔离')
@@ -1018,7 +1020,8 @@ const runVersionScenarios = async ({ appUrl, browser }) => {
           'setup/active-uuid': 'm1-backend',
           'config/check-upgrade-core': 'true',
           'config/auto-upgrade-core': 'true',
-          'config/auto-upgrade': 'false',
+          // 旧的面板自动升级偏好打开：面板 /upgrade/ui 仍必须零写入
+          'config/auto-upgrade': 'true',
           'config/display-all-features': 'false',
           'config/auto-ip-check': 'false',
         },
@@ -1032,14 +1035,21 @@ const runVersionScenarios = async ({ appUrl, browser }) => {
       assert.notEqual(connected, null, `${testCase.name}: 后端探测未完成`)
       await sleep(800) // 等待自动升级异步链路与网络拦截记录稳定
       if (testCase.expectedUpgrade) {
-        await waitFor(() => mock.state.writes.some((item) => item.path.startsWith('/upgrade')), {
+        await waitFor(() => mock.state.writes.some((item) => pathOf(item) === '/upgrade'), {
           timeout: 5000,
           interval: 100,
         })
       }
 
       const writes = mock.state.writes
-      const upgradeWrites = writes.filter((item) => item.path.startsWith('/upgrade'))
+      // 精确区分：内核升级 POST /upgrade（可带 query）与面板升级 /upgrade/ui
+      const upgradeWrites = writes.filter((item) => pathOf(item) === '/upgrade')
+      const uiWrites = writes.filter((item) => pathOf(item) === '/upgrade/ui')
+      check(
+        `${testCase.name}：面板 /upgrade/ui 零写入（旧自动升级偏好开启）`,
+        uiWrites.length === 0,
+        uiWrites.map((item) => `${item.method} ${item.path}`).join(', '),
+      )
       const external = await readExternal(page)
       const coreUpdateFetches = external.filter(
         (item) =>
@@ -1104,8 +1114,10 @@ const runVersionScenarios = async ({ appUrl, browser }) => {
 
       if (testCase.expectedUpgrade) {
         check(
-          `${testCase.name}：自动升级开关打开时触发一次 POST /upgrade`,
-          upgradeWrites.length === 1 && upgradeWrites[0].method === 'POST',
+          `${testCase.name}：内核自动升级开关打开时只触发一次 POST /upgrade（非 /upgrade/ui）`,
+          upgradeWrites.length === 1 &&
+            upgradeWrites[0].method === 'POST' &&
+            writes.filter((item) => pathOf(item).startsWith('/upgrade')).length === 1,
           upgradeWrites.map((item) => `${item.method} ${item.path}`).join(', '),
         )
         check(

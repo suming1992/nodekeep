@@ -5,7 +5,7 @@
 //   记录旧判断的失败项；旧判断必须至少失败一项，证明用例能区分新旧行为。
 // - 集成桩：从 version.ts 源码中原样截取 checkUIUpdate 函数体，剥离类型后注入桩（UPDATE 由桩指定为启用的自有源）
 //   （captureSession / coreReady / can / fetchPanelUpdateWithCache / autoUpgradeDashboard / upgradeUI），
-//   断言 isUIUpdateAvailable 的取值与 upgradeUI 的调用次数。--version-source 可指向旧版 version.ts 做对照。
+//   断言 isUIUpdateAvailable 的取值，以及 upgradeUI 恒为零次（面板 /upgrade/ui 一律阻断）。--version-source 可指向旧版 version.ts 做对照。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
@@ -31,12 +31,9 @@ process.emitWarning = (w, ...rest) =>
 const { parseVersion, compareVersions, isConfirmedNewerRelease } = await import(
   pathToFileURL(source).href
 )
-const {
-  resolvePanelUpdateUrl,
-  runPanelUpdateCheck,
-  shouldAutoUpgradeKernelUI,
-  resolveKernelUIUpgrade,
-} = await import(pathToFileURL(join(repo, 'src/helper/panel-update.ts')).href)
+const { resolvePanelUpdateUrl, runPanelUpdateCheck } = await import(
+  pathToFileURL(join(repo, 'src/helper/panel-update.ts')).href
+)
 const legacy = (tag, version) => Boolean(tag && tag !== `v${version}`)
 
 let passed = 0
@@ -269,16 +266,14 @@ const extractCheckUIUpdate = (file) => {
 const checkUIUpdateCode = extractCheckUIUpdate(versionSource)
 
 // 源码级约束：判断经 runPanelUpdateCheck（内部只用 isConfirmedNewerRelease），查询地址只来自 UPDATE，
-// 会话与能力在查询前后复核，自动升级只经 shouldAutoUpgradeKernelUI 判定
+// 会话与能力（dashboardUpdateCheck）在查询前后复核；只提示，绝不调用 upgradeUI，也不读旧的 autoUpgradeDashboard
 section = '源码断言'
 check('源码：checkUIUpdate 走 UPDATE / runPanelUpdateCheck，且不含上游地址与字符串不等判断', () => {
   assert.match(checkUIUpdateCode, /if \(!resolvePanelUpdateUrl\(UPDATE\)\)/)
   assert.match(checkUIUpdateCode, /config: UPDATE/)
-  assert.match(checkUIUpdateCode, /isActive: \(\) => current\(\) && can\('dashboardUpgrade'\)/)
-  assert.match(
-    checkUIUpdateCode,
-    /shouldAutoUpgradeKernelUI\(result, autoUpgradeDashboard\.value, kernelUIUpgrade\.value\)/,
-  )
+  assert.match(checkUIUpdateCode, /isActive: \(\) => current\(\) && can\('dashboardUpdateCheck'\)/)
+  assert.doesNotMatch(checkUIUpdateCode, /upgradeUI\s*\(/)
+  assert.doesNotMatch(checkUIUpdateCode, /autoUpgradeDashboard\.value/)
   assert.doesNotMatch(checkUIUpdateCode, /tag_name !==/)
   assert.doesNotMatch(checkUIUpdateCode, /zephyruso|api\.github\.com/i)
 })
@@ -290,17 +285,8 @@ const NK_CONFIG = {
 }
 const DIST = [{ name: 'dist.zip' }, { name: 'dist.zip.sha256' }]
 
-// kernelMode：'auto' 为假设内核下载目标可确认（用于保留版本比较语义与新旧对照）；
-// 'manual' 为当前 Mihomo 的真实状态（resolveKernelUIUpgrade(true)），任何情况下都不得自动升级。
-const makeHarness = ({
-  tag,
-  auto,
-  session,
-  capability,
-  local = LOCAL,
-  kernelMode = 'auto',
-  config = NK_CONFIG,
-}) => {
+// 桩里仍注入 autoUpgradeDashboard 与 upgradeUI 计数：旧偏好开启时也必须零调用
+const makeHarness = ({ tag, auto, session, capability, local = LOCAL, config = NK_CONFIG }) => {
   // session: 'valid' | 'stale-before-fetch' | 'stale-after-fetch'
   // capability: 'yes' | 'no' | 'revoked-after-fetch'
   let fetched = false
@@ -310,25 +296,18 @@ const makeHarness = ({
     panelUpdateReason: { value: undefined },
     zashboardVersion: { value: local },
     autoUpgradeDashboard: { value: auto },
-    kernelUIUpgrade: {
-      value:
-        kernelMode === 'auto'
-          ? { mode: 'auto', reason: 'kernel-target-unverified' }
-          : resolveKernelUIUpgrade(capability !== 'no'),
-    },
   }
   const deps = {
     UPDATE: config,
     resolvePanelUpdateUrl,
     runPanelUpdateCheck,
-    shouldAutoUpgradeKernelUI,
     captureSession: () => () =>
       session === 'valid' || (session === 'stale-after-fetch' && !fetched),
     coreReady: async () => {
       calls.coreReady++
     },
     can: (cap) => {
-      assert.equal(cap, 'dashboardUpgrade')
+      assert.equal(cap, 'dashboardUpdateCheck')
       return capability === 'yes' || (capability === 'revoked-after-fetch' && !fetched)
     },
     fetchPanelUpdateWithCache: async (url, version) => {
@@ -374,7 +353,7 @@ for (const [tag, newer] of TAGS) {
         const proceeds = session === 'valid' && capability === 'yes'
         const expectFetch = session !== 'stale-before-fetch' && capability !== 'no'
         const expectAvailable = proceeds && newer
-        const expectUpgrade = expectAvailable && auto ? 1 : 0
+        const expectUpgrade = 0 // 面板 /upgrade/ui 一律阻断
         await (async () => {
           const { checkUIUpdate, calls, state } = makeHarness({ tag, auto, session, capability })
           try {
@@ -407,9 +386,9 @@ for (const [local, tag, auto, expectAvailable, expectUpgrade] of [
   ['3.31.0-rc.01', 'v3.31.0', true, false, 0],
   ['3.31.0-rc.01', 'v3.31.0', false, false, 0],
   ['3.30.0', 'v3.31.0-rc.01', true, false, 0],
-  ['3.31.0-rc.1', 'v3.31.0', true, true, 1],
+  ['3.31.0-rc.1', 'v3.31.0', true, true, 0],
   ['3.31.0-rc.1', 'v3.31.0', false, true, 0],
-  ['3.31.0-rc.0', 'v3.31.0', true, true, 1],
+  ['3.31.0-rc.0', 'v3.31.0', true, true, 0],
 ]) {
   const name = `checkUIUpdate local=${local} tag=${tag} auto=${auto}`
   const { checkUIUpdate, calls, state } = makeHarness({
@@ -431,17 +410,16 @@ for (const [local, tag, auto, expectAvailable, expectUpgrade] of [
   }
 }
 
-// 当前 Mihomo 真实状态：内核下载目标不可确认 → 即使有新版本且开启自动升级也绝不调用 upgradeUI
-section = 'Mihomo·目标不可确认不自动升级'
+// 内核下载目标不可确认 → 即使有新版本且开启旧自动升级偏好也绝不调用 upgradeUI
+section = 'Mihomo·旧自动偏好开启也不升级'
 for (const [tag, newer] of TAGS) {
   for (const auto of [true, false]) {
-    const name = `checkUIUpdate(manual) tag=${show(tag)} auto=${auto}`
+    const name = `checkUIUpdate(blocked) tag=${show(tag)} auto=${auto}`
     const { checkUIUpdate, calls, state } = makeHarness({
       tag,
       auto,
       session: 'valid',
       capability: 'yes',
-      kernelMode: 'manual',
     })
     try {
       await checkUIUpdate()

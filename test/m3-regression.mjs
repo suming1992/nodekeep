@@ -11,7 +11,9 @@
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
  * 页面脚本层与 Chrome DNS 层双重拦截外部网络及 127.0.0.1:9090 默认端口，
- * 不接触真实内核、订阅、日志、凭据或更新源。
+ * 不接触真实内核、订阅、日志、凭据或更新源。 *
+ * 面板更新查询：默认按禁查（VITE_NODEKEEP_UPDATE 未设为 nodekeep）断言严格零查询；
+ * 对启用构建（--dist 指向 VITE_NODEKEEP_UPDATE=nodekeep 的产物）运行时，须以同样的环境变量启动本脚本。
  */
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
@@ -44,6 +46,8 @@ import {
   encodeURLTestRequest,
 } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
+
+const UPDATE_ENABLED = process.env.VITE_NODEKEEP_UPDATE === 'nodekeep'
 
 const { values } = parseArgs({
   options: {
@@ -272,8 +276,9 @@ const describeExternal = (external) => {
   return [...new Set(summary)].join(', ') || 'none'
 }
 
+// 禁查时严格零查询；启用时最多一次、且只能是自有源
 const isAllowedFakeUpdateRequest = (external) =>
-  external.length <= 1 &&
+  (UPDATE_ENABLED ? external.length <= 1 : external.length === 0) &&
   external.every(
     (item) =>
       item.kind === 'fetch' &&
