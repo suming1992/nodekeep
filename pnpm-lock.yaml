@@ -7,6 +7,15 @@ settings:
 importers:
   .:
     dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.13.0
+        version: 2.13.0
+      '@connectrpc/connect':
+        specifier: 2.1.2
+        version: 2.1.2(@bufbuild/protobuf@2.13.0)
+      '@connectrpc/connect-web':
+        specifier: 2.1.2
+        version: 2.1.2(@bufbuild/protobuf@2.13.0)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.13.0))
       '@eslint/plugin-kit':
         specifier: ^0.7.2
         version: 0.7.2
@@ -22,9 +31,6 @@ importers:
       '@tanstack/vue-virtual':
         specifier: ^3.13.35
         version: 3.13.35(vue@3.5.43(typescript@6.0.3))
-      '@types/reconnectingwebsocket':
-        specifier: ^1.0.10
-        version: 1.0.10
       '@types/three':
         specifier: ^0.185.1
         version: 0.185.1
@@ -70,9 +76,6 @@ importers:
       pretty-bytes:
         specifier: ^7.1.1
         version: 7.1.1
-      reconnectingwebsocket:
-        specifier: ^1.0.0
-        version: 1.0.0
       sort-package-json:
         specifier: ^4.0.0
         version: 4.0.0
@@ -1048,6 +1051,29 @@ packages:
         integrity: sha512-eY+Yn3dCqTGmyiq2QRU66lA5FL8lqqqvecHt0fF3uHONIa7ToYsaCiWV8lOKqAs0Rb2SjixiKFROngnulPtt2g==,
       }
     engines: { node: ^22.18.0 || >=24.11.0 }
+
+  '@bufbuild/protobuf@2.13.0':
+    resolution:
+      {
+        integrity: sha512-acq7c49vxfm1ggJ95P70TX7ABDM0vxr1SYD3BB0o0jnBLB4OAqeHyKuN+cD3w80gXEDQ2zxHpR6CUeA+O/aU9g==,
+      }
+
+  '@connectrpc/connect-web@2.1.2':
+    resolution:
+      {
+        integrity: sha512-1tfaK85MU+gJjwwmL31d2rzdf0XCYX99chZf63uG89SGBUd4XuZ4ZzhGo2u79TPXOE6nLIZQ2okrpyey42PYdg==,
+      }
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.7.0
+      '@connectrpc/connect': 2.1.2
+
+  '@connectrpc/connect@2.1.2':
+    resolution:
+      {
+        integrity: sha512-MXkBijtcX09R10Eb6sFeIetc6w6746eio6xtfuyVOH7oQAacT1X0GzMIQFux6Qy8cq3W/T5qX5Bei8YbFtmRGA==,
+      }
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.7.0
 
   '@dimforge/rapier3d-compat@0.12.0':
     resolution:
@@ -2178,12 +2204,6 @@ packages:
     resolution:
       {
         integrity: sha512-Vu4a5UFA9rIIFJ7rB/Vaafh9lrCQszopTCx6KjFboXTGQbPNasehVR5TEiithSDGyd1DEiUByggTZsg8jukeIg==,
-      }
-
-  '@types/reconnectingwebsocket@1.0.10':
-    resolution:
-      {
-        integrity: sha512-30Pq4D3o8BKcdY53dzr0elGFyB/ChYpGrHiRH/GuaZKXXGWq/CsD1QBEu1b8IgdHReOKpo9tjk80UaxSbuXoTQ==,
       }
 
   '@types/resolve@1.20.2':
@@ -4661,12 +4681,6 @@ packages:
       }
     engines: { node: '>= 20.19.0' }
 
-  reconnectingwebsocket@1.0.0:
-    resolution:
-      {
-        integrity: sha512-r7H/dwkkfBu9x5eMGIt8td5WLqNbqy675x8Xg0+SoXaUS3xzniVlmfO7t7HSYmN/ZGzYjOKa9G2W4xCgCo7Zlg==,
-      }
-
   reflect.getprototypeof@1.0.10:
     resolution:
       {
@@ -6394,6 +6408,17 @@ snapshots:
       '@babel/helper-string-parser': 8.0.0
       '@babel/helper-validator-identifier': 8.0.4
 
+  '@bufbuild/protobuf@2.13.0': {}
+
+  '@connectrpc/connect-web@2.1.2(@bufbuild/protobuf@2.13.0)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.13.0))':
+    dependencies:
+      '@bufbuild/protobuf': 2.13.0
+      '@connectrpc/connect': 2.1.2(@bufbuild/protobuf@2.13.0)
+
+  '@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.13.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.13.0
+
   '@dimforge/rapier3d-compat@0.12.0': {}
 
   '@emnapi/core@1.11.1':
@@ -6892,8 +6917,6 @@ snapshots:
   '@types/node@26.1.2':
     dependencies:
       undici-types: 8.3.0
-
-  '@types/reconnectingwebsocket@1.0.10': {}
 
   '@types/resolve@1.20.2': {}
 
@@ -8417,8 +8440,6 @@ snapshots:
   queue-microtask@1.2.3: {}
 
   readdirp@5.0.0: {}
-
-  reconnectingwebsocket@1.0.0: {}
 
   reflect.getprototypeof@1.0.10:
     dependencies:

@@ -1,5 +1,6 @@
 import { activeConnections, disconnectById } from '@/assembly/connections'
 import { fetchRules, ruleProviderList, toggleRuleDisabled } from '@/assembly/rules'
+import { captureSession } from '@/assembly/session-guard'
 import { getConnectionRulePayload } from '@/helper'
 import { disconnectOnRuleDisable } from '@/store/settings'
 import type { Rule } from '@/types'
@@ -35,9 +36,11 @@ export const isUpdateableRuleSet = (rule: Rule) => {
 }
 
 export const toggleRuleDisabledWithSideEffects = async (rule: Rule) => {
+  const current = captureSession()
   const willBeDisabled = !isRuleDisabled(rule)
 
   await toggleRuleDisabled(rule, willBeDisabled)
+  if (!current()) return
 
   if (willBeDisabled && disconnectOnRuleDisable.value) {
     const matchingConnections = activeConnections.value.filter((conn) => {

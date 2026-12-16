@@ -26,6 +26,19 @@ const zh: LANG_MESSAGE = {
   password: '密码',
   token: '令牌',
   backendType: '后端类型',
+  clashApi: 'Clash API',
+  clashApiCompatibilityTip: '适用于 Mihomo 与 sing-box 的 Clash API',
+  singboxApi: 'sing-box gRPC',
+  singboxGrpcTip: '适用于 sing-box 原生 gRPC-Web 接口（支持可选路径与密钥）',
+  singboxApiVersionLabel: '原生 API v{version}',
+  backendSwitchingTip: '正在切换后端…',
+  backendSwitchAction: '切换后端',
+  probeFailureUnauthorized: '认证失败',
+  probeFailureTimeout: '连接超时',
+  probeFailureProtocol: '协议或路径不符',
+  probeFailureNetwork: '无法连接',
+  proxyGroupReadOnly: '只读策略组',
+  proxyNodeSelecting: '切换中…',
   submit: '提交',
   cancel: '取消',
   delete: '删除',
@@ -637,6 +650,8 @@ const zh: LANG_MESSAGE = {
   daeGeneration: '配置代次',
   daeConfigRevision: '配置版本',
   daeMissingInputs: '缺失输入',
+  trafficUnavailable: '不可用',
+  trafficUnavailableTip: '当前后端未提供流量统计',
 }
 
 export default zh

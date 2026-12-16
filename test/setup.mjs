@@ -11,7 +11,7 @@ import { createMockServer } from './mock-server.mjs'
 const SECRET = 'test-secret'
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': '*',
+  'access-control-allow-headers': 'Authorization, Content-Type',
   'access-control-allow-methods': '*',
 }
 
@@ -82,7 +82,10 @@ const origin = `http://127.0.0.1:${originPort}`
 const debuggingPort = await findFreePort()
 const chrome = await launchChrome({
   port: debuggingPort,
-  args: [`--host-resolver-rules=MAP 127.0.0.1:9090 127.0.0.1:${localPort}`],
+  args: [
+    `--host-resolver-rules=MAP 127.0.0.1:9090 127.0.0.1:${localPort}, MAP 127.0.0.1 127.0.0.1, MAP * ~NOTFOUND`,
+    '--no-proxy-server',
+  ],
 })
 const browser = await connectBrowser(debuggingPort)
 

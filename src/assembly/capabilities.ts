@@ -2,6 +2,7 @@ import { fetchDaeCapabilitiesAPI } from '@/api/dae'
 import { activeBackend } from '@/store/setup'
 import type { DaeCapabilities } from '@/types'
 import { ref } from 'vue'
+import { captureSession } from './session-guard'
 
 export const daeCapabilities = ref<DaeCapabilities | null>(null)
 
@@ -15,9 +16,7 @@ export const fetchCapabilities = async () => {
     return
   }
 
-  try {
-    daeCapabilities.value = await fetchDaeCapabilitiesAPI()
-  } catch {
-    daeCapabilities.value = null
-  }
+  const current = captureSession()
+  const capabilities = await fetchDaeCapabilitiesAPI().catch(() => null)
+  if (current()) daeCapabilities.value = capabilities
 }

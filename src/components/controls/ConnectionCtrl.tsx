@@ -1,7 +1,13 @@
 import { can } from '@/assembly/backend'
 import { activeConnections, disconnectAll, disconnectById, isPaused } from '@/assembly/connections'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { useTooltip } from '@/composables/use-tooltip'
+import { notifyRequestError } from '@/helper/request-error'
 import {
   CONNECTION_GROUPABLE_KEYS,
   naturalSortDirection,
@@ -48,7 +54,7 @@ import {
   WrenchScrewdriverIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import CtrlsBar from '../common/CtrlsBar.vue'
@@ -59,35 +65,6 @@ import ConnectionCardSettings from '../settings/connections/ConnectionCardSettin
 import TableSettings from '../settings/connections/TableSettings.vue'
 import ConnectionTabs from './ConnectionTabs.vue'
 import SourceIPFilter from './SourceIPFilter.vue'
-
-const handlerClickCloseAll = () => {
-  const targets = renderConnections.value.filter((conn) => !isClosedConnection(conn))
-
-  if (!targets.length) {
-    return
-  }
-
-  if (targets.length === activeConnections.value.length) {
-    disconnectAll()
-    return
-  }
-
-  const sourceIPs = sourceIPFilter.value
-
-  if (
-    can('connectionsFilterClose') &&
-    sourceIPs?.length === 1 &&
-    !connectionFilter.value &&
-    !quickFilterEnabled.value
-  ) {
-    disconnectAll({ src: sourceIPs[0] })
-    return
-  }
-
-  targets.forEach((conn) => {
-    disconnectById(conn.id)
-  })
-}
 
 export default defineComponent({
   name: 'ConnectionCtrl',
@@ -100,8 +77,58 @@ export default defineComponent({
     const { t } = useI18n()
     const router = useRouter()
     const settingsModel = ref(false)
+    const isClosingAll = ref(false)
     const { showTip, updateTip } = useTooltip()
     const { isLargeCtrlsBar } = useCtrlsBar(() => (isConnectionCard.value ? 860 : 720))
+
+    watch(backendSessionSeq, () => {
+      isClosingAll.value = false
+    })
+
+    const handlerClickCloseAll = async () => {
+      if (isClosingAll.value || isBackendSwitching.value || !can('connectionsClose')) return
+
+      const targets = renderConnections.value.filter((conn) => !isClosedConnection(conn))
+
+      if (!targets.length) {
+        return
+      }
+
+      const isCurrentSession = captureUiSession()
+      isClosingAll.value = true
+
+      try {
+        if (targets.length === activeConnections.value.length) {
+          await disconnectAll()
+          return
+        }
+
+        const sourceIPs = sourceIPFilter.value
+
+        if (
+          can('connectionsFilterClose') &&
+          sourceIPs?.length === 1 &&
+          !connectionFilter.value &&
+          !quickFilterEnabled.value
+        ) {
+          await disconnectAll({ src: sourceIPs[0] })
+          return
+        }
+
+        const results = await Promise.allSettled(targets.map((conn) => disconnectById(conn.id)))
+        const firstRejected = results.find(
+          (item): item is PromiseRejectedResult => item.status === 'rejected',
+        )
+
+        if (firstRejected && isCurrentSession()) {
+          notifyRequestError(firstRejected.reason)
+        }
+      } catch (error) {
+        if (isCurrentSession()) notifyRequestError(error)
+      } finally {
+        if (isCurrentSession()) isClosingAll.value = false
+      }
+    }
 
     const sortDirectionLabel = () =>
       t(
@@ -320,7 +347,8 @@ export default defineComponent({
           {can('connectionsClose') && (
             <button
               class="btn btn-circle btn-sm"
-              disabled={isClosedOnlyView.value}
+              disabled={isClosedOnlyView.value || isBackendSwitching.value || isClosingAll.value}
+              aria-label={t('close')}
               onClick={handlerClickCloseAll}
             >
               <XMarkIcon class="h-4 w-4" />

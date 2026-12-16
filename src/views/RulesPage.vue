@@ -47,8 +47,8 @@
         <template v-else>
           <div class="flex flex-col gap-2">
             <div
-              v-for="rule in renderRules"
-              :key="rule.payload"
+              v-for="(rule, idx) in renderRules"
+              :key="`${rule.index ?? idx}-${rule.type}-${rule.payload}`"
               class="base-container"
             >
               <RuleCard
@@ -68,9 +68,9 @@
       <template v-slot:before>
         <RulesCtrl />
       </template>
-      <template v-slot="{ item: rule }: { item: Rule }">
+      <template v-slot="{ item: rule, index: idx }: { item: Rule; index: number }">
         <RuleCard
-          :key="rule.payload"
+          :key="`${rule.index ?? idx}-${rule.type}-${rule.payload}`"
           :rule="rule"
           :index="rules.indexOf(rule) + 1"
         />
@@ -87,18 +87,25 @@ import RuleCard from '@/components/rules/RuleCard.vue'
 import RuleProvider from '@/components/rules/RuleProvider.vue'
 import DaeRoutingPanel from '@/components/dae/DaeRoutingPanel.vue'
 import RulesTable from '@/components/rules/RulesTable.vue'
+import { backendSessionSeq, isBackendSwitching } from '@/composables/use-backend-session'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { LIST_DISPLAY_STYLE, RULE_TAB_TYPE } from '@/constant'
 import { can } from '@/assembly/backend'
 import { fetchRules, rules } from '@/assembly/rules'
 import { ruleDisplayStyle } from '@/store/settings'
 import type { Rule } from '@/types'
-import { computed, provide, ref } from 'vue'
+import { computed, provide, ref, watch } from 'vue'
 
-fetchRules()
+if (!isBackendSwitching.value && can('rulesPage')) {
+  fetchRules().catch(() => {})
+}
 
 const expandedRule = ref<string | null>(null)
 provide('expandedRule', expandedRule)
+
+watch(backendSessionSeq, () => {
+  expandedRule.value = null
+})
 
 const isTrace = computed(() => rulesTabShow.value === RULE_TAB_TYPE.TRACE && can('routingTrace'))
 const isRuleTable = computed(() => ruleDisplayStyle.value === LIST_DISPLAY_STYLE.TABLE)

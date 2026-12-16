@@ -8,6 +8,7 @@ import { watchOnce } from '@vueuse/core'
 import dayjs from 'dayjs'
 import * as ipaddr from 'ipaddr.js'
 import { ref, shallowRef, watch } from 'vue'
+import { can } from './backend'
 import { driver, type ConnectionAccessor, type ConnectionsFilter } from './driver'
 
 export type ConnectionDisplayOptions = {
@@ -25,12 +26,20 @@ export const isPaused = ref(false)
 
 export const connectionAccessor = (): ConnectionAccessor => driver().connections.accessor
 
-export const disconnectById = (id: string) => driver().connections.disconnect(id)
+export const disconnectById = (id: string) =>
+  can('connectionsClose') && id
+    ? driver().connections.disconnect(id)
+    : Promise.reject(new Error('Connection close unavailable'))
 
 export const disconnectAll = (filter?: ConnectionsFilter) =>
-  driver().connections.disconnectAll(filter)
+  can('connectionsClose') && (!filter || can('connectionsFilterClose'))
+    ? driver().connections.disconnectAll(filter)
+    : Promise.reject(new Error('Connection close unavailable'))
 
-export const blockConnectionById = (id: string) => driver().connections.block(id)
+export const blockConnectionById = (id: string) =>
+  can('connectionBlock') && id
+    ? driver().connections.block(id)
+    : Promise.reject(new Error('Connection blocking unavailable'))
 
 let cancel: (() => void) | undefined
 
@@ -49,46 +58,46 @@ export const initConnections = () => {
       uploadTotal.value = payload.uploadTotal
     }
 
+    if (payload.reset) previousMap.clear()
     const currentMap = new Map<string, Connection>()
-    const active = payload.connections.map((raw) => {
-      const connection = raw as Connection
+    for (const raw of payload.connections) {
+      const connection: Connection = { ...raw, downloadSpeed: 0, uploadSpeed: 0 }
       const previous = previousMap.get(connection.id)
 
       connection.downloadSpeed = previous
-        ? accessor.download(connection) - accessor.download(previous)
+        ? Math.max(0, accessor.download(connection) - accessor.download(previous))
         : 0
       connection.uploadSpeed = previous
-        ? accessor.upload(connection) - accessor.upload(previous)
+        ? Math.max(0, accessor.upload(connection) - accessor.upload(previous))
         : 0
 
-      previousMap.delete(connection.id)
       currentMap.set(connection.id, connection)
-      return connection
-    })
+    }
 
-    const closed = Array.from(previousMap.values())
+    const closed = previousMap
     previousMap = currentMap
 
     if (isPaused.value) return
 
-    activeConnections.value = active
-
-    const known = new Set(closedConnections.value.map((connection) => connection.id))
-    const reported = (payload.closed ?? []).filter(
+    activeConnections.value = Array.from(currentMap.values())
+    const retained = closedConnections.value.filter((connection) => !currentMap.has(connection.id))
+    const known = new Set(retained.map((connection) => connection.id))
+    for (const raw of payload.closed ?? []) {
+      closed.set(raw.id, { ...raw, downloadSpeed: 0, uploadSpeed: 0 })
+    }
+    const batch = Array.from(closed.values()).filter(
       (connection) => !known.has(connection.id) && !currentMap.has(connection.id),
-    ) as Connection[]
-    const batch = closed.concat(
-      reported.filter((connection) => !closed.some((item) => item.id === connection.id)),
     )
 
-    if (batch.length > 0) {
-      closedConnections.value = closedConnections.value.concat(batch).slice(-500)
-      closedBatch.value = batch
+    if (batch.length > 0 || retained.length !== closedConnections.value.length) {
+      closedConnections.value = retained.concat(batch).slice(-500)
     }
+    if (batch.length > 0) closedBatch.value = batch
   })
 
-  if (autoDisconnectIdleUDP.value) {
-    watchOnce(activeConnections, () => {
+  let stopIdleWatcher: (() => void) | undefined
+  if (autoDisconnectIdleUDP.value && can('connectionsClose')) {
+    stopIdleWatcher = watchOnce(activeConnections, () => {
       activeConnections.value
         .filter((conn) => accessor.network(conn) !== 'tcp')
         .forEach((conn) => {
@@ -103,6 +112,7 @@ export const initConnections = () => {
   }
 
   cancel = () => {
+    stopIdleWatcher?.()
     unwatch()
     source.close()
   }

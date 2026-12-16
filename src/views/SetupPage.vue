@@ -14,13 +14,17 @@
     >
       <h1 class="mb-1 text-lg">{{ $t('setup') }}</h1>
 
-      <BackendForm v-model="form" />
+      <BackendForm
+        v-model="form"
+        :auth-error="reachability.failureKind.value === 'unauthorized'"
+      />
 
       <ReachabilityIndicator
         class="min-h-5"
         :status="reachability.status.value"
         :latency="reachability.latency.value"
         :message="reachability.message.value"
+        :failure-kind="reachability.failureKind.value"
         @retry="reachability.retry"
       />
 
@@ -101,7 +105,9 @@ const login = async (backend: SetupForm) => {
   try {
     await syncSettingsFromCore()
   } catch (error) {
-    console.error('Failed to sync settings after login:', error)
+    if (error !== 'unsupported') {
+      console.error('Failed to sync settings after login')
+    }
   }
 }
 
@@ -127,11 +133,14 @@ const handleSubmit = async (setupForm: SetupForm) => {
     const result = await probeBackend({ uuid: '', ...setupForm }, undefined, undefined, true)
 
     if (!result.ok) {
-      if (result.kind !== 'unauthorized' && setupForm === form.value) {
-        reachability.retry()
-      } else {
+      const detail =
+        setupForm === form.value
+          ? await reachability.applyFailure(result, setupForm)
+          : await describeProbeFailure(result, getBackendProbeUrl(setupForm))
+
+      if (result.kind === 'unauthorized' || result.kind === 'timeout' || result.kind === 'http') {
         showNotification({
-          content: await describeProbeFailure(result, getBackendProbeUrl(setupForm)),
+          content: detail,
           type: 'alert-error',
         })
       }

@@ -8,11 +8,19 @@
       <div
         v-for="node in nodesLatency"
         :key="node.name"
-        class="flex size-3 items-center justify-center rounded-sm transition hover:scale-110"
-        :class="getBgColor(node.latency)"
+        class="flex size-3 items-center justify-center rounded-sm transition"
+        :class="[
+          getBgColor(node.latency),
+          isSelectable && !isBackendSwitching && !isGroupSelecting
+            ? 'hover:scale-110'
+            : 'cursor-default',
+          (isBackendSwitching || isGroupSelecting) && 'opacity-70',
+        ]"
         ref="dotsRef"
         @mouseenter="(e) => makeTippy(e, node)"
-        @click.stop="$emit('nodeclick', node.name)"
+        @click.stop="
+          isSelectable && !isBackendSwitching && !isGroupSelecting && emit('nodeclick', node.name)
+        "
       >
         <div
           class="size-[5px] rounded-[2px] bg-white"
@@ -53,23 +61,61 @@
 </template>
 
 <script setup lang="ts">
+import { latencyMapOf, proxyMap } from '@/assembly/proxies'
+import { isBackendSwitching } from '@/composables/use-backend-session'
+import { isProxyGroupSelecting } from '@/composables/use-proxy-selection'
+import { useTooltip } from '@/composables/use-tooltip'
 import { NOT_CONNECTED, PROXY_PREVIEW_TYPE } from '@/constant'
 import { getColorForLatency } from '@/helper'
-import { useTooltip } from '@/composables/use-tooltip'
-import { latencyMapOf } from '@/assembly/proxies'
 import { lowLatency, mediumLatency, proxyPreviewType } from '@/store/settings'
-import { useElementSize } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = defineProps<{
   nodes: string[]
   now?: string
   groupName?: string
+  selectable?: boolean
 }>()
+
+const emit = defineEmits<{
+  nodeclick: [name: string]
+}>()
+
+const isSelectable = computed(() => {
+  if (props.selectable !== undefined) return props.selectable
+  return Boolean(props.groupName && proxyMap.value[props.groupName]?.selectable !== false)
+})
+const isGroupSelecting = computed(() => isProxyGroupSelecting(props.groupName))
 
 const { showTip } = useTooltip()
 const previewRef = ref<HTMLElement | null>(null)
-const { width } = useElementSize(previewRef)
+const width = ref(0)
+let widthFrame = 0
+
+const syncWidth = () => {
+  const nextWidth = Math.round(previewRef.value?.clientWidth ?? 0)
+  if (nextWidth !== width.value) {
+    width.value = nextWidth
+  }
+}
+
+const scheduleSyncWidth = () => {
+  if (widthFrame) return
+  widthFrame = requestAnimationFrame(() => {
+    widthFrame = 0
+    syncWidth()
+  })
+}
+
+useResizeObserver(previewRef, scheduleSyncWidth)
+
+onMounted(syncWidth)
+
+onBeforeUnmount(() => {
+  if (widthFrame) cancelAnimationFrame(widthFrame)
+  widthFrame = 0
+})
 
 const widthEnough = computed(() => {
   return width.value > 16 * props.nodes.length

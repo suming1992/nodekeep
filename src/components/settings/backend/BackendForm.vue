@@ -8,6 +8,12 @@
         :options="backendTypeOptions"
         @update:model-value="setBackendType($event as BackendType)"
       />
+      <span
+        v-if="typeTip"
+        class="text-base-content/60 text-xs"
+      >
+        {{ typeTip }}
+      </span>
     </div>
 
     <div class="flex gap-2">
@@ -81,6 +87,7 @@
       <input
         type="password"
         class="input input-sm w-full"
+        :class="authError && 'input-error'"
         autocomplete="current-password"
         v-model="model.password"
       />
@@ -103,15 +110,28 @@ import type { Backend, BackendType, DaeAuthMode } from '@/types'
 import { QuestionMarkCircleIcon } from '@heroicons/vue/24/outline'
 import { watchDebounced } from '@vueuse/core'
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
+defineProps<{
+  authError?: boolean
+}>()
 
 const model = defineModel<Omit<Backend, 'uuid'>>({ required: true })
 
-const backendTypeOptions = [
-  { value: 'clash' as BackendType, label: 'Clash' },
+const backendTypeOptions = computed(() => [
+  { value: 'clash' as BackendType, label: t('clashApi') },
+  { value: 'singbox' as BackendType, label: t('singboxApi') },
   { value: 'dae' as BackendType, label: 'dae' },
-]
+])
 
 const isDae = computed(() => model.value.type === 'dae')
+const typeTip = computed(() => {
+  if (model.value.type === 'clash') return t('clashApiCompatibilityTip')
+  if (model.value.type === 'singbox') return t('singboxGrpcTip')
+  return ''
+})
 
 const authMode = ref<DaeAuthMode | ''>('')
 const setupRequired = ref(false)

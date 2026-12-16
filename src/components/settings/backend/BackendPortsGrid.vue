@@ -31,8 +31,8 @@
 <script setup lang="ts">
 import { configs, updateConfigs } from '@/assembly/config'
 import { notifyRequestError } from '@/helper/request-error'
-import { useElementSize } from '@vueuse/core'
-import { computed, ref } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 type PortKey = 'mixed-port' | 'port' | 'socks-port' | 'redir-port' | 'tproxy-port'
 
@@ -65,7 +65,32 @@ const ports: PortItem[] = [
 ]
 
 const containerRef = ref<HTMLElement | null>(null)
-const { width } = useElementSize(containerRef)
+const width = ref(0)
+let widthFrame = 0
+
+const syncWidth = () => {
+  const nextWidth = Math.round(containerRef.value?.clientWidth ?? 0)
+  if (nextWidth !== width.value) {
+    width.value = nextWidth
+  }
+}
+
+const scheduleSyncWidth = () => {
+  if (widthFrame) return
+  widthFrame = requestAnimationFrame(() => {
+    widthFrame = 0
+    syncWidth()
+  })
+}
+
+useResizeObserver(containerRef, scheduleSyncWidth)
+
+onMounted(syncWidth)
+
+onBeforeUnmount(() => {
+  if (widthFrame) cancelAnimationFrame(widthFrame)
+  widthFrame = 0
+})
 
 const layoutMode = computed(() => {
   if (width.value >= 560) return 'five'

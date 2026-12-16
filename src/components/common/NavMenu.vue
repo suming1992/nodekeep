@@ -61,7 +61,7 @@ import {
   SwatchIcon,
 } from '@heroicons/vue/24/outline'
 import { useResizeObserver } from '@vueuse/core'
-import { nextTick, reactive, ref, watch, type Component } from 'vue'
+import { nextTick, onBeforeUnmount, reactive, ref, watch, type Component } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 
 export type NavMenuItem = {
@@ -137,12 +137,32 @@ const syncIndicator = () => {
   const x = itemRect.left - containerRect.left + container.scrollLeft
   const y = itemRect.top - containerRect.top + container.scrollTop
 
-  indicatorStyle.value = {
+  const nextStyle = {
     height: `${itemRect.height}px`,
     opacity: '1',
     transform: `translate3d(${x}px, ${y}px, 0)`,
     width: `${itemRect.width}px`,
   }
+
+  if (
+    indicatorStyle.value.height === nextStyle.height &&
+    indicatorStyle.value.opacity === nextStyle.opacity &&
+    indicatorStyle.value.transform === nextStyle.transform &&
+    indicatorStyle.value.width === nextStyle.width
+  ) {
+    return
+  }
+
+  indicatorStyle.value = nextStyle
+}
+
+let indicatorFrame = 0
+const scheduleSyncIndicator = () => {
+  if (indicatorFrame) return
+  indicatorFrame = requestAnimationFrame(() => {
+    indicatorFrame = 0
+    syncIndicator()
+  })
 }
 
 watch(
@@ -157,8 +177,13 @@ watch(
   { immediate: true },
 )
 
-useResizeObserver(menuRef, syncIndicator)
-useResizeObserver(containerRef, syncIndicator)
+useResizeObserver(menuRef, scheduleSyncIndicator)
+useResizeObserver(containerRef, scheduleSyncIndicator)
+
+onBeforeUnmount(() => {
+  if (indicatorFrame) cancelAnimationFrame(indicatorFrame)
+  indicatorFrame = 0
+})
 
 defineExpose({ syncIndicator })
 </script>

@@ -1,3 +1,4 @@
+import { can } from '@/assembly/backend'
 import { connectionAccessor } from '@/assembly/connections'
 import { proxyMap } from '@/assembly/proxies'
 import { NOT_CONNECTED, PROXY_CHAIN_DIRECTION, PROXY_TYPE, ROUTE_NAME } from '@/constant'
@@ -95,7 +96,11 @@ export const getColorForLatency = (latency: number) => {
 export const renderRoutes = computed(() =>
   Object.values(ROUTE_NAME).filter((r) => {
     if (r === ROUTE_NAME.setup) return false
-    if (!splitOverviewPage.value && r === ROUTE_NAME.overview) return false
+    if (r === ROUTE_NAME.connections && !can('connectionStream')) return false
+    if (r === ROUTE_NAME.logs && !can('logStream')) return false
+    if (r === ROUTE_NAME.rules && !can('rulesPage')) return false
+    if (r === ROUTE_NAME.overview && (!splitOverviewPage.value || !can('trafficStream')))
+      return false
     return true
   }),
 )

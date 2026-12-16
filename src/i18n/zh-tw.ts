@@ -26,6 +26,19 @@ const zhTW: LANG_MESSAGE = {
   password: '密碼',
   token: '權杖',
   backendType: '後端類型',
+  clashApi: 'Clash API',
+  clashApiCompatibilityTip: '適用於 Mihomo 與 sing-box 的 Clash API',
+  singboxApi: 'sing-box gRPC',
+  singboxGrpcTip: '適用於 sing-box 原生 gRPC-Web 介面（支援可選路徑與金鑰）',
+  singboxApiVersionLabel: '原生 API v{version}',
+  backendSwitchingTip: '正在切換後端…',
+  backendSwitchAction: '切換後端',
+  probeFailureUnauthorized: '認證失敗',
+  probeFailureTimeout: '連線逾時',
+  probeFailureProtocol: '協定或路徑不符',
+  probeFailureNetwork: '無法連線',
+  proxyGroupReadOnly: '唯讀策略組',
+  proxyNodeSelecting: '切換中…',
   submit: '提交',
   cancel: '取消',
   delete: '刪除',
@@ -637,6 +650,8 @@ const zhTW: LANG_MESSAGE = {
   daeGeneration: '設定代次',
   daeConfigRevision: '設定版本',
   daeMissingInputs: '缺少輸入',
+  trafficUnavailable: '不可用',
+  trafficUnavailableTip: '目前後端未提供流量統計',
 }
 
 export default zhTW

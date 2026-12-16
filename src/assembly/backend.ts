@@ -5,19 +5,22 @@ import { daeCapabilities } from './capabilities'
 
 export enum Core {
   Mihomo = 'mihomo',
+  Singbox = 'singbox',
   Honk = 'honk',
   Dae = 'dae',
   Unknown = 'unknown',
 }
 
 export const core = ref<Core>(Core.Unknown)
+export const clashRulesAvailable = ref<boolean>()
 
 export const resetCore = () => {
+  clashRulesAvailable.value = undefined
   core.value = Core.Unknown
 }
 
 const isNonMihomoCore = computed(
-  () => core.value === Core.Honk && activeBackend.value?.type !== 'dae',
+  () => core.value === Core.Honk && activeBackend.value?.type === 'clash',
 )
 
 const isForkCoreOverride = computed(() => isNonMihomoCore.value && displayAllFeatures.value)
@@ -35,13 +38,21 @@ export type Cap =
   | 'independentLatency'
   | 'coreUpdateCheck'
   | 'configPatch'
+  | 'modeSwitch'
+  | 'defaultModes'
   | 'traceLogLevel'
   | 'silentLogLevel'
   | 'runtimeStats'
+  | 'trafficStream'
+  | 'connectionStream'
+  | 'logStream'
   | 'latencyTest'
   | 'proxyProviderUpdate'
   | 'proxyProviderHealthCheck'
   | 'ruleProviders'
+  | 'rulesPage'
+  | 'ruleToggle'
+  | 'connectionBlock'
   | 'flushDNSCache'
   | 'flushFakeIP'
   | 'dnsQuery'
@@ -70,6 +81,7 @@ type Caps = Partial<Record<Cap, boolean>>
 
 const clashCaps = computed<Caps>(() => {
   const mihomo = core.value === Core.Mihomo
+  const singbox = core.value === Core.Singbox
   const honk = core.value === Core.Honk
   const mihomoOrForkCore = mihomo || isForkCoreOverride.value
 
@@ -84,19 +96,27 @@ const clashCaps = computed<Caps>(() => {
     independentLatency: mihomoOrForkCore,
     coreUpdateCheck: mihomo,
     configPatch: mihomo,
+    modeSwitch: mihomo || singbox,
+    defaultModes: mihomo,
 
-    traceLogLevel: honk,
-    silentLogLevel: mihomo,
+    traceLogLevel: honk || singbox,
+    silentLogLevel: mihomo || singbox,
 
     runtimeStats: honk,
+    trafficStream: true,
+    connectionStream: true,
+    logStream: true,
 
     latencyTest: true,
-    proxyProviderUpdate: true,
-    proxyProviderHealthCheck: true,
-    ruleProviders: true,
-    flushDNSCache: true,
-    flushFakeIP: true,
-    dnsQuery: true,
+    proxyProviderUpdate: mihomo || honk,
+    proxyProviderHealthCheck: mihomo || honk,
+    ruleProviders: mihomo || honk,
+    rulesPage: !singbox || clashRulesAvailable.value === true,
+    ruleToggle: mihomo || honk,
+    connectionBlock: mihomo || honk,
+    flushDNSCache: mihomo || honk,
+    flushFakeIP: mihomo || honk,
+    dnsQuery: mihomo || honk,
     connectionsClose: true,
     customTestUrl: true,
     nodeLatencyTest: true,
@@ -108,12 +128,16 @@ const daeCaps = computed<Caps>(() => {
   const settingFields = resources?.runtime_settings?.fields ?? []
 
   return {
+    rulesPage: true,
     reloadConfigs: resources?.reload?.available === true,
     updateGeoDatabase: resources?.geodata?.can_update === true,
 
     traceLogLevel: resources?.logs?.levels?.includes('trace') === true,
 
     runtimeStats: resources?.runtime_outbounds?.available === true,
+    trafficStream: true,
+    connectionStream: true,
+    logStream: true,
 
     latencyTest: resources?.probes?.available === true,
     proxyProviderUpdate: resources?.providers?.can_refresh === true,
@@ -144,9 +168,28 @@ const daeCaps = computed<Caps>(() => {
   }
 })
 
-const soft = computed<Caps>(() =>
-  activeBackend.value?.type === 'dae' ? daeCaps.value : clashCaps.value,
-)
+const singboxCaps: Caps = {
+  latencyTest: true,
+  nodeLatencyTest: true,
+  trafficStream: true,
+  connectionStream: true,
+  connectionsClose: true,
+  logStream: true,
+  traceLogLevel: true,
+}
+
+const soft = computed<Caps>(() => {
+  switch (activeBackend.value?.type) {
+    case 'dae':
+      return daeCaps.value
+    case 'clash':
+      return clashCaps.value
+    case 'singbox':
+      return singboxCaps
+    default:
+      return {}
+  }
+})
 
 export const can = (cap: Cap): boolean => {
   if (!activeBackend.value) return false

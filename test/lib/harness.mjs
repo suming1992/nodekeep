@@ -28,7 +28,16 @@ export const startHarness = async ({
   const mock = await createMockServer({ groups, nodes, connections })
   const app = appUrl ? { url: appUrl, close: () => {} } : await serveDirectory(DIST_DIR)
   const debuggingPort = await findFreePort()
-  const chrome = await launchChrome({ port: debuggingPort, headless })
+  const chrome = await launchChrome({
+    port: debuggingPort,
+    headless,
+    args: appUrl
+      ? []
+      : [
+          '--host-resolver-rules=MAP 127.0.0.1:9090 ~NOTFOUND, MAP 127.0.0.1 127.0.0.1, MAP * ~NOTFOUND',
+          '--no-proxy-server',
+        ],
+  })
   const browser = await connectBrowser(debuggingPort)
 
   /*

@@ -162,7 +162,7 @@ try {
   await page.scrollTo(0)
   await sleep(500)
   await page.evaluate(`(() => {
-    const input = document.querySelector('input[placeholder*="earch"]')
+    const input = document.querySelector('input[placeholder$="| Regex"]')
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
     setter.call(input, 'Group-01')
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -180,7 +180,7 @@ try {
   )
 
   await page.evaluate(`(() => {
-    const input = document.querySelector('input[placeholder*="earch"]')
+    const input = document.querySelector('input[placeholder$="| Regex"]')
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
     setter.call(input, '')
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -329,7 +329,7 @@ try {
       return originalScrollTo.apply(this, args)
     }
 
-    const input = document.querySelector('input[placeholder*="earch"]')
+    const input = document.querySelector('input[placeholder$="| Regex"]')
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(input, '${SELECTOR_GROUP}')
     input.dispatchEvent(new Event('input', { bubbles: true }))

@@ -86,7 +86,7 @@
         v-if="activeTab === 'raw'"
         class="flex-1 overflow-y-auto p-4"
       >
-        <VueJsonPretty :data="infoConn">
+        <VueJsonPretty :data="rawConnectionData">
           <template #renderNodeValue="{ node, defaultValue }">
             <template
               v-if="
@@ -182,6 +182,7 @@ import ProxyChainPath from '@/components/common/ProxyChainPath.vue'
 import SegmentedControl, { type SegmentOption } from '@/components/common/SegmentedControl.vue'
 import ProxyGroupPanel from '@/components/proxies/ProxyGroupPanel.vue'
 import SourceIPLabels from '@/components/settings/connections/SourceIPLabels.vue'
+import { backendSessionSeq, captureUiSession } from '@/composables/use-backend-session'
 import { useConnections } from '@/composables/use-connections'
 import { CONNECTIONS_TABLE_ACCESSOR_KEY } from '@/constant'
 import { getConnectionChains, getConnectionSourceIP, getDestinationFromConnection } from '@/helper'
@@ -224,17 +225,55 @@ const stepSummary = (step: DaeFlowStep) => {
     .join(' ')
 }
 
+type JsonPrimitive = string | number | boolean | null
+type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue }
+
+const toSerializableJson = (value: unknown, seen = new WeakSet<object>()): JsonValue => {
+  if (typeof value === 'bigint') {
+    const asNumber = Number(value)
+    return Number.isSafeInteger(asNumber) ? asNumber : value.toString()
+  }
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value
+  }
+  if (typeof value !== 'object') return String(value)
+  if (seen.has(value)) return '[Circular]'
+  seen.add(value)
+  if (Array.isArray(value)) return value.map((item) => toSerializableJson(item, seen))
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && typeof v !== 'function')
+      .map(([k, v]) => [k, toSerializableJson(v, seen)]),
+  )
+}
+
+const rawConnectionData = computed<JsonValue>(() =>
+  infoConn.value ? toSerializableJson(infoConn.value) : null,
+)
+
+watch(backendSessionSeq, () => {
+  sourceIPDialogVisible.value = false
+  flowSteps.value = []
+  flowError.value = ''
+})
+
 const loadFlow = async () => {
   flowError.value = ''
   flowSteps.value = []
 
   if (!flowId.value) return
 
+  const isCurrentSession = captureUiSession()
+  const targetFlowId = flowId.value
+
   try {
-    const flow = await fetchDaeFlow(flowId.value)
+    const flow = await fetchDaeFlow(targetFlowId)
+    if (!isCurrentSession() || flowId.value !== targetFlowId) return
 
     flowSteps.value = flow.trace?.steps ?? []
   } catch (e) {
+    if (!isCurrentSession() || flowId.value !== targetFlowId) return
     flowError.value = getRequestErrorMessage(e)
   }
 }

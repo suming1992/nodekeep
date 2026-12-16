@@ -16,43 +16,34 @@ Browser support
 
 ## **Online**
 
-即将下线
-Going offline soon
+No hosted instance is published for this fork (`suming1992/zashboard`). Download the release asset and serve it locally or behind your own static web server (see below).
 
 ## **Download**
 
-You can download the zashboard files here:
+Release assets for this fork are published on [GitHub Releases](https://github.com/suming1992/zashboard/releases/latest):
 
-> [!WARNING]
-> Support for sing-box has been removed. [Learn more about this
-> decision](./docs/sing-box-deprecation.md).
+- [dist.zip](https://github.com/suming1992/zashboard/releases/latest/download/dist.zip) – Full static build with all bundled fonts. Extract it and serve the `dist/` directory as a static site (relative asset paths support subpath hosting). The archive also includes the repository `LICENSE` (`dist/LICENSE`) and `THIRD_PARTY_NOTICES.md`.
 
-release:
+> [!NOTE]
+> This fork keeps **both** Mihomo (Clash API) and **sing-box** support: sing-box Clash API backends plus the native gRPC-Web API service (`daemon.StartedService`, sing-box 1.14+). The upstream notice that sing-box support was removed does not apply to this fork.
 
-- [dist.zip (7.81 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip) – Includes better font-loading experience.
-- [dist-no-fonts.zip (1.44 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip) – No fonts included, uses system fonts only.
-- [dist-cdn-fonts.zip (1.44 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-cdn-fonts.zip) – Fonts loaded from unpkg.com, If you have trouble connecting to unpkg.com, **you may experience slow page loading**.
-- [dist-firasans-only.zip (1.67 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-firasans-only.zip) – Only with FiraSans Font
-- [dist-misans-only.zip (3.54 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-misans-only.zip) – Only with MiSans Font
-- [dist-pingfang-only.zip (3.25 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-pingfang-only.zip) – Only with PingFang Font
-- [dist-sarasa-only.zip (3.67 MB)](https://github.com/Zephyruso/zashboard/releases/latest/download/dist-sarasa-only.zip) – Only with Sarasa Font
+**Update source and manual update:** the in-app panel update check still queries the upstream `Zephyruso/zashboard` releases API (`https://api.github.com/repos/Zephyruso/zashboard/releases/latest`); this fork's release is installed manually. To update, download `dist.zip` from this fork's Releases and replace/serve the extracted `dist/`, or point your core's UI download URL (`external-ui-url`) to this fork's `dist.zip`. This fork does not publish a hosted site, container image, or automatic GitHub release on push.
 
-dev:
+**Manual use with a native sing-box backend (sing-box 1.14+):**
 
-- [gh-pages.zip (7.81 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip)
-- [gh-pages-no-fonts.zip (1.44 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-no-fonts.zip)
-- [gh-pages-cdn-fonts.zip (1.44 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-cdn-fonts.zip)
-- [gh-pages-firasans-only.zip (1.67 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-firasans-only.zip)
-- [gh-pages-misans-only.zip (3.54 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-misans-only.zip)
-- [gh-pages-pingfang-only.zip (3.25 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-pingfang-only.zip)
-- [gh-pages-sarasa-only.zip (3.67 MB)](https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages-sarasa-only.zip)
+1. Download and extract `dist.zip`, then serve the extracted `dist/` directory (or point your core's UI path to it).
+2. Start sing-box 1.14+ with an `api` service bound to loopback, for example in its config: `"services": [{ "type": "api", "tag": "api", "listen": "127.0.0.1", "listen_port": 18080, "secret": "<random-secret>" }]` (set `access_control_allow_origin` when the browser page is served from another origin).
+3. Open the dashboard, add a backend of type **sing-box** with host `http://127.0.0.1:18080` and password set to the API `secret`.
+
+**Manual use with Mihomo (Clash API):** configure the Clash API (`external-controller` / `secret`), serve `dist/` or set `external-ui-url` to the release zip, then open the dashboard and add the Clash API backend (`http://<host>:<port>` + secret), or use URL parameters such as `/#/setup?hostname=127.0.0.1&port=9090&secret=...`.
 
 ## **Docker Setup**
 
-To run zashboard via Docker, use the following command:
+No container image is published automatically for this fork's release. To build and run locally from the included `Dockerfile`:
 
 ```
-docker run -d -p 80:80 ghcr.io/zephyruso/zashboard:latest
+docker build -t zashboard-m3 .
+docker run -d -p 80:80 zashboard-m3
 ```
 
 ## Tips
@@ -72,6 +63,8 @@ docker run -d -p 80:80 ghcr.io/zephyruso/zashboard:latest
 5. 面板的更新按钮和自动更新功能需要正确的配置核心的ui下载路径 ([mihomo](https://wiki.metacubex.one/config/general/#_9)), 否则可能会在点击更新后更新为核心默认面板
 
 ## URL params format
+
+> Avoid sharing or committing URLs that contain a real backend secret; enter the secret in the settings UI where possible.
 
 #### basic example
 
@@ -109,7 +102,7 @@ For example, with this mihomo configuration on remote server `192.168.1.1`:
 
 ```yaml
 external-ui: ui
-external-ui-url: https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip
+external-ui-url: https://github.com/suming1992/zashboard/releases/latest/download/dist.zip
 external-controller: 0.0.0.0:9090
 secret: ''
 ```

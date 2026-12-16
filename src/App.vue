@@ -9,6 +9,9 @@ import BackendManager from './components/settings/backend/BackendManager.vue'
 import DaeConfigModal from './components/settings/backend/DaeConfigModal.vue'
 import UpdateConfigModal from './components/settings/backend/UpdateConfigModal.vue'
 import UpgradeCoreModal from './components/settings/backend/UpgradeCoreModal.vue'
+import { isPaused as connectionsPaused } from './assembly/connections'
+import { isPaused as logsPaused } from './assembly/logs'
+import { backendSessionSeq } from './composables/use-backend-session'
 import { useAppearanceVars } from './composables/use-appearance-vars'
 import { useOverscrollLock } from './composables/use-overscroll-lock'
 import { useThemeColor } from './composables/use-theme-color'
@@ -76,8 +79,10 @@ watch(
   },
 )
 
-const isSameBackend = (b1: Omit<Backend, 'uuid' | 'type'>, b2: Omit<Backend, 'uuid' | 'type'>) => {
+const isSameBackend = (b1: Omit<Backend, 'uuid'>, b2: Omit<Backend, 'uuid'>) => {
   return (
+    (b1.type || 'clash') === (b2.type || 'clash') &&
+    (b1.username || '') === (b2.username || '') &&
     b1.host === b2.host &&
     b1.port === b2.port &&
     b1.password === b2.password &&
@@ -112,10 +117,21 @@ onMounted(async () => {
     try {
       await syncSettingsFromCore()
     } catch (e) {
-      console.error('Failed to auto-sync settings on app load:', e)
+      if (e !== 'unsupported') {
+        console.error('Failed to auto-sync settings on app load')
+      }
     }
   }
 })
+
+watch(
+  backendSessionSeq,
+  () => {
+    connectionsPaused.value = false
+    logsPaused.value = false
+  },
+  { flush: 'sync' },
+)
 
 useAppearanceVars()
 useKeyboard()

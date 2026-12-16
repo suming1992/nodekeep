@@ -1,6 +1,6 @@
 {
   "name": "zashboard",
-  "version": "3.30.0",
+  "version": "3.31.0",
   "description": "A Dashboard Using Clash API",
   "license": "MIT",
   "type": "module",
@@ -25,12 +25,14 @@
     "type-check": "vue-tsc --build --force"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.13.0",
+    "@connectrpc/connect": "2.1.2",
+    "@connectrpc/connect-web": "2.1.2",
     "@eslint/plugin-kit": "^0.7.2",
     "@fontsource/fira-sans": "^5.3.0",
     "@heroicons/vue": "^2.2.0",
     "@tanstack/vue-table": "^8.21.3",
     "@tanstack/vue-virtual": "^3.13.35",
-    "@types/reconnectingwebsocket": "^1.0.10",
     "@types/three": "^0.185.1",
     "@vueuse/core": "^14.4.0",
     "axios": "^1.20.0",
@@ -46,7 +48,6 @@
     "prettier-plugin-organize-imports": "^4.3.0",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "pretty-bytes": "^7.1.1",
-    "reconnectingwebsocket": "^1.0.0",
     "sort-package-json": "^4.0.0",
     "subsetted-fonts": "1.0.4",
     "three": "^0.185.1",

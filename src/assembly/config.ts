@@ -1,6 +1,7 @@
 import type { Config, DNSQuery } from '@/types'
 import { ref } from 'vue'
 import { driver } from './driver'
+import { captureSession } from './session-guard'
 
 export const defaultConfig: Config = {
   port: 0,
@@ -24,12 +25,15 @@ export const defaultConfig: Config = {
 export const configs = ref<Config>({ ...defaultConfig })
 
 export const fetchConfigs = async () => {
-  configs.value = await driver().config.fetch()
+  const current = captureSession()
+  const next = await driver().config.fetch()
+  if (current()) configs.value = next
 }
 
 export const updateConfigs = async (cfg: Record<string, string | boolean | object | number>) => {
+  const current = captureSession()
   await driver().config.patch(cfg)
-  fetchConfigs()
+  if (current()) await fetchConfigs()
 }
 
 export const reloadConfigs = () => driver().config.reload()

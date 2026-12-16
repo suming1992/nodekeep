@@ -26,6 +26,8 @@ export const getRequestErrorMessage = (error: unknown): string => {
 }
 
 export const notifyRequestError = (error: unknown, key?: string) => {
+  if (axios.isCancel(error)) return
+
   const message = getRequestErrorMessage(error)
   const url = axios.isAxiosError(error) ? decodeURIComponent(error.config?.url || '') : ''
 

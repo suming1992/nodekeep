@@ -1,0 +1,126 @@
+name: Verify dashboard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run type-check
+      - run: pnpm run build
+      - name: Include LICENSE in dist
+        run: |
+          set -euo pipefail
+          cp LICENSE dist/LICENSE
+          cmp LICENSE dist/LICENSE
+          test -f dist/THIRD_PARTY_NOTICES.md
+          sha256sum LICENSE dist/LICENSE
+      - name: Test panel update version comparison
+        run: node test/version-compare.mjs
+      - name: Test panel update cache ordering
+        run: node test/cache-order.mjs
+      - name: Test the built dashboard against local mock servers
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node test/m1-regression.mjs --dist
+          node test/m2-regression.mjs --dist
+          node test/m2-regression.mjs --dist --mobile
+          node test/m3-regression.mjs --dist
+          node test/m3-regression.mjs --dist --mobile
+      - name: Package dist artifact
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          CHECKOUT_HEAD="$(git rev-parse HEAD)"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          EVENT_SHA="${GITHUB_SHA}"
+          PR_HEAD="${{ github.event.pull_request.head.sha }}"
+          if [ "${CHECKOUT_HEAD}" != "${EVENT_SHA}" ]; then
+            echo "checkout HEAD ${CHECKOUT_HEAD} differs from event SHA ${EVENT_SHA}" >&2
+            exit 1
+          fi
+          DISTRIBUTABLE=false
+          DISTRIBUTION_NOTE="not distributable"
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            DISTRIBUTABLE=true
+            DISTRIBUTION_NOTE="build from final main push; release assets must match this SHA and tag"
+          elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            DISTRIBUTION_NOTE="PR verification build; not distributable (use a successful push run on the final main SHA)"
+            if [ -z "${PR_HEAD}" ] || [ "${PR_HEAD}" = "${CHECKOUT_HEAD}" ]; then
+              echo "unexpected PR head metadata: pr_head=${PR_HEAD} checkout_head=${CHECKOUT_HEAD}" >&2
+              exit 1
+            fi
+          fi
+          cmp LICENSE dist/LICENSE
+          test -f dist/THIRD_PARTY_NOTICES.md
+          grep -Fq "${VERSION}" dist/assets/index-*.js
+          grep -Fq "${SHORT_SHA}" dist/assets/index-*.js
+          DIST_FILE_COUNT="$(find dist -type f | wc -l | tr -d ' ')"
+          LICENSE_SHA="$(sha256sum LICENSE | cut -d' ' -f1)"
+          zip -qr dist.zip dist
+          sha256sum dist.zip | tee dist.zip.sha256
+          ZIP_SHA="$(cut -d' ' -f1 dist.zip.sha256)"
+          TMP_EXTRACT="$(mktemp -d)"
+          trap 'rm -rf "${TMP_EXTRACT}"' EXIT
+          unzip -q dist.zip -d "${TMP_EXTRACT}"
+          unzip -Z1 dist.zip | grep -Fxq "dist/LICENSE"
+          unzip -Z1 dist.zip | grep -Fxq "dist/THIRD_PARTY_NOTICES.md"
+          cmp LICENSE "${TMP_EXTRACT}/dist/LICENSE"
+          cmp dist/THIRD_PARTY_NOTICES.md "${TMP_EXTRACT}/dist/THIRD_PARTY_NOTICES.md"
+          {
+            echo "checkout_head=${CHECKOUT_HEAD}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "event_sha=${EVENT_SHA}"
+            echo "pr_head=${PR_HEAD}"
+            echo "ref=${GITHUB_REF}"
+            echo "event_name=${GITHUB_EVENT_NAME}"
+            echo "version=${VERSION}"
+            echo "dist_file_count=${DIST_FILE_COUNT}"
+            echo "license_sha256=${LICENSE_SHA}"
+            echo "dist_zip_sha256=${ZIP_SHA}"
+            echo "distributable=${DISTRIBUTABLE}"
+            echo "distribution_note=${DISTRIBUTION_NOTE}"
+          } > dist-build-info.txt
+          {
+            echo "### Zashboard build artifact"
+            echo ""
+            echo "- checkout HEAD: \`${CHECKOUT_HEAD}\` (short \`${SHORT_SHA}\`)"
+            echo "- event SHA: \`${EVENT_SHA}\`"
+            echo "- PR head: \`${PR_HEAD:-N/A}\`"
+            echo "- ref / event: \`${GITHUB_REF}\` / \`${GITHUB_EVENT_NAME}\`"
+            echo "- version: \`${VERSION}\`"
+            echo "- dist files: \`${DIST_FILE_COUNT}\` (includes \`dist/LICENSE\`, \`dist/THIRD_PARTY_NOTICES.md\`)"
+            echo "- LICENSE sha256: \`${LICENSE_SHA}\`"
+            echo "- dist.zip sha256: \`${ZIP_SHA}\`"
+            echo "- distributable: \`${DISTRIBUTABLE}\`"
+            echo "- note: ${DISTRIBUTION_NOTE}"
+            echo "- artifact: \`zashboard-dist-${CHECKOUT_HEAD}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zashboard-dist-${{ github.sha }}
+          path: |
+            dist.zip
+            dist.zip.sha256
+            dist-build-info.txt
+          if-no-files-found: error
+          retention-days: 14

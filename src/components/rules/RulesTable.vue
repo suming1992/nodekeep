@@ -48,6 +48,12 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { renderRules, renderRulesProvider, rulesFilter, rulesTabShow } from '@/store/rules'
 import DialogWrapper from '@/components/common/DialogWrapper.vue'
 import HighlightText from '@/components/common/HighlightText.vue'
@@ -73,7 +79,7 @@ import type { Rule, RuleProvider } from '@/types'
 import { ArrowPathIcon } from '@heroicons/vue/24/outline'
 import type { ColumnDef } from '@tanstack/vue-table'
 import dayjs from 'dayjs'
-import { computed, h, ref } from 'vue'
+import { computed, h, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -88,8 +94,16 @@ const ruleIndexMap = computed(() => {
 })
 
 const hasRuleExtra = computed(() => rules.value.some((rule) => rule.extra))
+const hasToggleableRules = computed(
+  () => can('ruleToggle') && rules.value.some((rule) => rule.uuid || rule.extra),
+)
+const hasUpdateableRuleSets = computed(
+  () => can('ruleProviders') && rules.value.some((rule) => isUpdateableRuleSet(rule)),
+)
 const ruleColumnVisibility = computed(() => ({
   hitMiss: hasRuleExtra.value,
+  status: hasToggleableRules.value,
+  actions: hasUpdateableRuleSets.value,
 }))
 
 const updatingProviders = ref<string[]>([])
@@ -121,32 +135,56 @@ const handlerRuleClick = (rule: Rule) => {
   groupDialogVisible.value = true
 }
 
-const updateProviderHandler = async (name: string) => {
-  if (updatingProviders.value.includes(name)) return
+watch(backendSessionSeq, () => {
+  updatingProviders.value = []
+  togglingRules.value = []
+  groupDialogVisible.value = false
+  selectedRule.value = null
+  selectedGroup.value = ''
+})
 
+const updateProviderHandler = async (name: string) => {
+  if (
+    updatingProviders.value.includes(name) ||
+    isBackendSwitching.value ||
+    !can('ruleProviders')
+  )
+    return
+
+  const isCurrentSession = captureUiSession()
   updatingProviders.value.push(name)
   try {
     await updateRuleProvider(name)
-    await fetchRules()
+    if (isCurrentSession()) await fetchRules()
   } catch (e) {
-    notifyRequestError(e)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    updatingProviders.value = updatingProviders.value.filter((item) => item !== name)
+    if (isCurrentSession()) {
+      updatingProviders.value = updatingProviders.value.filter((item) => item !== name)
+    }
   }
 }
 
-const toggleRuleHandler = async (rule: Rule) => {
-  const key = `${rule.type}-${rule.payload}`
+const toggleRuleHandler = async (rule: Rule, event: Event) => {
+  const target = event.target as HTMLInputElement | null
+  const key = `${rule.index ?? ''}-${rule.type}-${rule.payload}`
 
-  if (togglingRules.value.includes(key)) return
+  if (togglingRules.value.includes(key) || isBackendSwitching.value || !can('ruleToggle')) {
+    if (target) target.checked = !isRuleDisabled(rule)
+    return
+  }
 
+  const isCurrentSession = captureUiSession()
   togglingRules.value.push(key)
   try {
     await toggleRuleDisabledWithSideEffects(rule)
   } catch (e) {
-    notifyRequestError(e)
+    if (target) target.checked = !isRuleDisabled(rule)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    togglingRules.value = togglingRules.value.filter((item) => item !== key)
+    if (isCurrentSession()) {
+      togglingRules.value = togglingRules.value.filter((item) => item !== key)
+    }
   }
 }
 
@@ -155,6 +193,7 @@ const updateButton = (name: string, onClick: () => void) =>
     'button',
     {
       class: `btn btn-circle btn-ghost btn-xs ${updatingProviders.value.includes(name) ? 'animate-spin' : ''}`,
+      disabled: isBackendSwitching.value || updatingProviders.value.includes(name),
       onClick: (e: MouseEvent) => {
         e.stopPropagation()
         onClick()
@@ -262,16 +301,19 @@ const ruleColumns: ColumnDef<Rule>[] = [
     cell: ({ row }) => {
       const rule = row.original
 
-      if (!rule.uuid && !rule.extra) {
+      if (!can('ruleToggle') || (!rule.uuid && !rule.extra)) {
         return null
       }
+
+      const key = `${rule.index ?? ''}-${rule.type}-${rule.payload}`
 
       return h('input', {
         type: 'checkbox',
         class: 'toggle toggle-sm',
         checked: !isRuleDisabled(rule),
+        disabled: isBackendSwitching.value || togglingRules.value.includes(key),
         onClick: (e: MouseEvent) => e.stopPropagation(),
-        onChange: () => toggleRuleHandler(rule),
+        onChange: (e: Event) => toggleRuleHandler(rule, e),
       })
     },
     meta: { cellClass: 'w-20' },
@@ -281,7 +323,7 @@ const ruleColumns: ColumnDef<Rule>[] = [
     id: 'actions',
     enableSorting: false,
     cell: ({ row }) =>
-      isUpdateableRuleSet(row.original)
+      can('ruleProviders') && isUpdateableRuleSet(row.original)
         ? updateButton(row.original.payload, () => updateProviderHandler(row.original.payload))
         : null,
     meta: { cellClass: 'w-20' },
@@ -340,7 +382,7 @@ const providerColumns: ColumnDef<RuleProvider>[] = [
     id: 'actions',
     enableSorting: false,
     cell: ({ row }) =>
-      row.original.vehicleType === 'Inline'
+      !can('ruleProviders') || row.original.vehicleType === 'Inline'
         ? null
         : updateButton(row.original.name, () => updateProviderHandler(row.original.name)),
     meta: { cellClass: 'w-20' },

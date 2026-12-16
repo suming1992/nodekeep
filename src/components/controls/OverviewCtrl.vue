@@ -4,8 +4,10 @@
       <span class="truncate overflow-hidden">
         {{ getLabelFromBackend(activeBackend!) }}
       </span>
-      <span class="mx-1">|</span>
-      <BackendVersion />
+      <template v-if="coreBrand.logo || version || singboxApiVersion !== undefined">
+        <span class="mx-1">|</span>
+        <BackendVersion />
+      </template>
       <button
         class="btn btn-circle btn-sm absolute top-2 right-2"
         @click="showCardSettingsDialog = true"
@@ -18,6 +20,7 @@
 </template>
 
 <script setup lang="ts">
+import { coreBrand, singboxApiVersion, version } from '@/assembly/version'
 import BackendVersion from '@/components/common/BackendVersion.vue'
 import OverviewCardSettingsDialog from '@/components/overview/OverviewCardSettingsDialog.vue'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'

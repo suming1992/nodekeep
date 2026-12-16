@@ -12,13 +12,48 @@ import type {
   Rule,
   RuleProvider,
 } from '@/types'
-import axios from 'axios'
-import { debounce } from 'lodash'
-import ReconnectingWebSocket from 'reconnectingwebsocket'
+import axios, { type AxiosResponse } from 'axios'
+import { throttle } from 'lodash'
 import { shallowRef } from 'vue'
+import { isOptionalEndpointMissing } from './backend-binding'
 import './http'
 
-export const fetchClashVersion = () => axios.get<{ version: string }>('/version')
+export type ClashVersion = {
+  version: string
+  meta?: boolean
+}
+
+export const parseClashVersion = (data: unknown): ClashVersion | null => {
+  if (!data || typeof data !== 'object') return null
+
+  const { version, meta } = data as { version?: unknown; meta?: unknown }
+
+  if (typeof version !== 'string' || !version.trim()) return null
+
+  return typeof meta === 'boolean' ? { version, meta } : { version }
+}
+
+export const fetchClashVersion = async (): Promise<ClashVersion> => {
+  const { data } = await axios.get<unknown>('/version')
+  const parsed = parseClashVersion(data)
+
+  if (!parsed) throw new Error('Invalid Clash API version response')
+
+  return parsed
+}
+
+const optionalProviders = async <T>(
+  request: Promise<AxiosResponse<{ providers?: Record<string, T> | null }>>,
+): Promise<Record<string, T>> => {
+  try {
+    const { data } = await request
+
+    return data?.providers ?? {}
+  } catch (error) {
+    if (isOptionalEndpointMissing(error)) return {}
+    throw error
+  }
+}
 
 export const fetchProxiesAPI = () => {
   return axios.get<{ proxies: Record<string, Proxy> }>('/proxies')
@@ -71,6 +106,8 @@ export const fetchProxyProviderAPI = () => {
   return axios.get<{ providers: Record<string, ProxyProvider> }>('/providers/proxies')
 }
 
+export const fetchOptionalProxyProvidersAPI = () => optionalProviders(fetchProxyProviderAPI())
+
 export const updateProxyProviderAPI = (name: string) => {
   return axios.put(`/providers/proxies/${encodeURIComponent(name)}`)
 }
@@ -85,19 +122,21 @@ export const proxyProviderHealthCheckAPI = (name: string) => {
 }
 
 export const fetchRulesAPI = () => {
-  return axios.get<{ rules: Rule[] }>('/rules')
+  return axios.get<{ rules: Rule[] | null }>('/rules')
 }
 
 export const fetchRuleProvidersAPI = () => {
   return axios.get<{ providers: Record<string, RuleProvider> }>('/providers/rules')
 }
 
+export const fetchOptionalRuleProvidersAPI = () => optionalProviders(fetchRuleProvidersAPI())
+
 export const updateRuleProviderAPI = (name: string) => {
   return axios.put(`/providers/rules/${encodeURIComponent(name)}`)
 }
 
 export const disconnectClashByIdAPI = (id: string) => {
-  return axios.delete(`/connections/${id}`)
+  return axios.delete(`/connections/${encodeURIComponent(id)}`)
 }
 
 export const disconnectAllClashAPI = () => {
@@ -128,7 +167,8 @@ export const queryDNSAPI = (params: { name: string; type: string }) => {
 
 export const createClashWebSocket = <T>(url: string, searchParams?: Record<string, string>) => {
   const backend = activeBackend.value!
-  const resurl = new URL(`${getUrlFromBackend(backend).replace('http', 'ws')}/${url}`)
+  const base = getUrlFromBackend(backend).replace(/^http/, 'ws').replace(/\/+$/, '')
+  const resurl = new URL(`${base}/${url}`)
 
   resurl.searchParams.append('token', backend.password || '')
 
@@ -139,17 +179,62 @@ export const createClashWebSocket = <T>(url: string, searchParams?: Record<strin
   }
 
   const data = shallowRef<T>()
-  const websocket = new ReconnectingWebSocket(resurl.toString())
+  let socket: WebSocket | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let handshake: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  let delay = 1000
+  let lastLog: string | undefined
+  const publish = (sample: T) => {
+    data.value = sample
+  }
+  const publishSnapshot = throttle(publish, 100)
 
+  // Own the retry timer so a switch during backoff cannot reopen the previous backend.
+  const connect = () => {
+    if (stopped) return
+    const ws = new WebSocket(resurl)
+    socket = ws
+    let first = true
+    handshake = setTimeout(() => ws.close(), 10000)
+    ws.onopen = () => clearTimeout(handshake)
+    ws.onmessage = ({ data: message }) => {
+      if (stopped || socket !== ws || typeof message !== 'string') return
+      let sample: T
+      try {
+        sample = JSON.parse(message)
+      } catch {
+        return
+      }
+      delay = 1000
+      if (url !== 'logs') {
+        publishSnapshot(sample)
+        return
+      }
+      // Clash has no log cursor. Only suppress an exact replay at the reconnect boundary.
+      const replay = first && lastLog === message
+      first = false
+      lastLog = message
+      if (!replay) publish(sample)
+    }
+    ws.onclose = () => {
+      clearTimeout(handshake)
+      if (stopped || socket !== ws) return
+      publishSnapshot.cancel()
+      socket = undefined
+      retry = setTimeout(connect, delay)
+      delay = Math.min(delay * 2, 15000)
+    }
+  }
   const close = () => {
-    websocket.close()
+    stopped = true
+    clearTimeout(retry)
+    clearTimeout(handshake)
+    publishSnapshot.cancel()
+    socket?.close()
+    socket = undefined
   }
-
-  const messageHandler = ({ data: message }: { data: string }) => {
-    data.value = JSON.parse(message)
-  }
-
-  websocket.onmessage = url === 'logs' ? messageHandler : debounce(messageHandler, 100)
+  connect()
 
   return {
     data,
@@ -186,7 +271,7 @@ export const probeClashChannel = async (
         return null
       })
 
-      if (typeof data?.version === 'string' && data.version.length > 0) {
+      if (parseClashVersion(data)) {
         return { ok: true, latency: latency() }
       }
 
@@ -277,7 +362,7 @@ export const flushSmartGroupWeightsAPI = () => {
 }
 
 export const blockConnectionByIdAPI = (id: string) => {
-  return axios.delete(`/connections/smart/${id}`)
+  return axios.delete(`/connections/smart/${encodeURIComponent(id)}`)
 }
 
 export const fetchHonkStatsAPI = () => axios.get<HonkStats>('/stats')

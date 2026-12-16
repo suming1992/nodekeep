@@ -222,6 +222,11 @@ import {
   disconnectById,
   getConnectionDisplayValue,
 } from '@/assembly/connections'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useConnections } from '@/composables/use-connections'
 import {
   CONNECTION_GROUPABLE_KEYS,
@@ -288,7 +293,7 @@ import {
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import dayjs from 'dayjs'
 import { twMerge } from 'tailwind-merge'
-import { computed, h, ref, type VNode } from 'vue'
+import { computed, h, ref, watch, type VNode } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HighlightText from '../common/HighlightText.vue'
 import ProxyName from '../proxies/ProxyName.vue'
@@ -332,6 +337,46 @@ const highlightedCell =
     })
   }
 
+const closingIds = ref<string[]>([])
+const blockingIds = ref<string[]>([])
+
+watch(backendSessionSeq, () => {
+  closingIds.value = []
+  blockingIds.value = []
+})
+
+const handleDisconnect = async (id: string) => {
+  if (!id || isBackendSwitching.value || !can('connectionsClose') || closingIds.value.includes(id))
+    return
+  const isCurrentSession = captureUiSession()
+  closingIds.value = [...closingIds.value, id]
+  try {
+    await disconnectById(id)
+  } catch (error) {
+    if (isCurrentSession()) notifyRequestError(error)
+  } finally {
+    if (isCurrentSession()) {
+      closingIds.value = closingIds.value.filter((item) => item !== id)
+    }
+  }
+}
+
+const handleBlock = async (id: string) => {
+  if (!id || isBackendSwitching.value || !can('connectionBlock') || blockingIds.value.includes(id))
+    return
+  const isCurrentSession = captureUiSession()
+  blockingIds.value = [...blockingIds.value, id]
+  try {
+    await blockConnectionById(id)
+  } catch (error) {
+    if (isCurrentSession()) notifyRequestError(error)
+  } finally {
+    if (isCurrentSession()) {
+      blockingIds.value = blockingIds.value.filter((item) => item !== id)
+    }
+  }
+}
+
 const columnDefinitions: ColumnDef<Connection>[] = [
   {
     header: () => t(CONNECTIONS_TABLE_ACCESSOR_KEY.Close),
@@ -342,15 +387,19 @@ const columnDefinitions: ColumnDef<Connection>[] = [
         return null
       }
 
+      const id = row.original.id
+      const isClosing = closingIds.value.includes(id)
+      const isBlocking = blockingIds.value.includes(id)
+
       const closeButton = h(
         'button',
         {
           class: 'btn btn-xs btn-circle',
+          disabled: isBackendSwitching.value || isClosing,
+          'aria-label': t('close'),
           onClick: (e) => {
-            const connection = row.original
-
             e.stopPropagation()
-            disconnectById(connection.id).catch(notifyRequestError)
+            handleDisconnect(id)
           },
         },
         [
@@ -360,16 +409,15 @@ const columnDefinitions: ColumnDef<Connection>[] = [
         ],
       )
 
-      if (getConnectionSmartBlock(row.original) === 'normal') {
+      if (can('connectionBlock') && getConnectionSmartBlock(row.original) === 'normal') {
         const degradeButton = h(
           'button',
           {
             class: 'btn btn-xs btn-circle',
+            disabled: isBackendSwitching.value || isBlocking,
             onClick: (e) => {
-              const connection = row.original
-
               e.stopPropagation()
-              blockConnectionById(connection.id).catch(notifyRequestError)
+              handleBlock(id)
             },
           },
           [
@@ -599,7 +647,9 @@ const tanstackTable = useVueTable({
         ...Object.fromEntries(
           connectionTableColumns.value
             .filter(
-              (key) => key !== CONNECTIONS_TABLE_ACCESSOR_KEY.Close || !isClosedOnlyView.value,
+              (key) =>
+                key !== CONNECTIONS_TABLE_ACCESSOR_KEY.Close ||
+                (!isClosedOnlyView.value && can('connectionsClose')),
             )
             .map((key) => [key, true]),
         ),

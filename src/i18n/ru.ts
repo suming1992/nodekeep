@@ -26,6 +26,19 @@ const ru: LANG_MESSAGE = {
   password: 'Пароль',
   token: 'Токен',
   backendType: 'Тип бэкенда',
+  clashApi: 'Clash API',
+  clashApiCompatibilityTip: 'Подходит для Clash API в Mihomo и sing-box',
+  singboxApi: 'sing-box gRPC',
+  singboxGrpcTip: 'Нативный gRPC-Web API sing-box (поддерживает путь и ключ)',
+  singboxApiVersionLabel: 'Нативный API v{version}',
+  backendSwitchingTip: 'Переключение бэкенда…',
+  backendSwitchAction: 'Сменить бэкенд',
+  probeFailureUnauthorized: 'Ошибка входа',
+  probeFailureTimeout: 'Таймаут',
+  probeFailureProtocol: 'Неверный протокол',
+  probeFailureNetwork: 'Нет связи',
+  proxyGroupReadOnly: 'Только чтение',
+  proxyNodeSelecting: 'Переключение…',
   submit: 'Отправить',
   cancel: 'Отмена',
   delete: 'Удалить',
@@ -655,6 +668,8 @@ const ru: LANG_MESSAGE = {
   daeGeneration: 'Поколение',
   daeConfigRevision: 'Ревизия конфигурации',
   daeMissingInputs: 'Не хватает данных',
+  trafficUnavailable: 'Недоступно',
+  trafficUnavailableTip: 'Статистика трафика недоступна для этого бэкенда',
 }
 
 export default ru

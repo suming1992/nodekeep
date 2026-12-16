@@ -1,0 +1,12 @@
+{
+  "fixture": "test/fixtures/cache-a35833e.ts",
+  "sourceCommit": "a35833eec890c2aaa2bfe5f8797892a6998b4c78",
+  "sourcePath": "src/helper/cache.ts",
+  "sourceCommand": "git cat-file blob a35833e:src/helper/cache.ts",
+  "gitBlobSha1": "0551fe2f515d1923b24ccbc8a135b73869c0d441",
+  "canonicalBytes": 992,
+  "canonicalLineEndings": "LF",
+  "sha256": "76b615b4a5f29bb9d7337c7063c09f8e5a5c2ecc9fa3b0f765cd3fbc0047401f",
+  "workedTreeHashNote": "On Windows with CRLF checkout the same text has sha256 594b1b800cdf99959e89d4af6946da0e8760b516a227b5f82fec195a9692285e; tests compare after normalizing CRLF",
+  "purpose": "Immutable independent baseline control for test/cache-order.mjs, byte-identical to commit a35833e's src/helper/cache.ts. Do not edit."
+}

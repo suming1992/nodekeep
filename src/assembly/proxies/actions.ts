@@ -1,5 +1,7 @@
+import { captureBackendSession, isSessionActive, isStaleBackendError } from '@/api/backend-binding'
 import { activeConnections, connectionAccessor, disconnectById } from '@/assembly/connections'
-import { driver } from '@/assembly/driver'
+import { driver, type ProxiesPayload } from '@/assembly/driver'
+import { captureSession } from '@/assembly/session-guard'
 import { GLOBAL, IPV6_TEST_URL, NOT_CONNECTED, PROXY_TYPE } from '@/constant'
 import { notifyRequestError } from '@/helper/request-error'
 import { automaticDisconnection, iconReflectList, IPv6test } from '@/store/settings'
@@ -15,24 +17,36 @@ const getIPv6FromExtra = (proxy: Proxy) => {
   return (last(ipv6History)?.delay ?? NOT_CONNECTED) > NOT_CONNECTED
 }
 
-let fetchTime = 0
+let fetchSeq = 0
 
 export const fetchProxies = async () => {
-  const nowTime = Date.now()
+  const seq = ++fetchSeq
+  const binding = captureBackendSession()
+  const isSessionCurrent = captureSession()
+  const alive = () => isSessionActive(binding) && isSessionCurrent()
 
-  fetchTime = nowTime
+  let payload: ProxiesPayload
 
-  const { proxies, providers } = await driver().proxies.fetch()
+  try {
+    payload = await driver().proxies.fetch()
+  } catch (e) {
+    if (isStaleBackendError(e) || !alive()) return
+    throw e
+  }
 
-  if (fetchTime !== nowTime) {
+  if (fetchSeq !== seq || !alive()) {
     return
   }
 
+  applyProxiesPayload(payload)
+}
+
+const applyProxiesPayload = ({ proxies, providers }: ProxiesPayload) => {
   const sortIndex = proxies[GLOBAL]?.all ?? []
   const allProviderProxies: Record<string, Proxy> = {}
 
   for (const provider of providers) {
-    for (const proxy of provider.proxies) {
+    for (const proxy of provider.proxies ?? []) {
       proxy['provider-name'] ||= provider.name
       allProviderProxies[proxy.name] = proxy
     }
@@ -85,27 +99,99 @@ export const fetchProxies = async () => {
   }
 }
 
+const isAlreadySelected = (proxyGroup: Proxy | undefined, proxyName: string) =>
+  !!proxyGroup &&
+  proxyGroup.now === proxyName &&
+  (proxyGroup.fixed === undefined || proxyGroup.fixed === proxyName)
+
+const isSelectionConfirmed = (proxyGroup: Proxy | undefined, proxyName: string) =>
+  !!proxyGroup &&
+  proxyGroup.now === proxyName &&
+  (typeof proxyGroup.fixed !== 'string' || !proxyGroup.fixed || proxyGroup.fixed === proxyName)
+
+export const SELECT_READBACK_ATTEMPTS = 3
+export const SELECT_READBACK_DELAY = 300
+
+export class ProxySelectNotConfirmedError extends Error {
+  constructor(group: string, name: string) {
+    super(`Proxy selection not confirmed by backend: ${group} → ${name}`)
+    this.name = 'ProxySelectNotConfirmedError'
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const selectSeq = new Map<string, number>()
+
 export const handlerProxySelect = async (proxyGroupName: string, proxyName: string) => {
+  const binding = captureBackendSession()
+
+  if (!binding) return
+
+  const isSessionCurrent = captureSession()
+  const ticket = (selectSeq.get(proxyGroupName) ?? 0) + 1
+
+  selectSeq.set(proxyGroupName, ticket)
+
+  const alive = () =>
+    isSessionActive(binding) && isSessionCurrent() && selectSeq.get(proxyGroupName) === ticket
+
   try {
     const proxyGroup = proxyMap.value[proxyGroupName]
 
+    if (!proxyGroup || proxyGroup.selectable === false) return
     if (proxyGroup.type.toLowerCase() === PROXY_TYPE.LoadBalance) return
-    if (proxyGroup.now === proxyName) {
+    if (isAlreadySelected(proxyGroup, proxyName)) {
       await fetchProxies()
-      if (proxyGroup.now === proxyName) return
+      if (!alive()) return
+
+      const refreshed = proxyMap.value[proxyGroupName]
+
+      if (!refreshed || refreshed.selectable === false) return
+      if (isAlreadySelected(refreshed, proxyName)) return
     }
 
-    await driver().proxies.select(proxyGroupName, proxyName)
-    proxyMap.value[proxyGroupName].now = proxyName
+    const proxies = driver().proxies
+
+    await proxies.select(proxyGroupName, proxyName)
+
+    if (!alive()) return
+
+    let confirmed: ProxiesPayload | undefined
+    let latest: ProxiesPayload | undefined
+
+    for (let attempt = 0; attempt < SELECT_READBACK_ATTEMPTS; attempt++) {
+      if (attempt) {
+        await sleep(SELECT_READBACK_DELAY)
+        if (!alive()) return
+      }
+
+      latest = await proxies.fetch()
+
+      if (!alive()) return
+
+      if (isSelectionConfirmed(latest.proxies[proxyGroupName], proxyName)) {
+        confirmed = latest
+        break
+      }
+    }
+
+    if (latest) {
+      fetchSeq++
+      applyProxiesPayload(latest)
+    }
+
+    if (!confirmed) throw new ProxySelectNotConfirmedError(proxyGroupName, proxyName)
 
     if (automaticDisconnection.value) {
       activeConnections.value
         .filter((c) => connectionAccessor().chains(c).includes(proxyGroupName))
         .forEach((c) => disconnectById(c.id).catch(() => {}))
     }
-    fetchProxies()
   } catch (e) {
+    if (isStaleBackendError(e) || !alive()) return
     notifyRequestError(e)
+    if (!(e instanceof ProxySelectNotConfirmedError) && alive()) fetchProxies().catch(() => {})
   }
 }
 

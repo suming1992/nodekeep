@@ -14,8 +14,19 @@
       <ProxiesCtrl />
       <FolderTopBar v-if="foldersUiVisible" />
       <div
+        v-if="isBackendSwitching"
+        class="text-base-content/60 flex items-center justify-center gap-2 px-3 pt-3 text-xs"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="loading loading-spinner loading-xs"></span>
+        <span>{{ $t('backendSwitchingTip') }}</span>
+      </div>
+      <div
         ref="columnsRef"
-        class="flex gap-3 p-3 md:pr-2"
+        class="flex gap-3 p-3 transition-opacity md:pr-2"
+        :class="isBackendSwitching && 'pointer-events-none opacity-55 select-none'"
+        :aria-busy="isBackendSwitching || undefined"
       >
         <VirtualColumn
           v-for="(items, idx) in columns"
@@ -51,12 +62,14 @@ import ProxyGroup from '@/components/proxies/ProxyGroup.vue'
 import ProxyGroupForMobile from '@/components/proxies/ProxyGroupForMobile.vue'
 import ProxyProvider from '@/components/proxies/ProxyProvider.vue'
 import ProxyGroupChainModal from '@/components/proxies/ProxyGroupChainModal.vue'
+import { isBackendSwitching } from '@/composables/use-backend-session'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { disableProxiesPageScroll, renderProxiesPageItems } from '@/helper/proxies'
 import { PROXY_TAB_TYPE } from '@/constant'
 import { isMiddleScreen } from '@/helper/utils'
 import { fetchProxies } from '@/assembly/proxies'
 import { disableProxiesPageTextSelect, twoColumnProxyGroup } from '@/store/settings'
+import { activeBackend } from '@/store/setup'
 import { folderManagerOpen, isProxyFolderModeActive } from '@/store/proxy-folders'
 import { useResizeObserver, useSessionStorage } from '@vueuse/core'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -105,8 +118,17 @@ const handleScroll = () => {
 
 const columnsRef = ref<HTMLElement | null>(null)
 const scrollMargin = ref(0)
+let marginFrame = 0
 const syncScrollMargin = () => {
-  scrollMargin.value = columnsRef.value?.offsetTop ?? 0
+  const next = columnsRef.value?.offsetTop ?? 0
+  if (scrollMargin.value !== next) scrollMargin.value = next
+}
+const scheduleSyncScrollMargin = () => {
+  if (marginFrame) return
+  marginFrame = requestAnimationFrame(() => {
+    marginFrame = 0
+    syncScrollMargin()
+  })
 }
 
 const SCROLL_RESTORE_TIMEOUT = 1000
@@ -234,13 +256,17 @@ onMounted(() => {
     restoreScrollPosition()
   })
   setTimeout(() => {
-    fetchProxies()
+    if (activeBackend.value && !isBackendSwitching.value) {
+      fetchProxies().catch(() => {})
+    }
   })
 })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(saveFrame)
   saveFrame = 0
+  cancelAnimationFrame(marginFrame)
+  marginFrame = 0
   saveScrollPosition()
   restoreToken++
   cancelAnimationFrame(restoreFrame)
@@ -294,6 +320,8 @@ const columns = computed(() =>
     : [renderPageItems.value],
 )
 
-useResizeObserver(proxiesRef, syncScrollMargin)
-watch([foldersUiVisible, displayTwoColumns, isMiddleScreen], () => nextTick(syncScrollMargin))
+useResizeObserver(proxiesRef, scheduleSyncScrollMargin)
+watch([foldersUiVisible, displayTwoColumns, isMiddleScreen, isBackendSwitching], () =>
+  nextTick(syncScrollMargin),
+)
 </script>

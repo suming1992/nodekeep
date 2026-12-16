@@ -1,4 +1,6 @@
+import { can } from '@/assembly/backend'
 import { initLogs, isPaused, logLevel, logs, supportedLogLevels } from '@/assembly/logs'
+import { backendSessionSeq, isBackendSwitching } from '@/composables/use-backend-session'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { useTooltip } from '@/composables/use-tooltip'
 import { LIST_DISPLAY_STYLE, LOG_LEVEL, SEARCH_HISTORY_LIMIT } from '@/constant'
@@ -15,7 +17,7 @@ import {
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import dayjs from 'dayjs'
-import { computed, defineComponent, ref } from 'vue'
+import { computed, defineComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CtrlsBar from '../common/CtrlsBar.vue'
 import DialogWrapper from '../common/DialogWrapper.vue'
@@ -30,6 +32,25 @@ export default defineComponent({
     const { showTip, updateTip } = useTooltip()
 
     const logLevels = supportedLogLevels
+    const logLevelOrder: string[] = [
+      LOG_LEVEL.Trace,
+      LOG_LEVEL.Debug,
+      LOG_LEVEL.Info,
+      LOG_LEVEL.Warning,
+      LOG_LEVEL.Error,
+      LOG_LEVEL.Fatal,
+      LOG_LEVEL.Panic,
+      LOG_LEVEL.Silent,
+    ]
+
+    watch(backendSessionSeq, () => {
+      logTypeFilter.value = ''
+    })
+
+    const handleLogLevelChange = () => {
+      if (isBackendSwitching.value || !can('logStream')) return
+      initLogs()
+    }
 
     const logFilterOptions = computed(() => {
       const types: string[] = []
@@ -39,20 +60,20 @@ export default defineComponent({
         const index = log.payload.indexOf(' ')
         const type = index === -1 ? log.payload : log.payload.slice(0, index)
 
-        if (!types.includes(type)) {
+        if (type && !types.includes(type)) {
           types.push(type)
         }
 
-        if (!levels.includes(log.type)) {
+        if (log.type && !levels.includes(log.type)) {
           levels.push(log.type)
         }
       }
 
       return {
         levels: levels.sort((a, b) => {
-          const aIdx = logLevels.value.indexOf(a as LOG_LEVEL)
-          const bIdx = logLevels.value.indexOf(b as LOG_LEVEL)
-          return aIdx - bIdx
+          const aIdx = logLevelOrder.indexOf(a)
+          const bIdx = logLevelOrder.indexOf(b)
+          return (aIdx === -1 ? 99 : aIdx) - (bIdx === -1 ? 99 : bIdx)
         }),
         types: types.sort(),
       }
@@ -87,10 +108,11 @@ export default defineComponent({
     return () => {
       const levelSelect = (
         <SelectInput
-          class={['select select-sm min-w-30']}
+          class={['select select-sm min-w-24', isLargeCtrlsBar.value && 'min-w-30']}
+          disabled={isBackendSwitching.value}
           modelValue={logLevel.value}
           onUpdate:modelValue={(value) => (logLevel.value = value as string)}
-          onChange={initLogs}
+          onChange={handleLogLevelChange}
           options={logLevels.value.map((value) => ({ value, label: value }))}
         />
       )
@@ -244,8 +266,8 @@ export default defineComponent({
 
       const content = !isLargeCtrlsBar.value ? (
         <div class="flex flex-col gap-2 p-2">
-          <div class="flex w-full justify-between gap-2">
-            <div class="flex flex-1">{levelSelect}</div>
+          <div class="flex w-full min-w-0 justify-between gap-2">
+            <div class="flex min-w-0 flex-1">{levelSelect}</div>
             {buttons}
           </div>
           <div class="join">

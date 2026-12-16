@@ -1,18 +1,23 @@
 import DaeLogo from '@/assets/images/dae.jpg'
 import HonkLogo from '@/assets/images/honk.svg'
 import MetacubexLogo from '@/assets/images/metacubex.jpg'
+import SingboxLogo from '@/assets/images/sing-box.svg'
 import { MIHOMO, MIHOMO_CHANNEL } from '@/constant'
 import { fetchWithLocalCache } from '@/helper/cache'
+import { fetchPanelUpdateWithCache } from '@/helper/panel-update-cache'
 import { getRequestErrorMessage } from '@/helper/request-error'
+import { isConfirmedNewerRelease } from '@/helper/version-compare'
 import { autoUpgradeCore, autoUpgradeDashboard, checkUpgradeCore } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import type { Backend } from '@/types'
 import { computed, nextTick, ref } from 'vue'
 import { can, core, Core, resetCore } from './backend'
 import { fetchCapabilities, resetCapabilities } from './capabilities'
-import { driver } from './driver'
+import { driver, type VersionInfo } from './driver'
+import { captureSession } from './session-guard'
 
 export const version = ref()
+export const singboxApiVersion = ref<number>()
 export const isCoreUpdateAvailable = ref(false)
 export const isUIUpdateAvailable = ref(false)
 export const zashboardVersion = ref(__APP_VERSION__)
@@ -26,24 +31,31 @@ export type BackendProbe = {
 
 export const backendProbe = ref<BackendProbe | undefined>()
 
-const detectCore = (versionString: string): Core => {
-  if (/\bhonk\b/i.test(versionString)) return Core.Honk
-  if (activeBackend.value?.type === 'dae') return Core.Dae
-  if (!versionString) return Core.Unknown
-  return Core.Mihomo
+const detectCore = (backend: Backend, name: string, meta?: boolean): Core => {
+  if (backend.type === 'dae') return Core.Dae
+  if (backend.type === 'singbox') return Core.Singbox
+  if (/\bsing[- ]?box\b/i.test(name)) return Core.Singbox
+  if (/\bhonk\b/i.test(name)) return Core.Honk
+  // Compatible servers also return plain version numbers. Require a positive signal.
+  if (meta === true || /\b(mihomo|clash\.meta)\b/i.test(name)) return Core.Mihomo
+  return Core.Unknown
 }
 
 export const coreBrand = computed(() => {
   switch (core.value) {
+    case Core.Singbox:
+      return { logo: SingboxLogo, url: 'https://github.com/SagerNet/sing-box' }
     case Core.Honk:
       return { logo: HonkLogo, url: 'https://github.com/Glassyiris/honk' }
     case Core.Dae:
       return { logo: DaeLogo, url: 'https://github.com/daeuniverse/dae' }
-    default:
+    case Core.Mihomo:
       return {
         logo: MetacubexLogo,
         url: MIHOMO_CHANNEL[mihomo.value?.[0] ?? MIHOMO.Meta].url,
       }
+    default:
+      return { logo: '', url: '' }
   }
 })
 
@@ -63,21 +75,31 @@ export const mihomo = computed<[MIHOMO, string] | undefined>(() => {
   }
 })
 
-export const restartCore = () => driver().system.restartCore()
+export const restartCore = async () => {
+  if (!can('coreRestart')) throw new Error('unsupported')
+  await driver().system.restartCore()
+}
 
-export const upgradeCore = (channel: 'release' | 'alpha' | 'auto') =>
-  driver().system.upgradeCore(channel)
+export const upgradeCore = async (channel: 'release' | 'alpha' | 'auto') => {
+  if (!can('coreUpgrade') || activeBackend.value?.disableUpgradeCore) throw new Error('unsupported')
+  await driver().system.upgradeCore(channel)
+}
 
-export const upgradeUI = () => driver().system.upgradeUI()
+export const upgradeUI = async () => {
+  if (!can('dashboardUpgrade')) throw new Error('unsupported')
+  await driver().system.upgradeUI()
+}
 
 const probeBackendVersion = async (backend: Backend) => {
   const startAt = Date.now()
-  let versionString: string
+  const current = captureSession()
+  let info: VersionInfo
 
   try {
-    versionString = await driver().system.fetchVersion()
+    const result = await driver().system.fetchVersion()
+    info = typeof result === 'string' ? { version: result } : result
   } catch (e) {
-    if (activeBackend.value?.uuid === backend.uuid) {
+    if (current()) {
       backendProbe.value = {
         uuid: backend.uuid,
         status: 'failed',
@@ -88,13 +110,15 @@ const probeBackendVersion = async (backend: Backend) => {
     throw e
   }
 
-  if (activeBackend.value?.uuid !== backend.uuid) return
+  if (!current()) return
 
-  version.value = versionString
-  core.value = detectCore(version.value)
+  version.value = info.version
+  singboxApiVersion.value = backend.type === 'singbox' ? info.apiVersion : undefined
+  core.value = detectCore(backend, info.version, info.meta)
 
   if (backend.type === 'dae') {
     await fetchCapabilities()
+    if (!current()) return
   }
 
   backendProbe.value = {
@@ -106,7 +130,15 @@ const probeBackendVersion = async (backend: Backend) => {
 
   if (!can('coreUpdateCheck') || !checkUpgradeCore.value || backend.disableUpgradeCore) return
 
-  isCoreUpdateAvailable.value = await fetchIsCoreUpdateAvailable()
+  const available = await fetchIsCoreUpdateAvailable()
+  if (
+    !current() ||
+    !can('coreUpdateCheck') ||
+    !checkUpgradeCore.value ||
+    backend.disableUpgradeCore
+  )
+    return
+  isCoreUpdateAvailable.value = available
 
   if (isCoreUpdateAvailable.value && autoUpgradeCore.value) {
     upgradeCore('auto').catch(() => {})
@@ -126,7 +158,9 @@ export const probeActiveBackend = () => {
   resetCore()
   resetCapabilities()
   version.value = ''
+  singboxApiVersion.value = undefined
   isCoreUpdateAvailable.value = false
+  isUIUpdateAvailable.value = false
   backendProbe.value = backend
     ? { uuid: backend.uuid, status: 'probing', latency: 0, message: '' }
     : undefined
@@ -146,12 +180,17 @@ const fetchIsCoreUpdateAvailable = async () => {
 }
 
 export const checkUIUpdate = async () => {
-  const { tag_name } = await fetchWithLocalCache<{ tag_name: string }>(
+  const current = captureSession()
+  await coreReady()
+  if (!current() || !can('dashboardUpgrade')) return
+
+  const { tag_name } = await fetchPanelUpdateWithCache<{ tag_name: string }>(
     'https://api.github.com/repos/Zephyruso/zashboard/releases/latest',
     zashboardVersion.value,
   )
 
-  isUIUpdateAvailable.value = Boolean(tag_name && tag_name !== `v${zashboardVersion.value}`)
+  if (!current() || !can('dashboardUpgrade')) return
+  isUIUpdateAvailable.value = isConfirmedNewerRelease(tag_name, zashboardVersion.value)
 
   if (isUIUpdateAvailable.value && autoUpgradeDashboard.value) {
     upgradeUI().catch(() => {})
