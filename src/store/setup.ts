@@ -5,25 +5,49 @@ import { v4 as uuid } from 'uuid'
 import { computed, ref } from 'vue'
 import { sourceIPLabelList } from './settings'
 
-type LegacyBackend = Omit<Partial<Backend>, 'type'> & { type?: string; singboxChannel?: unknown }
-
-const isLegacyBackend = (item: LegacyBackend) =>
-  !item.type || 'singboxChannel' in item || item.type === 'singbox'
-
-const migrateBackendList = (list: LegacyBackend[]): Backend[] =>
-  list
-    .filter((item) => item.type !== 'singbox')
-    .map((item) => ({ ...(omit(item, 'singboxChannel') as Backend), type: 'clash' }))
-
-export const backendList = useStorage<Backend[]>('setup/api-list', [])
-
-if ((backendList.value as LegacyBackend[]).some(isLegacyBackend)) {
-  backendList.value = migrateBackendList(backendList.value as LegacyBackend[])
+type StoredBackend = Omit<Backend, 'type'> & {
+  type?: string
+  singboxChannel?: { protocol?: string; host?: string; port?: string; secret?: string }
 }
+
+const savedBackends = useStorage<StoredBackend[]>('setup/api-list', [])
+
+// Migrate each entry independently. Older panels stored a second API inside a Clash entry.
+if (savedBackends.value.some((item) => !item.type || item.singboxChannel?.host)) {
+  savedBackends.value = savedBackends.value.flatMap((item): StoredBackend[] => {
+    const base = item.type ? item : { ...item, type: 'clash' }
+    const channel = item.singboxChannel
+    if (!channel?.host) return [base]
+    return [
+      omit(base, 'singboxChannel'),
+      {
+        type: 'singbox',
+        protocol: channel.protocol || 'http',
+        host: channel.host,
+        port: channel.port || '9090',
+        secondaryPath: '',
+        password: channel.secret || '',
+        uuid: uuid(),
+        label: base.label ? `${base.label} (sing-box)` : undefined,
+      },
+    ]
+  })
+}
+
+// Keep unsupported entries in storage, out of automatic probes and the Clash fallback.
+const hasDriver = (item: StoredBackend): item is Backend =>
+  item.type === 'clash' || item.type === 'singbox' || item.type === 'dae'
+
+export const backendList = computed<Backend[]>({
+  get: () => savedBackends.value.filter(hasDriver),
+  set: (list) => {
+    savedBackends.value = [...list, ...savedBackends.value.filter((item) => !hasDriver(item))]
+  },
+})
 
 export const activeUuid = useStorage<string>('setup/active-uuid', '')
 
-if (activeUuid.value && !backendList.value.some((item) => item.uuid === activeUuid.value)) {
+if (activeUuid.value && !savedBackends.value.some((item) => item.uuid === activeUuid.value)) {
   activeUuid.value = ''
 }
 export const activeBackend = computed(() =>
@@ -78,7 +102,7 @@ export const addBackend = (backend: Omit<Backend, 'uuid'>) => {
 
   const id = uuid()
 
-  backendList.value.push({
+  savedBackends.value.push({
     ...backend,
     uuid: id,
   })
@@ -87,9 +111,9 @@ export const addBackend = (backend: Omit<Backend, 'uuid'>) => {
 }
 
 export const updateBackend = (uuid: string, backend: Omit<Backend, 'uuid'>) => {
-  const index = backendList.value.findIndex((end) => end.uuid === uuid)
+  const index = savedBackends.value.findIndex((end) => end.uuid === uuid)
   if (index !== -1) {
-    backendList.value[index] = {
+    savedBackends.value[index] = {
       ...backend,
       uuid,
     }

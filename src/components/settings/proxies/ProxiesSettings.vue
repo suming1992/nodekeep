@@ -75,7 +75,10 @@
           />
           ms
         </SettingItem>
-        <SettingItem :setting-key="k.ipv6Test">
+        <SettingItem
+          :setting-key="k.ipv6Test"
+          :when="can('customTestUrl')"
+        >
           <div class="setting-item-label">
             {{ $t('ipv6Test') }}
           </div>
@@ -85,7 +88,10 @@
             v-model="IPv6test"
           />
         </SettingItem>
-        <SettingItem :setting-key="k.independentLatencyTest">
+        <SettingItem
+          :setting-key="k.independentLatencyTest"
+          :when="can('independentLatency')"
+        >
           <div class="setting-item-label">
             {{ $t('independentLatencyTest') }}
             <QuestionMarkCircleIcon
@@ -141,7 +147,10 @@
             v-model="truncateProxyName"
           />
         </SettingItem>
-        <SettingItem :setting-key="k.displayGlobalByMode">
+        <SettingItem
+          :setting-key="k.displayGlobalByMode"
+          :when="can('modeSwitch')"
+        >
           <div class="setting-item-label">
             {{ $t('displayGlobalByMode') }}
           </div>
@@ -278,14 +287,16 @@ const handlerProxyCardSizeChange = () => {
 
 const hasVisibleLatencyItems = computed(() => {
   return (
-    isVisibleSpeedtestUrl.value ||
-    isVisibleSpeedtestTimeout.value ||
-    isVisibleSpeedtestMode.value ||
+    (can('customTestUrl') &&
+      (isVisibleSpeedtestUrl.value ||
+        isVisibleSpeedtestTimeout.value ||
+        isVisibleSpeedtestMode.value ||
+        isVisibleIpv6Test.value)) ||
     isVisibleLowLatency.value ||
     isVisibleMediumLatency.value ||
-    isVisibleIpv6Test.value ||
-    isVisibleIndependentLatencyTest.value ||
-    (independentLatencyTest.value && isVisibleGroupTestUrls.value)
+    (can('independentLatency') &&
+      (isVisibleIndependentLatencyTest.value ||
+        (independentLatencyTest.value && isVisibleGroupTestUrls.value)))
   )
 })
 
@@ -294,7 +305,7 @@ const hasVisibleProxyStyleItems = computed(() => {
     isVisibleTwoColumnProxyGroup.value ||
     isVisibleProxyFolderMode.value ||
     isVisibleTruncateProxyName.value ||
-    isVisibleDisplayGlobalByMode.value ||
+    (can('modeSwitch') && isVisibleDisplayGlobalByMode.value) ||
     isVisibleProxyPreviewType.value ||
     isVisibleProxyCardSize.value
   )

@@ -88,6 +88,7 @@ import SideBar from '@/components/sidebar/SideBar.vue'
 import { dockTop } from '@/helper/padding-views'
 import { checkUIUpdate } from '@/assembly/version'
 import { pageTransitionMode, pageTransitionName } from '@/helper/page-transition'
+import { isBackendSwitching } from '@/composables/use-backend-session'
 import { useSwipeRouter } from '@/composables/use-swipe-router'
 import { ROUTE_ICON_MAP, ROUTE_NAME } from '@/constant'
 import { renderRoutes } from '@/helper'
@@ -152,11 +153,14 @@ watch(
 )
 
 watch(documentVisible, () => {
-  if (documentVisible.value !== 'visible') return
-  fetchProxies()
+  if (documentVisible.value !== 'visible' || !activeBackend.value || isBackendSwitching.value)
+    return
+  fetchProxies().catch(() => {})
 })
 
-checkUIUpdate()
+checkUIUpdate().catch((error) => {
+  console.warn('Dashboard update check failed', error)
+})
 </script>
 
 <style>

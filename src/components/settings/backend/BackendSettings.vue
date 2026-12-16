@@ -21,13 +21,22 @@
                   <span class="bg-secondary h-2 w-2 rounded-full"></span>
                 </span>
                 <a
+                  v-if="coreBrand.url"
                   class="flex cursor-pointer items-center gap-2 font-semibold"
                   :href="coreBrand.url"
                   target="_blank"
+                  rel="noopener noreferrer"
                 >
                   {{ $t('backend') }}
                   <BackendVersion class="text-sm font-normal" />
                 </a>
+                <div
+                  v-else
+                  class="flex items-center gap-2 font-semibold"
+                >
+                  {{ $t('backend') }}
+                  <BackendVersion class="text-sm font-normal" />
+                </div>
               </div>
             </div>
             <BackendSwitch :show-actions="false" />
@@ -130,7 +139,7 @@
         </SettingItem>
         <SettingItem
           :setting-key="k.autoUpgradeCore"
-          :when="checkUpgradeCore"
+          :when="checkUpgradeCore && can('coreUpgrade')"
           class="settings-dependent-item"
         >
           <div class="setting-item-label">{{ $t('autoUpgradeCore') }}</div>
@@ -255,8 +264,8 @@ const hasVisibleNetworkSettings = computed(
 )
 const hasVisibleUpgradeSettings = computed(
   () =>
-    can('configPatch') &&
-    !!configs.value &&
+    can('coreUpdateCheck') &&
+    can('coreUpgrade') &&
     !activeBackend.value?.disableUpgradeCore &&
     (isVisibleCheckUpgrade.value || (checkUpgradeCore.value && isVisibleAutoUpgrade.value)),
 )

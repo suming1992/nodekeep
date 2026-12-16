@@ -1,0 +1,71 @@
+name: Verify dashboard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run type-check
+      - run: pnpm run build
+      - name: Test panel update version comparison
+        run: node test/version-compare.mjs
+      - name: Test panel update cache ordering
+        run: node test/cache-order.mjs
+      - name: Test the built dashboard against local mock servers
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node test/m1-regression.mjs --dist
+          node test/m2-regression.mjs --dist
+          node test/m2-regression.mjs --dist --mobile
+          node test/m3-regression.mjs --dist
+          node test/m3-regression.mjs --dist --mobile
+      - name: Package dist artifact
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          zip -qr dist.zip dist
+          sha256sum dist.zip | tee dist.zip.sha256
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "version=${VERSION}"
+            echo "dist_zip_sha256=$(cut -d' ' -f1 dist.zip.sha256)"
+          } > dist-build-info.txt
+          {
+            echo "### Zashboard build artifact"
+            echo ""
+            echo "- commit: \`${GITHUB_SHA}\`"
+            echo "- ref: \`${GITHUB_REF}\`"
+            echo "- version: \`${VERSION}\`"
+            echo "- dist.zip sha256: \`$(cut -d' ' -f1 dist.zip.sha256)\`"
+            echo "- artifact: \`zashboard-dist-${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zashboard-dist-${{ github.sha }}
+          path: |
+            dist.zip
+            dist.zip.sha256
+            dist-build-info.txt
+          if-no-files-found: error
+          retention-days: 14

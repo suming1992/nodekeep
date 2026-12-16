@@ -2,6 +2,20 @@
 
 # Changelog
 
+## [3.31.0](https://github.com/suming1992/zashboard/compare/v3.30.0...v3.31.0) (2026-12-16)
+
+
+### Features
+
+* add sing-box backend support: Clash API and native gRPC-Web (`daemon.StartedService`) with optional Bearer secret and browser CORS
+* support switching between Mihomo, sing-box and dae backends with isolated sessions, capabilities and cached state
+* make panel update checks only prompt or auto-upgrade for confirmed newer stable releases
+
+### Bug Fixes
+
+* reject invalid and zero-padded prerelease version segments when comparing panel versions
+* prevent out-of-order panel update cache writes and stale older tags from triggering upgrade requests
+
 ## [3.30.0](https://github.com/Zephyruso/zashboard/compare/v3.29.1...v3.30.0) (2026-10-28)
 
 

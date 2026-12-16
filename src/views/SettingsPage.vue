@@ -33,13 +33,18 @@
           />
           <template v-if="activeBackend">
             <span class="text-base-content/30 shrink-0">|</span>
-            <span class="text-base-content/55 flex min-w-0 shrink items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              class="text-base-content/65 hover:text-base-content flex min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 py-1 text-xs transition-colors"
+              :aria-label="$t('backendSwitchAction')"
+              @click="openBackendManager({ mode: 'list' })"
+            >
               <BackendStatusDot
                 :status="connectionStatus"
                 :show-latency="false"
               />
               <span class="min-w-0 truncate">{{ connectedBackendLabel }}</span>
-            </span>
+            </button>
           </template>
         </div>
 
@@ -240,7 +245,6 @@
 </template>
 
 <script setup lang="ts">
-import { backendProbe } from '@/assembly/version'
 import BackendStatusDot from '@/components/common/BackendStatusDot.vue'
 import CtrlsBar from '@/components/common/CtrlsBar.vue'
 import SelectInput from '@/components/common/SelectInput.vue'
@@ -251,8 +255,8 @@ import OverviewSettings from '@/components/settings/overview/OverviewSettings.vu
 import ProxiesSettings from '@/components/settings/proxies/ProxiesSettings.vue'
 import SettingsCustomizationDialog from '@/components/settings/SettingsCustomizationDialog.vue'
 import SettingsSearch from '@/components/settings/SettingsSearch.vue'
-import type { ReachabilityStatus } from '@/composables/use-backend-reachability'
 import NavMenu, { type NavMenuItem } from '@/components/common/NavMenu.vue'
+import { activeBackendStatus } from '@/composables/use-backend-session'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { settingsPaneTransition } from '@/helper/page-transition'
 import { useSettingsSection } from '@/composables/use-settings-section'
@@ -260,7 +264,7 @@ import { visibleSectionKeys } from '@/helper/settings-section'
 import { SETTINGS_CATEGORIES, SETTINGS_MENU_LABELS } from '@/config/settings-items'
 import { SETTINGS_MENU_KEY } from '@/constant'
 import { getLabelFromBackend, isMiddleScreen, isPWA } from '@/helper/utils'
-import { activeBackend, activeUuid } from '@/store/setup'
+import { activeBackend, openBackendManager } from '@/store/setup'
 import {
   AdjustmentsHorizontalIcon,
   ArrowPathIcon,
@@ -268,9 +272,9 @@ import {
   ChevronRightIcon,
   MagnifyingGlassIcon,
 } from '@heroicons/vue/24/outline'
-import { useElementSize } from '@vueuse/core'
+import { useResizeObserver } from '@vueuse/core'
 import type { Component } from 'vue'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -286,19 +290,28 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const scrollContainerRef = ref<HTMLDivElement>()
-const { width } = useElementSize(scrollContainerRef)
+const width = ref(typeof window !== 'undefined' ? window.innerWidth : 0)
+let widthFrame = 0
+const syncContainerWidth = () => {
+  const next = Math.round(scrollContainerRef.value?.clientWidth ?? 0)
+  if (next > 0 && next !== width.value) width.value = next
+}
+useResizeObserver(scrollContainerRef, () => {
+  if (widthFrame) return
+  widthFrame = requestAnimationFrame(() => {
+    widthFrame = 0
+    syncContainerWidth()
+  })
+})
+onBeforeUnmount(() => {
+  if (widthFrame) cancelAnimationFrame(widthFrame)
+})
 const { padding } = usePaddingForViews({ offsetTop: 0, offsetBottom: 8 })
 
 const connectedBackendLabel = computed(() =>
   activeBackend.value ? getLabelFromBackend(activeBackend.value) : '',
 )
-const connectionStatus = computed<ReachabilityStatus>(() => {
-  const probe = backendProbe.value
-  if (probe?.uuid !== activeUuid.value) return 'idle'
-  if (probe.status === 'connected') return 'online'
-  if (probe.status === 'failed') return 'offline'
-  return 'checking'
-})
+const connectionStatus = activeBackendStatus
 
 const customizationOpen = ref(false)
 const mobileSearchOpen = ref(false)
@@ -444,7 +457,10 @@ watch(
   { deep: true, immediate: true },
 )
 
-onMounted(normalizeQuery)
+onMounted(() => {
+  syncContainerWidth()
+  normalizeQuery()
+})
 </script>
 
 <style>

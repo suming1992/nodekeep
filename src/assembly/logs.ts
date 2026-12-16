@@ -51,7 +51,9 @@ let cancel: (() => void) | undefined
 
 export const initLogs = () => {
   stopLogs()
+  if (!can('logStream')) return
 
+  let active = true
   let seq = 1
   let pending: LogWithSeq[] = []
   let matchers = createSourceIPMatchers()
@@ -67,7 +69,13 @@ export const initLogs = () => {
     { deep: true },
   )
 
-  const subscription = driver().logs.subscribe(logLevel.value, (batch: Log[]) => {
+  const subscription = driver().logs.subscribe(logLevel.value, (batch: Log[], reset) => {
+    if (!active) return
+    if (reset) {
+      flush.cancel()
+      pending = []
+      logs.value = []
+    }
     for (const data of batch) {
       if (isPaused.value) {
         seq++
@@ -91,6 +99,7 @@ export const initLogs = () => {
   })
 
   cancel = () => {
+    active = false
     stopWatch()
     flush.cancel()
     subscription.close()

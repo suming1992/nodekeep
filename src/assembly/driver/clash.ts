@@ -1,3 +1,4 @@
+import { isOptionalEndpointMissing } from '@/api/backend-binding'
 import {
   blockConnectionByIdAPI,
   createClashWebSocket,
@@ -7,12 +8,12 @@ import {
   disconnectClashByIdAPI,
   fetchClashVersion,
   fetchHonkStatsAPI,
+  fetchOptionalProxyProvidersAPI,
+  fetchOptionalRuleProvidersAPI,
   fetchProxiesAPI,
   fetchProxyGroupLatencyAPI,
   fetchProxyLatencyAPI,
-  fetchProxyProviderAPI,
   fetchProxyProviderLatencyAPI,
-  fetchRuleProvidersAPI,
   fetchRulesAPI,
   fetchSmartWeightsAPI,
   flushDNSCacheAPI,
@@ -157,7 +158,7 @@ export const clashDriver: Driver = {
 
   system: {
     probe: (backend, timeout, signal) => probeClashChannel(backend, timeout, signal),
-    fetchVersion: async () => (await fetchClashVersion()).data?.version || '',
+    fetchVersion: () => fetchClashVersion(),
     upgradeCore: (channel) => done(upgradeCoreAPI(channel)),
     restartCore: () => done(restartCoreAPI()),
     upgradeUI: () => done(upgradeUIAPI()),
@@ -174,14 +175,18 @@ export const clashDriver: Driver = {
 
   proxies: {
     fetch: async () => {
-      const [proxyRes, providerRes] = await Promise.all([
+      const [proxyRes, providers] = await Promise.all([
         fetchProxiesAPI(),
-        fetchProxyProviderAPI(),
+        fetchOptionalProxyProvidersAPI(),
       ])
+
+      if (!proxyRes.data?.proxies || typeof proxyRes.data.proxies !== 'object') {
+        throw new Error('Invalid Clash API proxies response')
+      }
 
       return {
         proxies: proxyRes.data.proxies,
-        providers: Object.values(providerRes.data.providers).filter(
+        providers: Object.values(providers).filter(
           (provider) => provider.name !== 'default' && provider.vehicleType !== 'Compatible',
         ),
       }
@@ -201,19 +206,33 @@ export const clashDriver: Driver = {
   },
 
   rules: {
-    fetch: async () => {
-      const [ruleRes, providerRes] = await Promise.all([fetchRulesAPI(), fetchRuleProvidersAPI()])
+    fetch: async (optional) => {
+      const [ruleRes, providers] = await Promise.all([
+        fetchRulesAPI().catch((error) => {
+          if (optional && isOptionalEndpointMissing(error)) return undefined
+          throw error
+        }),
+        fetchOptionalRuleProvidersAPI(),
+      ])
+
+      if (!ruleRes) return { available: false, rules: [], providers: [] }
+      // sing-box Clash API can serialize an empty rule list as null.
+      const rawRules = ruleRes.data?.rules
+      const rules = optional && rawRules === null ? [] : rawRules
+      if (!Array.isArray(rules)) {
+        throw new Error('Invalid Clash API rules response')
+      }
 
       return {
-        rules: ruleRes.data.rules.map((rule) => {
-          const proxy = rule.proxy
+        rules: rules.map((rule) => {
+          const proxy = typeof rule.proxy === 'string' ? rule.proxy : ''
 
           return {
             ...rule,
-            proxy: proxy.startsWith('route(') ? proxy.slice(6, -1) : proxy,
+            proxy: proxy.startsWith('route(') && proxy.endsWith(')') ? proxy.slice(6, -1) : proxy,
           }
         }),
-        providers: Object.values(providerRes.data.providers),
+        providers: Object.values(providers),
       }
     },
     updateProvider: (name) => done(updateRuleProviderAPI(name)),
@@ -241,9 +260,13 @@ export const clashDriver: Driver = {
   logs: {
     subscribe: (level, onBatch) => {
       const ws = createClashWebSocket<Log>('logs', { level })
-      const unwatch = watch(ws.data, (data) => {
-        if (data) onBatch([data])
-      })
+      const unwatch = watch(
+        ws.data,
+        (data) => {
+          if (data && typeof data.payload === 'string') onBatch([data])
+        },
+        { flush: 'sync' },
+      )
 
       return {
         close: () => {

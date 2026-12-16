@@ -31,11 +31,13 @@ export interface ProxiesPayload {
 }
 
 export interface RulesPayload {
+  available?: boolean
   rules: Rule[]
   providers: RuleProvider[]
 }
 
 export interface ConnectionsPayload {
+  reset?: boolean
   connections: ConnectionRawMessage[]
   closed?: ConnectionRawMessage[]
   downloadTotal?: number
@@ -43,6 +45,7 @@ export interface ConnectionsPayload {
 }
 
 export interface TrafficSample {
+  available?: boolean
   down: number
   up: number
   downTotal?: number
@@ -92,6 +95,12 @@ export interface ConnectionAccessor {
   smartBlock(connection: Connection): string | undefined
 }
 
+export interface VersionInfo {
+  version: string
+  meta?: boolean
+  apiVersion?: number
+}
+
 export interface SystemDriver {
   probe(
     backend: Backend,
@@ -99,7 +108,7 @@ export interface SystemDriver {
     signal?: AbortSignal,
     authenticate?: boolean,
   ): Promise<ProbeResult>
-  fetchVersion(): Promise<string>
+  fetchVersion(): Promise<string | VersionInfo>
   upgradeCore(channel: 'release' | 'alpha' | 'auto'): Promise<void>
   restartCore(): Promise<void>
   upgradeUI(): Promise<void>
@@ -121,6 +130,7 @@ export interface EventsDriver {
 
 export interface ProxiesDriver {
   fetch(): Promise<ProxiesPayload>
+  onChange?(refresh: () => void): Subscription
   select(group: string, name: string): Promise<void>
   clearFixed(group: string): Promise<void>
   testNode(name: string, url: string, timeout: number): Promise<number>
@@ -133,7 +143,7 @@ export interface ProxiesDriver {
 }
 
 export interface RulesDriver {
-  fetch(): Promise<RulesPayload>
+  fetch(optional?: boolean): Promise<RulesPayload>
   updateProvider(name: string): Promise<void>
   toggleDisabled(rule: Rule, disabled: boolean): Promise<void>
 }
@@ -150,7 +160,7 @@ export interface ConfigDriver {
 }
 
 export interface LogsDriver {
-  subscribe(level: string, onBatch: (logs: Log[]) => void): Subscription
+  subscribe(level: string, onBatch: (logs: Log[], reset?: boolean) => void): Subscription
 }
 
 export interface ConnectionsDriver {

@@ -8,11 +8,18 @@ import {
   proxyProviederList,
   updateProxyProvider,
 } from '@/assembly/proxies'
+import {
+  activeBackendStatus,
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { PROXY_SORT_TYPE, PROXY_TAB_TYPE, ROUTE_NAME, SETTINGS_MENU_KEY } from '@/constant'
 import { renderProxiesPageItems } from '@/helper/proxies'
 import { isProxyNodeSearchMode, toggleProxySearchMode } from '@/helper/proxy-search'
-import { getMinCardWidth } from '@/helper/utils'
+import { notifyRequestError } from '@/helper/request-error'
+import { getLabelFromBackend, getMinCardWidth, isMiddleScreen } from '@/helper/utils'
 import { proxiesFilter, proxiesTabShow } from '@/store/proxies'
 import { isProxyFolderModeActive } from '@/store/proxy-folders'
 import {
@@ -29,10 +36,12 @@ import {
   twoColumnProxyGroup,
   useSmartGroupSort,
 } from '@/store/settings'
+import { activeBackend, openBackendManager } from '@/store/setup'
 import {
   ArrowPathIcon,
   BoltIcon,
   ChevronDownIcon,
+  ChevronUpDownIcon,
   ChevronUpIcon,
   GlobeAltIcon,
   RectangleGroupIcon,
@@ -40,9 +49,11 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/vue/24/outline'
 import { every } from 'lodash'
-import { computed, defineComponent, ref } from 'vue'
+import { computed, defineComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import BackendStatusDot from '../common/BackendStatusDot.vue'
+import BackendVersion from '../common/BackendVersion.vue'
 import CtrlsBar from '../common/CtrlsBar.vue'
 import DialogWrapper from '../common/DialogWrapper.vue'
 import SegmentedControl from '../common/SegmentedControl.vue'
@@ -60,18 +71,28 @@ export default defineComponent({
     const settingsModel = ref(false)
     const entryManagerModel = ref(false)
     const { isLargeCtrlsBar } = useCtrlsBar()
+    watch(backendSessionSeq, () => {
+      isUpgrading.value = false
+      isAllLatencyTesting.value = false
+      entryManagerModel.value = false
+    })
+
     const handlerClickUpdateAllProviders = async () => {
-      if (isUpgrading.value) return
+      if (isUpgrading.value || isBackendSwitching.value || !can('proxyProviderUpdate')) return
+      const isCurrentSession = captureUiSession()
       isUpgrading.value = true
       try {
         await Promise.all(
           proxyProviederList.value.map((provider) => updateProxyProvider(provider.name)),
         )
-        await fetchProxies()
-        isUpgrading.value = false
-      } catch {
-        await fetchProxies()
-        isUpgrading.value = false
+        if (isCurrentSession()) await fetchProxies()
+      } catch (error) {
+        if (isCurrentSession()) {
+          notifyRequestError(error)
+          await fetchProxies().catch(() => {})
+        }
+      } finally {
+        if (isCurrentSession()) isUpgrading.value = false
       }
     }
 
@@ -85,24 +106,47 @@ export default defineComponent({
 
     const defaultModes = ['direct', 'rule', 'global']
     const modeList = computed(() => {
-      return configs.value?.['mode-list'] || configs.value?.['modes'] || defaultModes
+      const config = configs.value
+      if (!config) return []
+
+      const explicitModes = Array.isArray(config['mode-list'])
+        ? config['mode-list']
+        : Array.isArray(config.modes)
+          ? config.modes
+          : undefined
+
+      if (explicitModes !== undefined) {
+        return explicitModes.filter(
+          (mode): mode is string => typeof mode === 'string' && mode.trim().length > 0,
+        )
+      }
+
+      const currentMode = typeof config.mode === 'string' ? config.mode.trim() : ''
+      if (!currentMode || !can('defaultModes')) return []
+
+      return defaultModes.some((mode) => mode.toLowerCase() === currentMode.toLowerCase())
+        ? defaultModes.map((mode) =>
+            mode.toLowerCase() === currentMode.toLowerCase() ? currentMode : mode,
+          )
+        : [currentMode, ...defaultModes]
     })
     const needTranslateModes = computed(() => {
       return every(modeList.value, (mode) => defaultModes.includes(mode.toLowerCase()))
     })
 
     const handlerModeChange = (mode: string) => {
-      updateConfigs({ mode })
+      if (isBackendSwitching.value || !can('modeSwitch') || !modeList.value.includes(mode)) return
+      updateConfigs({ mode }).catch((error) => notifyRequestError(error))
     }
 
     const handlerClickLatencyTestAll = async () => {
-      if (isAllLatencyTesting.value) return
+      if (isAllLatencyTesting.value || isBackendSwitching.value || !can('latencyTest')) return
+      const isCurrentSession = captureUiSession()
       isAllLatencyTesting.value = true
       try {
         await allProxiesLatencyTest()
-        isAllLatencyTesting.value = false
-      } catch {
-        isAllLatencyTesting.value = false
+      } finally {
+        if (isCurrentSession()) isAllLatencyTesting.value = false
       }
     }
 
@@ -159,17 +203,18 @@ export default defineComponent({
         can('proxyProviderUpdate') && (
           <button
             class="btn btn-circle btn-sm"
+            disabled={isBackendSwitching.value || isUpgrading.value}
             onClick={handlerClickUpdateAllProviders}
           >
             <ArrowPathIcon class={['h-4 w-4', isUpgrading.value && 'animate-spin']} />
           </button>
         )
-      const modeSelect = configs.value && can('configPatch') && (
+      const modeSelect = can('modeSwitch') && modeList.value.length > 1 && (
         <SelectInput
           class={['select select-sm', isLargeCtrlsBar.value ? 'min-w-40' : 'min-w-24']}
+          disabled={isBackendSwitching.value}
           modelValue={configs.value.mode}
-          onUpdate:modelValue={(value) => (configs.value!.mode = value as string)}
-          onChange={(value) => handlerModeChange(value as string)}
+          onUpdate:modelValue={(value) => handlerModeChange(value as string)}
           options={modeList.value.map((value) => ({
             value,
             label: needTranslateModes.value ? t(value.toLowerCase()) : value,
@@ -191,6 +236,7 @@ export default defineComponent({
       const latencyTestAll = can('latencyTest') && (
         <button
           class="btn btn-circle btn-sm"
+          disabled={isBackendSwitching.value || isAllLatencyTesting.value}
           onClick={handlerClickLatencyTestAll}
         >
           {isAllLatencyTesting.value ? (
@@ -198,6 +244,26 @@ export default defineComponent({
           ) : (
             <BoltIcon class="h-4 w-4" />
           )}
+        </button>
+      )
+      const mobileBackendSwitch = isMiddleScreen.value && activeBackend.value && (
+        <button
+          type="button"
+          class={[
+            'btn btn-sm bg-base-200/80 border-base-border min-w-0 flex-nowrap gap-1.5 px-2.5 font-normal',
+            hasProviders.value ? 'ml-auto max-w-36' : 'max-w-[60%]',
+          ]}
+          aria-label={t('backendSwitchAction')}
+          onClick={() => openBackendManager({ mode: 'list' })}
+        >
+          <BackendStatusDot
+            status={activeBackendStatus.value}
+            showLatency={false}
+          />
+          <span class="min-w-0 truncate text-xs font-medium">
+            {getLabelFromBackend(activeBackend.value)}
+          </span>
+          <ChevronUpDownIcon class="h-3.5 w-3.5 shrink-0 opacity-50" />
         </button>
       )
 
@@ -298,14 +364,16 @@ export default defineComponent({
                     v-model={manageHiddenGroup.value}
                   />
                 </div>
-                <div class="setting-item">
-                  <div class="setting-item-label">{t('automaticDisconnection')}</div>
-                  <input
-                    class="toggle"
-                    type="checkbox"
-                    v-model={automaticDisconnection.value}
-                  />
-                </div>
+                {can('connectionsClose') && (
+                  <div class="setting-item">
+                    <div class="setting-item-label">{t('automaticDisconnection')}</div>
+                    <input
+                      class="toggle"
+                      type="checkbox"
+                      v-model={automaticDisconnection.value}
+                    />
+                  </div>
+                )}
                 <div class="setting-item">
                   <div class="setting-item-label">{t('displayFinalOutbound')}</div>
                   <input
@@ -358,10 +426,14 @@ export default defineComponent({
 
       const content = !isLargeCtrlsBar.value ? (
         <div class="flex flex-col gap-2 p-2">
-          {hasProviders.value && (
-            <div class="flex gap-2">
-              {tabs}
+          {(hasProviders.value || mobileBackendSwitch) && (
+            <div class="flex items-center gap-2">
+              {hasProviders.value && tabs}
               {upgradeAllIcon}
+              {mobileBackendSwitch}
+              {!hasProviders.value && mobileBackendSwitch && (
+                <BackendVersion class="ml-auto min-w-0 text-xs" />
+              )}
             </div>
           )}
           <div class="flex w-full gap-2">

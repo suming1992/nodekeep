@@ -1,4 +1,5 @@
 import { driver } from '@/assembly/driver'
+import { captureSession } from '@/assembly/session-guard'
 import type { NodeRank } from '@/types'
 import { ref } from 'vue'
 
@@ -19,6 +20,7 @@ const restructWeights = (proxyName: string, weights: NodeRank[]) => {
 }
 
 export const initSmartWeights = async () => {
+  const current = captureSession()
   let smartWeights: Record<string, NodeRank[]> | null = null
 
   try {
@@ -27,6 +29,7 @@ export const initSmartWeights = async () => {
     smartWeights = null
   }
 
+  if (!current()) return
   smartWeightsMap.value = {}
   smartOrderMap.value = {}
 

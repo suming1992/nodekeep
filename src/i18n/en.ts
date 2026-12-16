@@ -24,6 +24,19 @@ const en = {
   password: 'Password',
   token: 'Token',
   backendType: 'Backend type',
+  clashApi: 'Clash API',
+  clashApiCompatibilityTip: 'Works with Mihomo and sing-box Clash API',
+  singboxApi: 'sing-box gRPC',
+  singboxGrpcTip: 'Native sing-box gRPC-Web API (supports optional path and secret)',
+  singboxApiVersionLabel: 'Native API v{version}',
+  backendSwitchingTip: 'Switching backend...',
+  backendSwitchAction: 'Switch backend',
+  probeFailureUnauthorized: 'Auth failed',
+  probeFailureTimeout: 'Timed out',
+  probeFailureProtocol: 'Protocol mismatch',
+  probeFailureNetwork: 'Unreachable',
+  proxyGroupReadOnly: 'Read-only group',
+  proxyNodeSelecting: 'Switching...',
   submit: 'Submit',
   cancel: 'Cancel',
   delete: 'Delete',
@@ -652,6 +665,8 @@ const en = {
   daeGeneration: 'Generation',
   daeConfigRevision: 'Config revision',
   daeMissingInputs: 'Missing inputs',
+  trafficUnavailable: 'Unavailable',
+  trafficUnavailableTip: 'Traffic statistics are unavailable for this backend',
 }
 
 export type LANG_MESSAGE = typeof en

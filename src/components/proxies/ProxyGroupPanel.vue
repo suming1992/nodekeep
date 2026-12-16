@@ -32,11 +32,17 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
 import { proxyGroupLatencyTest, proxyMap } from '@/assembly/proxies'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useRenderProxyList } from '@/composables/use-render-proxy-list'
 import { isMiddleScreen } from '@/helper/utils'
 import { groupProxiesByProvider } from '@/store/settings'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import ProxiesByProvider from './ProxiesByProvider.vue'
 import ProxiesContent from './ProxiesContent.vue'
 import ProxyGroupHeader from './ProxyGroupHeader.vue'
@@ -51,15 +57,18 @@ const allProxies = computed(() => proxyGroup.value?.all ?? [])
 const { proxiesCount, renderProxies } = useRenderProxyList(allProxies, props.name)
 
 const isLatencyTesting = ref(false)
+watch(backendSessionSeq, () => {
+  isLatencyTesting.value = false
+})
 const handlerLatencyTest = async () => {
-  if (isLatencyTesting.value) return
+  if (isLatencyTesting.value || isBackendSwitching.value || !can('latencyTest')) return
 
+  const isCurrentSession = captureUiSession()
   isLatencyTesting.value = true
   try {
     await proxyGroupLatencyTest(props.name)
-    isLatencyTesting.value = false
-  } catch {
-    isLatencyTesting.value = false
+  } finally {
+    if (isCurrentSession()) isLatencyTesting.value = false
   }
 }
 </script>

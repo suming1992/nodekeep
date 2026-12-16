@@ -1,16 +1,28 @@
 <template>
   <div class="charts-card base-container w-full p-4">
     <div class="charts-card-grid grid grid-cols-2 gap-3">
-      <div class="bg-base-200/30 flex flex-col gap-1.5 rounded-xl p-4">
+      <div
+        class="bg-base-200/30 flex flex-col gap-1.5 rounded-xl p-4"
+        :data-traffic-unavailable="!trafficAvailable || undefined"
+      >
         <div class="text-base-content/60 text-xs font-semibold tracking-wider uppercase">
           {{ $t('upload') }}
         </div>
         <div class="flex items-baseline gap-1.5">
-          <span class="text-3xl font-extralight tabular-nums">{{ ulSpeedParts.value }}</span>
-          <span class="text-base-content/60 text-sm">{{ ulSpeedParts.unit }}/s</span>
+          <template v-if="trafficAvailable">
+            <span class="text-3xl font-extralight tabular-nums">{{ ulSpeedParts.value }}</span>
+            <span class="text-base-content/60 text-sm">{{ ulSpeedParts.unit }}/s</span>
+          </template>
+          <span
+            v-else
+            class="text-base-content/50 text-xl font-normal"
+          >
+            {{ $t('trafficUnavailable') }}
+          </span>
         </div>
         <div class="mt-1 h-14">
           <SparklineChart
+            v-if="trafficAvailable"
             :data="uploadSpeedHistory"
             :y-axis-floor="60000"
             :window-seconds="timeSaved"
@@ -19,20 +31,40 @@
             :label-formatter="speedLabelFormatter"
             :tooltip-formatter="speedTooltipFormatter"
           />
+          <div
+            v-else
+            class="text-base-content/45 flex h-full items-center text-xs"
+          >
+            {{ $t('trafficUnavailableTip') }}
+          </div>
         </div>
-        <div class="text-base-content/50 text-xs">{{ $t('total') }} {{ ulTotalStr }}</div>
+        <div class="text-base-content/50 text-xs">
+          {{ $t('total') }} {{ trafficAvailable ? ulTotalStr : $t('trafficUnavailable') }}
+        </div>
       </div>
 
-      <div class="bg-base-200/30 flex flex-col gap-1.5 rounded-xl p-4">
+      <div
+        class="bg-base-200/30 flex flex-col gap-1.5 rounded-xl p-4"
+        :data-traffic-unavailable="!trafficAvailable || undefined"
+      >
         <div class="text-base-content/60 text-xs font-semibold tracking-wider uppercase">
           {{ $t('download') }}
         </div>
         <div class="flex items-baseline gap-1.5">
-          <span class="text-3xl font-extralight tabular-nums">{{ dlSpeedParts.value }}</span>
-          <span class="text-base-content/60 text-sm">{{ dlSpeedParts.unit }}/s</span>
+          <template v-if="trafficAvailable">
+            <span class="text-3xl font-extralight tabular-nums">{{ dlSpeedParts.value }}</span>
+            <span class="text-base-content/60 text-sm">{{ dlSpeedParts.unit }}/s</span>
+          </template>
+          <span
+            v-else
+            class="text-base-content/50 text-xl font-normal"
+          >
+            {{ $t('trafficUnavailable') }}
+          </span>
         </div>
         <div class="mt-1 h-14">
           <SparklineChart
+            v-if="trafficAvailable"
             :data="downloadSpeedHistory"
             :y-axis-floor="60000"
             :window-seconds="timeSaved"
@@ -40,8 +72,16 @@
             :label-formatter="speedLabelFormatter"
             :tooltip-formatter="speedTooltipFormatter"
           />
+          <div
+            v-else
+            class="text-base-content/45 flex h-full items-center text-xs"
+          >
+            {{ $t('trafficUnavailableTip') }}
+          </div>
         </div>
-        <div class="text-base-content/50 text-xs">{{ $t('total') }} {{ dlTotalStr }}</div>
+        <div class="text-base-content/50 text-xs">
+          {{ $t('total') }} {{ trafficAvailable ? dlTotalStr : $t('trafficUnavailable') }}
+        </div>
       </div>
 
       <div
@@ -79,6 +119,7 @@ import {
   downloadSpeedHistory,
   memory,
   timeSaved,
+  trafficAvailable,
   uploadSpeed,
   uploadSpeedHistory,
 } from '@/assembly/overview'

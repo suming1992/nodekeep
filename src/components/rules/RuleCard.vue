@@ -43,13 +43,14 @@
             />
           </span>
           <button
-            v-if="isUpdateableRuleSet"
+            v-if="can('ruleProviders') && isUpdateableRuleSet"
             :class="
               twMerge(
                 'btn btn-circle btn-ghost btn-xs -mt-[2px] ml-1',
                 isUpdating ? 'animate-spin' : '',
               )
             "
+            :disabled="isUpdating || isBackendSwitching"
             @click.stop="updateRuleProviderClickHandler"
           >
             <ArrowPathIcon class="h-3.5 w-3.5 opacity-60" />
@@ -63,10 +64,11 @@
         </div>
         <div class="flex items-center gap-2">
           <input
-            v-if="rule.uuid || rule.extra"
+            v-if="can('ruleToggle') && (rule.uuid || rule.extra)"
             type="checkbox"
             class="toggle"
             :checked="!isDisabled"
+            :disabled="isTogglingDisabled || isBackendSwitching"
             @change="toggleRuleDisabledHandler"
             @click.stop
           />
@@ -101,6 +103,12 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { rulesFilter } from '@/store/rules'
 import { useBounceOnVisible } from '@/composables/use-bounce-on-visible'
 import { useRuleHitTooltip } from '@/composables/use-rule-hit-tooltip'
@@ -167,30 +175,42 @@ const isDisabled = computed(() => isRuleDisabled(props.rule))
 
 const isUpdateableRuleSet = computed(() => checkUpdateableRuleSet(props.rule))
 
-const updateRuleProviderClickHandler = async () => {
-  if (isUpdating.value) return
+watch(backendSessionSeq, () => {
+  isUpdating.value = false
+  isTogglingDisabled.value = false
+})
 
+const updateRuleProviderClickHandler = async () => {
+  if (isUpdating.value || isBackendSwitching.value || !can('ruleProviders')) return
+
+  const isCurrentSession = captureUiSession()
   isUpdating.value = true
   try {
     await updateRuleProvider(props.rule.payload)
-    await fetchRules()
+    if (isCurrentSession()) await fetchRules()
   } catch (e) {
-    notifyRequestError(e)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    isUpdating.value = false
+    if (isCurrentSession()) isUpdating.value = false
   }
 }
 
-const toggleRuleDisabledHandler = async () => {
-  if (isTogglingDisabled.value) return
+const toggleRuleDisabledHandler = async (event: Event) => {
+  const target = event.target as HTMLInputElement | null
+  if (isTogglingDisabled.value || isBackendSwitching.value || !can('ruleToggle')) {
+    if (target) target.checked = !isDisabled.value
+    return
+  }
 
+  const isCurrentSession = captureUiSession()
   try {
     isTogglingDisabled.value = true
     await toggleRuleDisabledWithSideEffects(props.rule)
   } catch (e) {
-    notifyRequestError(e)
+    if (target) target.checked = !isDisabled.value
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    isTogglingDisabled.value = false
+    if (isCurrentSession()) isTogglingDisabled.value = false
   }
 }
 

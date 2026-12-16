@@ -23,7 +23,15 @@
         {{ $t('backendReachable') }}
         <span class="text-base-content/50">· {{ latency }} ms</span>
       </template>
-      <template v-else>{{ message || $t('backendUnreachable') }}</template>
+      <template v-else>
+        <span
+          v-if="failureLabel"
+          class="badge badge-error badge-soft badge-xs mr-1.5 align-middle font-medium"
+        >
+          {{ failureLabel }}
+        </span>
+        {{ message || $t('backendUnreachable') }}
+      </template>
     </span>
 
     <button
@@ -38,18 +46,38 @@
 
 <script setup lang="ts">
 import type { ReachabilityStatus } from '@/composables/use-backend-reachability'
+import type { ProbeFailureKind } from '@/helper/connectivity'
 import { CheckCircleIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   status: ReachabilityStatus
   latency: number
   message: string
+  failureKind?: ProbeFailureKind | null
 }>()
 
 defineEmits<{
   (e: 'retry'): void
 }>()
+
+const failureLabel = computed(() => {
+  switch (props.failureKind) {
+    case 'unauthorized':
+      return t('probeFailureUnauthorized')
+    case 'timeout':
+      return t('probeFailureTimeout')
+    case 'http':
+      return t('probeFailureProtocol')
+    case 'network':
+      return t('probeFailureNetwork')
+    default:
+      return ''
+  }
+})
 
 const toneClass = computed(() => {
   switch (props.status) {

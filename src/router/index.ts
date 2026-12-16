@@ -1,3 +1,4 @@
+import { can } from '@/assembly/backend'
 import { ROUTE_NAME } from '@/constant'
 import { resolvePageTransition } from '@/helper/page-transition'
 import { getLabelFromBackend } from '@/helper/utils'
@@ -79,13 +80,46 @@ const setTitleByName = (name: string | symbol | undefined) => {
   }
 }
 
+const isRouteAvailable = (name: string | symbol | undefined) => {
+  switch (name) {
+    case ROUTE_NAME.rules:
+      return can('rulesPage')
+    case ROUTE_NAME.connections:
+      return can('connectionStream')
+    case ROUTE_NAME.logs:
+      return can('logStream')
+    case ROUTE_NAME.overview:
+      return can('trafficStream')
+    default:
+      return true
+  }
+}
+
 router.beforeEach((to, from) => {
   resolvePageTransition(to, from)
 
   if (!activeBackend.value && to.name !== ROUTE_NAME.setup) {
-    router.push({ name: ROUTE_NAME.setup, query: to.query })
+    return { name: ROUTE_NAME.setup, query: to.query }
+  }
+
+  if (activeBackend.value && !isRouteAvailable(to.name)) {
+    return { name: ROUTE_NAME.proxies, replace: true }
   }
 })
+
+watch(
+  [
+    () => activeBackend.value?.uuid,
+    () => router.currentRoute.value.name,
+    () => isRouteAvailable(router.currentRoute.value.name),
+  ],
+  ([uuid, routeName, available]) => {
+    if (uuid && routeName && !available) {
+      router.replace({ name: ROUTE_NAME.proxies })
+    }
+  },
+  { immediate: true },
+)
 
 router.afterEach((to) => {
   setTitleByName(to.name)

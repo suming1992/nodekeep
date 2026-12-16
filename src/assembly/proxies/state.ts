@@ -18,7 +18,7 @@ export const speedtestUrlWithDefault = computed(() => {
 })
 
 export const getTestUrl = (groupName?: string) => {
-  if (!groupName || !independentLatencyTest.value) {
+  if (!groupName || !independentLatencyTest.value || !can('independentLatency')) {
     return speedtestUrlWithDefault.value
   }
 
@@ -127,7 +127,7 @@ export const getHistoryByName = (proxyName: string, groupName?: string) => {
 }
 
 export const getIPv6ByName = (proxyName: string) => {
-  return IPv6Map.value[getNowProxyNodeName(proxyName)]
+  return can('customTestUrl') && IPv6Map.value[getNowProxyNodeName(proxyName)]
 }
 
 export const getNowProxyNodeName = (name: string) => {

@@ -14,6 +14,7 @@
           <button
             v-if="can('proxyProviderHealthCheck')"
             class="btn btn-circle btn-ghost btn-sm z-30"
+            :disabled="isHealthChecking || isBackendSwitching"
             @click.stop="healthCheckClickHandler"
           >
             <span
@@ -30,6 +31,7 @@
             :class="
               twMerge('btn btn-circle btn-ghost btn-sm z-30', isUpdating ? 'animate-spin' : '')
             "
+            :disabled="isUpdating || isBackendSwitching"
             @click.stop="updateProviderClickHandler"
           >
             <ArrowPathIcon class="h-3.5 w-3.5 opacity-60" />
@@ -70,6 +72,11 @@
 <script setup lang="ts">
 import { can } from '@/assembly/backend'
 import { proxyProviderHealthCheck, updateProxyProvider } from '@/assembly/proxies'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useBounceOnVisible } from '@/composables/use-bounce-on-visible'
 import { useRenderProxyList } from '@/composables/use-render-proxy-list'
 import { notifyRequestError } from '@/helper/request-error'
@@ -80,7 +87,7 @@ import { ArrowPathIcon, BoltIcon } from '@heroicons/vue/24/outline'
 import dayjs from 'dayjs'
 import { toFinite } from 'lodash'
 import { twMerge } from 'tailwind-merge'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CollapseCard from '../common/CollapseCard.vue'
 import ProxiesContent from './ProxiesContent.vue'
@@ -139,31 +146,38 @@ const usageBarColor = computed(() => {
 const isUpdating = ref(false)
 const isHealthChecking = ref(false)
 
-const healthCheckClickHandler = async () => {
-  if (isHealthChecking.value) return
+watch(backendSessionSeq, () => {
+  isUpdating.value = false
+  isHealthChecking.value = false
+})
 
+const healthCheckClickHandler = async () => {
+  if (isHealthChecking.value || isBackendSwitching.value || !can('proxyProviderHealthCheck')) return
+
+  const isCurrentSession = captureUiSession()
   isHealthChecking.value = true
   try {
     await proxyProviderHealthCheck(props.name)
-    await fetchProxies()
+    if (isCurrentSession()) await fetchProxies()
   } catch (e) {
-    notifyRequestError(e)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    isHealthChecking.value = false
+    if (isCurrentSession()) isHealthChecking.value = false
   }
 }
 
 const updateProviderClickHandler = async () => {
-  if (isUpdating.value) return
+  if (isUpdating.value || isBackendSwitching.value || !can('proxyProviderUpdate')) return
 
+  const isCurrentSession = captureUiSession()
   isUpdating.value = true
   try {
     await updateProxyProvider(props.name)
-    await fetchProxies()
+    if (isCurrentSession()) await fetchProxies()
   } catch (e) {
-    notifyRequestError(e)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    isUpdating.value = false
+    if (isCurrentSession()) isUpdating.value = false
   }
 }
 

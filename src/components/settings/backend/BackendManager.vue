@@ -44,7 +44,12 @@
                 :show-latency="false"
               />
               <span class="flex min-w-0 flex-1 flex-col">
-                <span class="w-full truncate text-sm">{{ getLabelFromBackend(element) }}</span>
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span class="min-w-0 truncate text-sm">{{ getLabelFromBackend(element) }}</span>
+                  <span class="badge badge-ghost badge-xs text-base-content/60 shrink-0">
+                    {{ backendTypeLabel(element.type) }}
+                  </span>
+                </span>
                 <span
                   v-if="element.label"
                   class="text-base-content/50 w-full truncate text-xs"
@@ -90,13 +95,17 @@
       v-else-if="editForm"
       class="flex flex-col gap-4"
     >
-      <BackendForm v-model="editForm" />
+      <BackendForm
+        v-model="editForm"
+        :auth-error="reachability.failureKind.value === 'unauthorized'"
+      />
 
       <ReachabilityIndicator
         class="min-h-5"
         :status="reachability.status.value"
         :latency="reachability.latency.value"
         :message="reachability.message.value"
+        :failure-kind="reachability.failureKind.value"
         @retry="reachability.retry"
       />
 
@@ -155,6 +164,17 @@ import Draggable from 'vuedraggable'
 import BackendForm from './BackendForm.vue'
 
 const { t } = useI18n()
+
+const backendTypeLabel = (type: BackendType) => {
+  switch (type) {
+    case 'singbox':
+      return t('singboxApi')
+    case 'dae':
+      return 'dae'
+    default:
+      return t('clashApi')
+  }
+}
 
 const isReady = ref(false)
 onMounted(() => {
@@ -299,10 +319,9 @@ const handleSave = async () => {
     )
 
     if (!result.ok) {
-      if (result.kind === 'unauthorized') {
-        showNotification({ content: t('diagnosisUnauthorized'), type: 'alert-error' })
-      }
-      reachability.retry()
+      const detail = await reachability.applyFailure(result, composed)
+
+      showNotification({ content: detail, type: 'alert-error' })
       return
     }
 

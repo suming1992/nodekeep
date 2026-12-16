@@ -1,8 +1,14 @@
 import { can } from '@/assembly/backend'
 import { fetchRules, ruleProviderList, rules, updateRuleProvider } from '@/assembly/rules'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { LIST_DISPLAY_STYLE, RULE_TAB_TYPE } from '@/constant'
 import { showNotification } from '@/helper/notification'
+import { notifyRequestError } from '@/helper/request-error'
 import { rulesFilter, rulesTabShow } from '@/store/rules'
 import {
   disconnectOnRuleDisable,
@@ -11,7 +17,7 @@ import {
   ruleDisplayStyle,
 } from '@/store/settings'
 import { ArrowPathIcon, WrenchScrewdriverIcon } from '@heroicons/vue/24/outline'
-import { computed, defineComponent, ref } from 'vue'
+import { computed, defineComponent, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CtrlsBar from '../common/CtrlsBar.vue'
 import DialogWrapper from '../common/DialogWrapper.vue'
@@ -31,24 +37,43 @@ export default defineComponent({
     })
     const showTabs = computed(() => hasProviders.value || can('routingTrace'))
 
+    watch(backendSessionSeq, () => {
+      isUpgrading.value = false
+    })
+
+    watch(
+      [hasProviders, () => can('routingTrace'), rulesTabShow],
+      ([providers, trace, tab]) => {
+        if (tab === RULE_TAB_TYPE.PROVIDER && !providers) {
+          rulesTabShow.value = RULE_TAB_TYPE.RULES
+        } else if (tab === RULE_TAB_TYPE.TRACE && !trace) {
+          rulesTabShow.value = RULE_TAB_TYPE.RULES
+        }
+      },
+      { immediate: true },
+    )
+
     const handlerClickUpgradeAllProviders = async () => {
-      if (isUpgrading.value) return
+      if (isUpgrading.value || isBackendSwitching.value || !can('ruleProviders')) return
+      const isCurrentSession = captureUiSession()
       isUpgrading.value = true
       try {
         let updateCount = 0
+        const providers = [...ruleProviderList.value]
 
         await Promise.all(
-          ruleProviderList.value.map((provider) =>
+          providers.map((provider) =>
             updateRuleProvider(provider.name).then(() => {
+              if (!isCurrentSession()) return
               updateCount++
 
-              const isFinished = updateCount === ruleProviderList.value.length
+              const isFinished = updateCount === providers.length
 
               showNotification({
                 key: 'updateFinishedTip',
                 content: 'updateFinishedTip',
                 params: {
-                  number: `${updateCount}/${ruleProviderList.value.length}`,
+                  number: `${updateCount}/${providers.length}`,
                 },
                 type: isFinished ? 'alert-success' : 'alert-info',
                 timeout: isFinished ? 2000 : 0,
@@ -56,11 +81,14 @@ export default defineComponent({
             }),
           ),
         )
-        await fetchRules()
-        isUpgrading.value = false
-      } catch {
-        await fetchRules()
-        isUpgrading.value = false
+        if (isCurrentSession()) await fetchRules()
+      } catch (error) {
+        if (isCurrentSession()) {
+          notifyRequestError(error)
+          await fetchRules().catch(() => {})
+        }
+      } finally {
+        if (isCurrentSession()) isUpgrading.value = false
       }
     }
 
@@ -71,7 +99,11 @@ export default defineComponent({
 
     const tabsWithNumbers = computed(() =>
       Object.values(RULE_TAB_TYPE)
-        .filter((type) => type !== RULE_TAB_TYPE.TRACE || can('routingTrace'))
+        .filter(
+          (type) =>
+            (type !== RULE_TAB_TYPE.TRACE || can('routingTrace')) &&
+            (type !== RULE_TAB_TYPE.PROVIDER || hasProviders.value),
+        )
         .map((type) => ({ type, count: counts[type]?.() })),
     )
 
@@ -87,14 +119,16 @@ export default defineComponent({
           }))}
         />
       )
-      const upgradeAllIcon = rulesTabShow.value === RULE_TAB_TYPE.PROVIDER && (
-        <button
-          class="btn btn-circle btn-sm"
-          onClick={handlerClickUpgradeAllProviders}
-        >
-          <ArrowPathIcon class={['h-4 w-4', isUpgrading.value && 'animate-spin']} />
-        </button>
-      )
+      const upgradeAllIcon = can('ruleProviders') &&
+        rulesTabShow.value === RULE_TAB_TYPE.PROVIDER && (
+          <button
+            class="btn btn-circle btn-sm"
+            disabled={isUpgrading.value || isBackendSwitching.value}
+            onClick={handlerClickUpgradeAllProviders}
+          >
+            <ArrowPathIcon class={['h-4 w-4', isUpgrading.value && 'animate-spin']} />
+          </button>
+        )
 
       const isTrace = rulesTabShow.value === RULE_TAB_TYPE.TRACE
       const searchInput = !isTrace && (
@@ -142,22 +176,26 @@ export default defineComponent({
                     v-model={displayNowNodeInRule.value}
                   />
                 </div>
-                <div class="setting-item">
-                  <div class="setting-item-label">{t('displayLatencyNumber')}</div>
-                  <input
-                    class="toggle"
-                    type="checkbox"
-                    v-model={displayLatencyInRule.value}
-                  />
-                </div>
-                <div class="setting-item">
-                  <div class="setting-item-label">{t('disconnectOnRuleDisable')}</div>
-                  <input
-                    class="toggle"
-                    type="checkbox"
-                    v-model={disconnectOnRuleDisable.value}
-                  />
-                </div>
+                {can('latencyTest') && (
+                  <div class="setting-item">
+                    <div class="setting-item-label">{t('displayLatencyNumber')}</div>
+                    <input
+                      class="toggle"
+                      type="checkbox"
+                      v-model={displayLatencyInRule.value}
+                    />
+                  </div>
+                )}
+                {can('ruleToggle') && (
+                  <div class="setting-item">
+                    <div class="setting-item-label">{t('disconnectOnRuleDisable')}</div>
+                    <input
+                      class="toggle"
+                      type="checkbox"
+                      v-model={disconnectOnRuleDisable.value}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </DialogWrapper>

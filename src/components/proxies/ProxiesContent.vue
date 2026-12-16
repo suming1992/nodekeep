@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { handlerProxySelect } from '@/assembly/proxies'
-import { PROXY_CARD_SIZE } from '@/constant'
+import { proxyMap } from '@/assembly/proxies'
+import { isBackendSwitching } from '@/composables/use-backend-session'
 import { useCollapseTransition } from '@/composables/use-collapse-transition'
+import { selectProxyNode } from '@/composables/use-proxy-selection'
+import { PROXY_CARD_SIZE } from '@/constant'
 import { scrollNodeIntoViewKey } from '@/helper/proxies-scroll'
 import { PROXIES_PARENT_CLASS } from '@/helper/utils'
 import { minProxyCardWidth, proxyCardSize } from '@/store/settings'
 import { useVirtualizer } from '@tanstack/vue-virtual'
-import { useElementSize, useResizeObserver } from '@vueuse/core'
+import { useResizeObserver } from '@vueuse/core'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import ProxyNodeCard from './ProxyNodeCard.vue'
 
@@ -21,8 +23,28 @@ const props = defineProps<{
 const rootRef = ref<HTMLElement | null>(null)
 const scrollEl = ref<HTMLElement | null>(null)
 const scrollMargin = ref(0)
-const { width } = useElementSize(rootRef)
+const width = ref(0)
+let widthFrame = 0
+let marginFrame = 0
 
+const syncWidth = () => {
+  const nextWidth = Math.round(rootRef.value?.clientWidth ?? 0)
+  if (nextWidth !== width.value) {
+    width.value = nextWidth
+  }
+}
+
+const scheduleSyncWidth = () => {
+  if (widthFrame) return
+  widthFrame = requestAnimationFrame(() => {
+    widthFrame = 0
+    syncWidth()
+  })
+}
+
+const isSelectable = computed(() =>
+  Boolean(props.name && proxyMap.value[props.name]?.selectable !== false),
+)
 const columns = computed(() =>
   width.value ? Math.max(1, Math.floor((width.value + GAP) / (minProxyCardWidth.value + GAP))) : 1,
 )
@@ -228,17 +250,33 @@ watch(
   },
 )
 
+const scheduleSyncScrollMargin = () => {
+  if (marginFrame) return
+  marginFrame = requestAnimationFrame(() => {
+    marginFrame = 0
+    syncScrollMargin()
+  })
+}
+
 defineExpose({ syncScrollMargin })
 
-useResizeObserver(scrollEl, syncScrollMargin)
+useResizeObserver(rootRef, scheduleSyncWidth)
+useResizeObserver(scrollEl, scheduleSyncScrollMargin)
 
 onMounted(() => {
+  syncWidth()
   scrollEl.value = rootRef.value?.closest(`.${PROXIES_PARENT_CLASS}`) as HTMLElement | null
 
   nextTick(syncScrollMargin)
 })
 
-onBeforeUnmount(cancelCorrect)
+onBeforeUnmount(() => {
+  if (widthFrame) cancelAnimationFrame(widthFrame)
+  if (marginFrame) cancelAnimationFrame(marginFrame)
+  widthFrame = 0
+  marginFrame = 0
+  cancelCorrect()
+})
 </script>
 
 <template>
@@ -263,7 +301,8 @@ onBeforeUnmount(cancelCorrect)
           :name="node"
           :group-name="name"
           :active="node === now"
-          @click.stop="name && handlerProxySelect(name, node)"
+          :selectable="isSelectable"
+          @click.stop="isSelectable && !isBackendSwitching && name && selectProxyNode(name, node)"
         />
       </div>
       <div :style="{ height: `${bottomSpacer}px` }" />

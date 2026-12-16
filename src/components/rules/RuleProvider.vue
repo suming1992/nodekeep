@@ -32,10 +32,11 @@
         {{ $t('updated') }} {{ fromNow(ruleProvider.updatedAt) }}
       </span>
       <button
-        v-if="ruleProvider.vehicleType !== 'Inline'"
+        v-if="can('ruleProviders') && ruleProvider.vehicleType !== 'Inline'"
         :class="
           twMerge('btn btn-circle btn-ghost btn-xs sm:ml-1.5', isUpdating ? 'animate-spin' : '')
         "
+        :disabled="isUpdating || isBackendSwitching"
         @click="updateRuleProviderClickHandler"
       >
         <ArrowPathIcon class="h-3.5 w-3.5 opacity-60" />
@@ -45,6 +46,12 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { rulesFilter } from '@/store/rules'
 import { updateRuleProvider } from '@/assembly/rules'
 import HighlightText from '@/components/common/HighlightText.vue'
@@ -55,24 +62,29 @@ import { fetchRules } from '@/assembly/rules'
 import type { RuleProvider } from '@/types'
 import { ArrowPathIcon } from '@heroicons/vue/24/outline'
 import { twMerge } from 'tailwind-merge'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 const isUpdating = ref(false)
 const props = defineProps<{
   ruleProvider: RuleProvider
   index: number
 }>()
 
-const updateRuleProviderClickHandler = async () => {
-  if (isUpdating.value) return
+watch(backendSessionSeq, () => {
+  isUpdating.value = false
+})
 
+const updateRuleProviderClickHandler = async () => {
+  if (isUpdating.value || isBackendSwitching.value || !can('ruleProviders')) return
+
+  const isCurrentSession = captureUiSession()
   isUpdating.value = true
   try {
     await updateRuleProvider(props.ruleProvider.name)
-    await fetchRules()
+    if (isCurrentSession()) await fetchRules()
   } catch (e) {
-    notifyRequestError(e)
+    if (isCurrentSession()) notifyRequestError(e)
   } finally {
-    isUpdating.value = false
+    if (isCurrentSession()) isUpdating.value = false
   }
 }
 

@@ -5,7 +5,10 @@
         v-for="item in sidebarStatItems"
         :key="item.key"
         class="sidebar-stat-cell"
-        @mouseenter="(e) => showTip(e, statTipOf(item, t), { placement: 'right' })"
+        :data-stat-key="item.key"
+        :data-traffic-unavailable="isTrafficUnavailable(item.key) || undefined"
+        :aria-label="tipTextOf(item)"
+        @mouseenter="(e) => showTip(e, tipTextOf(item), { placement: 'right' })"
       >
         <component
           :is="item.icon"
@@ -13,17 +16,22 @@
           :class="item.iconClass"
           aria-hidden="true"
         />
-        <span class="sidebar-stat-value">{{ item.value }}</span>
-        <span
-          v-if="item.unit"
-          class="sidebar-stat-unit"
-          >{{ item.unit }}</span
-        >
-        <span
-          v-if="item.total"
-          class="sidebar-stat-total"
-          >{{ item.total }}</span
-        >
+        <template v-if="isTrafficUnavailable(item.key)">
+          <span class="sidebar-stat-value text-base-content/45!">—</span>
+        </template>
+        <template v-else>
+          <span class="sidebar-stat-value">{{ item.value }}</span>
+          <span
+            v-if="item.unit"
+            class="sidebar-stat-unit"
+            >{{ item.unit }}</span
+          >
+          <span
+            v-if="item.total"
+            class="sidebar-stat-total"
+            >{{ item.total }}</span
+          >
+        </template>
       </div>
     </div>
 
@@ -34,12 +42,20 @@
 </template>
 
 <script setup lang="ts">
-import { sidebarStatItems, statTipOf } from '@/helper/sidebar-stats'
+import { trafficAvailable } from '@/assembly/overview'
+import { sidebarStatItems, statTipOf, type SidebarStatItem } from '@/helper/sidebar-stats'
 import { useTooltip } from '@/composables/use-tooltip'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const { showTip } = useTooltip()
+
+const TRAFFIC_STAT_KEYS = new Set(['download', 'upload'])
+const isTrafficUnavailable = (key: string) => !trafficAvailable.value && TRAFFIC_STAT_KEYS.has(key)
+const tipTextOf = (item: SidebarStatItem) =>
+  isTrafficUnavailable(item.key)
+    ? `${t(item.label)} · ${t('trafficUnavailable')}`
+    : statTipOf(item, t)
 </script>
 
 <style scoped>

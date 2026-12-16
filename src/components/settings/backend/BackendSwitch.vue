@@ -65,6 +65,9 @@
               <span class="min-w-0 flex-1 truncate text-sm">
                 {{ getLabelFromBackend(backend) }}
               </span>
+              <span class="badge badge-ghost badge-xs text-base-content/55 flex-none">
+                {{ backendTypeLabel(backend.type) }}
+              </span>
               <span
                 v-if="stateOf(backend.uuid).status === 'online'"
                 class="text-base-content/50 flex-none text-xs tabular-nums"
@@ -148,6 +151,7 @@ import {
   openBackendManager,
   setActiveBackend,
 } from '@/store/setup'
+import type { BackendType } from '@/types'
 import {
   ChevronRightIcon,
   ChevronUpDownIcon,
@@ -156,6 +160,20 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/vue/24/outline'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, type CSSProperties } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
+const backendTypeLabel = (type: BackendType) => {
+  switch (type) {
+    case 'singbox':
+      return t('singboxApi')
+    case 'dae':
+      return 'dae'
+    default:
+      return t('clashApi')
+  }
+}
 
 const GAP = 4
 const MIN_WIDTH = 224

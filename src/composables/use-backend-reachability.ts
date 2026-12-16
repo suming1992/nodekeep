@@ -1,5 +1,9 @@
 import { probeBackend } from '@/assembly/probe'
-import { describeProbeFailure } from '@/helper/connectivity'
+import {
+  describeProbeFailure,
+  type ProbeFailureKind,
+  type ProbeResult,
+} from '@/helper/connectivity'
 import { getBackendProbeUrl } from '@/helper/utils'
 import type { Backend } from '@/types'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
@@ -15,6 +19,7 @@ export const useBackendReachability = (form: Ref<ReachabilityTarget>) => {
   const status = ref<ReachabilityStatus>('idle')
   const latency = ref(0)
   const message = ref('')
+  const failureKind = ref<ProbeFailureKind | null>(null)
 
   const target = computed(() => {
     const value = form.value
@@ -41,6 +46,7 @@ export const useBackendReachability = (form: Ref<ReachabilityTarget>) => {
   let generation = 0
 
   const cancel = () => {
+    generation++
     clearTimeout(debounceTimer)
     controller?.abort()
     controller = null
@@ -56,37 +62,57 @@ export const useBackendReachability = (form: Ref<ReachabilityTarget>) => {
 
     const result = await probeBackend({ uuid: '', ...backend }, PROBE_TIMEOUT, signal)
 
-    if (current !== generation) return
+    if (current !== generation || signal.aborted) return
 
     if (result.ok) {
       status.value = 'online'
       latency.value = result.latency
       message.value = ''
+      failureKind.value = null
       return
     }
 
     const detail = await describeProbeFailure(result, getBackendProbeUrl(backend), signal)
 
-    if (current !== generation) return
+    if (current !== generation || signal.aborted) return
 
     status.value = 'offline'
     latency.value = 0
     message.value = detail
+    failureKind.value = result.kind
+  }
+
+  const applyFailure = async (
+    result: Extract<ProbeResult, { ok: false }>,
+    backend: Omit<Backend, 'uuid'>,
+  ) => {
+    cancel()
+    const current = ++generation
+    const detail = await describeProbeFailure(result, getBackendProbeUrl(backend))
+
+    if (current !== generation) return detail
+
+    status.value = 'offline'
+    latency.value = 0
+    message.value = detail
+    failureKind.value = result.kind
+    return detail
   }
 
   const schedule = (immediate = false) => {
     cancel()
 
     if (!target.value) {
-      generation++
       status.value = 'idle'
       latency.value = 0
       message.value = ''
+      failureKind.value = null
       return
     }
 
     status.value = 'checking'
     message.value = ''
+    failureKind.value = null
     debounceTimer = setTimeout(run, immediate ? 0 : DEBOUNCE_DELAY)
   }
 
@@ -99,6 +125,8 @@ export const useBackendReachability = (form: Ref<ReachabilityTarget>) => {
     status,
     latency,
     message,
+    failureKind,
+    applyFailure,
     retry: () => schedule(true),
   }
 }

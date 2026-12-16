@@ -50,14 +50,20 @@
 </template>
 
 <script setup lang="ts">
+import { can } from '@/assembly/backend'
 import { proxyGroupLatencyTest, proxyMap } from '@/assembly/proxies'
 import PanelReveal from '@/components/common/PanelReveal.vue'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useBounceOnVisible } from '@/composables/use-bounce-on-visible'
 import { useRenderProxyList } from '@/composables/use-render-proxy-list'
 import { disableProxiesPageScroll } from '@/helper/proxies'
 import { PROXIES_PARENT_CLASS } from '@/helper/utils'
 import { groupProxiesByProvider } from '@/store/settings'
-import { computed, onBeforeUnmount, ref, type CSSProperties } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type CSSProperties } from 'vue'
 import ProxiesByProvider from './ProxiesByProvider.vue'
 import ProxiesContent from './ProxiesContent.vue'
 import ProxyGroupHeaderForMobile from './ProxyGroupHeaderForMobile.vue'
@@ -95,15 +101,20 @@ const handlerPanelActive = (active: boolean) => {
   disableProxiesPageScroll.value = active
 }
 
-const handlerLatencyTest = async () => {
-  if (isLatencyTesting.value) return
+watch(backendSessionSeq, () => {
+  isLatencyTesting.value = false
+  open.value = false
+})
 
+const handlerLatencyTest = async () => {
+  if (isLatencyTesting.value || isBackendSwitching.value || !can('latencyTest')) return
+
+  const isCurrentSession = captureUiSession()
   isLatencyTesting.value = true
   try {
     await proxyGroupLatencyTest(props.name)
-    isLatencyTesting.value = false
-  } catch {
-    isLatencyTesting.value = false
+  } finally {
+    if (isCurrentSession()) isLatencyTesting.value = false
   }
 }
 

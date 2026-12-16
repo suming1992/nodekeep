@@ -4,6 +4,11 @@ import {
   disconnectById,
   getConnectionDisplayValue,
 } from '@/assembly/connections'
+import {
+  backendSessionSeq,
+  captureUiSession,
+  isBackendSwitching,
+} from '@/composables/use-backend-session'
 import { useBounceOnVisible } from '@/composables/use-bounce-on-visible'
 import { useConnections } from '@/composables/use-connections'
 import {
@@ -31,7 +36,8 @@ import {
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import { first, last } from 'lodash'
-import { defineComponent } from 'vue'
+import { defineComponent, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { JSX } from 'vue/jsx-runtime'
 import HighlightText from '../common/HighlightText.vue'
 import ProxyName from '../proxies/ProxyName.vue'
@@ -44,7 +50,41 @@ export default defineComponent<{
   },
   name: 'ConnectionCard',
   setup(props) {
+    const { t } = useI18n()
     const { handlerInfo } = useConnections()
+    const isClosing = ref(false)
+    const isBlocking = ref(false)
+
+    watch(backendSessionSeq, () => {
+      isClosing.value = false
+      isBlocking.value = false
+    })
+
+    const handleDisconnect = async (id: string) => {
+      if (!id || isBackendSwitching.value || !can('connectionsClose') || isClosing.value) return
+      const isCurrentSession = captureUiSession()
+      isClosing.value = true
+      try {
+        await disconnectById(id)
+      } catch (error) {
+        if (isCurrentSession()) notifyRequestError(error)
+      } finally {
+        if (isCurrentSession()) isClosing.value = false
+      }
+    }
+
+    const handleBlock = async (id: string) => {
+      if (!id || isBackendSwitching.value || !can('connectionBlock') || isBlocking.value) return
+      const isCurrentSession = captureUiSession()
+      isBlocking.value = true
+      try {
+        await blockConnectionById(id)
+      } catch (error) {
+        if (isCurrentSession()) notifyRequestError(error)
+      } finally {
+        if (isCurrentSession()) isBlocking.value = false
+      }
+    }
 
     useBounceOnVisible()
 
@@ -190,22 +230,25 @@ export default defineComponent<{
           const closeButton = (
             <button
               class="btn btn-circle btn-xs"
+              disabled={isBackendSwitching.value || isClosing.value}
+              aria-label={t('close')}
               onClick={(e) => {
                 e.stopPropagation()
-                disconnectById(conn.id).catch(notifyRequestError)
+                handleDisconnect(conn.id)
               }}
             >
               <XMarkIcon class="h-4 w-4" />
             </button>
           )
 
-          if (getConnectionSmartBlock(conn) === 'normal') {
+          if (can('connectionBlock') && getConnectionSmartBlock(conn) === 'normal') {
             const degradeButton = (
               <button
                 class="btn btn-circle btn-xs"
+                disabled={isBackendSwitching.value || isBlocking.value}
                 onClick={(e) => {
                   e.stopPropagation()
-                  blockConnectionById(conn.id).catch(notifyRequestError)
+                  handleBlock(conn.id)
                 }}
               >
                 <NoSymbolIcon class="h-4 w-4" />

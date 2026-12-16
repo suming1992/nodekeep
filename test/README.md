@@ -98,6 +98,61 @@ pnpm test:setup
 
 每个场景通过后打印一行 `✓`；断言失败时以非零退出码结束。
 
+## M1 兼容性回归：`node test/m1-regression.mjs`
+
+入口（默认直接由 Vite 加载真实源码，不需先构建）：
+
+```bash
+node test/m1-regression.mjs
+```
+
+源码模式还会检查跨后端切换时的请求归属。构建后可对 `dist` 运行黑盒测试。
+
+```bash
+pnpm build
+node test/m1-regression.mjs --dist
+```
+
+覆盖旧后端混合列表迁移与刷新幂等、原生 `type=singbox` 记录不触发 Clash 探测、
+sing-box / Honk / `meta:true` Mihomo / 未知版本识别、自动升级开关下 sing-box 与未知版本不升级且无专属写操作、
+providers 404 不阻断节点与规则、错误认证不入库。全部只用本地模拟服务与临时 profile 的一次性无头浏览器，
+页面层与 DNS 层双重拦截外网请求，不接触真实后端、订阅/日志或更新源。详细覆盖与九项回归表见
+[`M1-REGRESSION.md`](./M1-REGRESSION.md)。`--dist` 模式通过 `#/settings?section=backendSettings` 与真实的
+`backendSettings.backendSwitch` / `backendSettings.upgradeCore` 设置项做黑盒断言；控制台只输出摘要，
+不打印完整模拟列表、凭据或内联图标内容。
+
+## M2 原生与 Clash 双路径回归：`node test/m2-regression.mjs`
+
+```bash
+node test/m2-regression.mjs             # 默认 Vite 真实源码 + 临时浏览器
+node test/m2-regression.mjs --mock-only # 只自检本地 gRPC-Web / grpc-websockets 模拟服务
+pnpm build && node test/m2-regression.mjs --dist # 01 构建后对 dist 运行
+```
+
+使用 `test/lib/singbox-mock.mjs` 按恢复的 v3.22.0 proto/gen 快照模拟原生 `daemon.StartedService`
+（gRPC-Web HTTP 与 grpc-websockets 子协议），覆盖 GetVersion/认证错误与超时、SubscribeGroups +
+SubscribeOutbounds、SelectOutbound 成功回读、只读组、失败/未确认不保留假状态、切换后端无残留或重复订阅，
+以及 Mihomo / sing-box 两条 Clash 路径的 PUT 与 GET 回读。全程保持外部网络拦截，不连接真实内核或服务。
+详细覆盖、命令与风险见 [`M2-REGRESSION.md`](./M2-REGRESSION.md)。
+
+## M3 三路径测速/流量/连接/日志/规则回归：`node test/m3-regression.mjs`
+
+```bash
+node test/m3-regression.mjs                 # 默认 Vite 真实源码 + 1440×980 临时浏览器
+node test/m3-regression.mjs --mobile        # 390×844 移动视口
+node test/m3-regression.mjs --mock-only     # 只自检本地模拟协议（无需浏览器）
+node test/m3-regression.mjs --dist          # 01 构建 dist 后对构建产物运行
+node test/m3-regression.mjs --dist --mobile # dist 移动视口
+```
+
+在 `test/lib/singbox-mock.mjs` 上扩展 `URLTest`、`CloseConnection`、`SubscribeStatus`、
+`SubscribeConnections`、`SubscribeLog`（增量/CLOSED/reset/推送），并新增 `test/lib/clash-m3-mock.mjs`
+覆盖 Mihomo 与 sing-box Clash API 的测速、`/traffic`、`/memory`、`/connections`、`/logs` 与可配置
+`/rules` 状态。测试覆盖三路测速、流量、连接管理与关闭单连接、日志（含 reset）、原生连接增量/reset、
+断线重连去重、A→B→A 切换隔离、Mihomo 与 sing-box Clash API 的 rules 可见性/只读、1440/390 视口与
+外部请求拦截；保留 M2 的 `--mobile`、重试、错误与外部请求断言。详细九项用例表、命令与未验证项见
+[`M3-REGRESSION.md`](./M3-REGRESSION.md)。
+
 ## 单独用假后端
 
 想用真浏览器手动点，可以只把假后端跑起来:
@@ -121,8 +176,16 @@ test/
   verify.mjs         行为冒烟
   collapse.mjs       折叠动画时序回归
   setup.mjs          设置页登录与自动连接回归
+  m1-regression.mjs  M1 兼容性本地模拟回归（源码 / --dist）
+  M1-REGRESSION.md   M1 回归说明与首版九项回归表
+  m2-regression.mjs  M2 原生 gRPC-Web/grpc-websockets 与 Clash 双路径回归
+  M2-REGRESSION.md   M2 回归说明与覆盖项
+  m3-regression.mjs  M3 三路径测速/流量/连接/日志/重连/切换/规则回归
+  M3-REGRESSION.md   M3 回归说明、九项用例表与未验证项
   mock-server.mjs    假的 mihomo 后端(也可单独跑)
   lib/
+    singbox-mock.mjs  原生 gRPC-Web 与 grpc-websockets 隔离模拟服务（含 M3 流）
+    clash-m3-mock.mjs M3 Mihomo/Clash API 模拟（delay/rules/WS/connections）
     harness.mjs      假后端 + 静态服务 + Chrome + 打开代理页,串成一件事
     cdp.mjs          够用就好的 CDP 客户端
     chrome.mjs       起一个一次性的 headless Chrome

@@ -12,10 +12,15 @@ const props = defineProps<{
 const groupedProxies = computed(() => groupProxiesByProviderName(props.renderProxies))
 
 const sections = ref<(InstanceType<typeof ProxiesContent> | null)[]>([])
+let syncFrame = 0
 const observer = new ResizeObserver(() => {
-  for (const section of sections.value) {
-    section?.syncScrollMargin()
-  }
+  if (syncFrame) return
+  syncFrame = requestAnimationFrame(() => {
+    syncFrame = 0
+    for (const section of sections.value) {
+      section?.syncScrollMargin()
+    }
+  })
 })
 const observedSections = new WeakSet<Element>()
 const observeSection = (el: Element | null) => {
@@ -29,6 +34,8 @@ onBeforeUpdate(() => {
   sections.value = []
 })
 onBeforeUnmount(() => {
+  if (syncFrame) cancelAnimationFrame(syncFrame)
+  syncFrame = 0
   observer.disconnect()
 })
 </script>

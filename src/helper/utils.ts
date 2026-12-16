@@ -132,12 +132,21 @@ const getUrlQuery = () => {
   return query
 }
 
+const queryBackendType = (query: URLSearchParams): BackendType | undefined => {
+  const type = query.get('type')
+  if (!type || type === 'clash') return 'clash'
+  if (type === 'singbox-grpc') return 'singbox'
+  if (type === 'singbox' || type === 'dae') return type
+}
+
 const getBackendFromQuery = (
   query: URLSearchParams,
   host: string,
   port: string,
+  type: BackendType,
 ): Omit<Backend, 'uuid'> => ({
-  type: (query.get('type') === 'dae' ? 'dae' : 'clash') as BackendType,
+  type,
+  ...(type === 'dae' && query.get('username') ? { username: query.get('username')! } : {}),
   protocol: getProtocolFromQuery(query),
   secondaryPath: query.get('secondaryPath') || '',
   host,
@@ -151,19 +160,27 @@ const getBackendFromQuery = (
 
 export const getBackendFromUrl = () => {
   const query = getUrlQuery()
+  const type = queryBackendType(query)
 
-  if (!query.has('hostname')) return null
+  if (!query.has('hostname') || !type) return null
 
-  return getBackendFromQuery(query, query.get('hostname') as string, query.get('port') as string)
+  return getBackendFromQuery(
+    query,
+    query.get('hostname') as string,
+    query.get('port') as string,
+    type,
+  )
 }
 
 export const getOriginBackend = () => {
   const { protocol, hostname, port } = window.location
+  const query = getUrlQuery()
+  const type = queryBackendType(query)
 
-  if (protocol !== 'http:' && protocol !== 'https:') return null
+  if ((protocol !== 'http:' && protocol !== 'https:') || !type) return null
 
   return {
-    ...getBackendFromQuery(getUrlQuery(), hostname, port || (protocol === 'https:' ? '443' : '80')),
+    ...getBackendFromQuery(query, hostname, port || (protocol === 'https:' ? '443' : '80'), type),
     protocol: protocol.slice(0, -1),
   }
 }

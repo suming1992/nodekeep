@@ -7,10 +7,15 @@
       class="text-base-content"
     />
     <span
-      class="text-base-content/40 min-w-0 flex-1 truncate text-[11px] tracking-wider uppercase tabular-nums"
+      class="text-base-content/40 flex min-w-0 flex-1 items-center gap-1 truncate text-[11px] tracking-wider uppercase tabular-nums"
       @mouseenter="checkTruncation"
     >
-      {{ proxyGroup.type }} · {{ proxiesCount }}
+      <span class="truncate">{{ proxyGroup.type }} · {{ proxiesCount }}</span>
+      <LockClosedIcon
+        v-if="proxyGroup.selectable === false"
+        class="h-3 w-3 shrink-0"
+        :title="$t('proxyGroupReadOnly')"
+      />
     </span>
     <ProxyGroupFilter :group-name="name" />
     <VisibilityToggle
@@ -20,7 +25,13 @@
       @toggle="handlerGroupToggle"
     />
     <LatencyTag
-      :class="twMerge('bg-base-200/40 hover:bg-base-200/70')"
+      v-if="can('latencyTest')"
+      :class="
+        twMerge(
+          'bg-base-200/40 hover:bg-base-200/70',
+          isBackendSwitching && 'pointer-events-none opacity-60',
+        )
+      "
       :loading="isLatencyTesting"
       :name="proxyGroup.now"
       :group-name="proxyGroup.name"
@@ -38,16 +49,19 @@
 </template>
 
 <script setup lang="ts">
-import { hiddenGroupMap } from '@/store/proxies'
+import { can } from '@/assembly/backend'
+import { proxyMap } from '@/assembly/proxies'
+import { isBackendSwitching } from '@/composables/use-backend-session'
 import { useKeyboardShortcuts } from '@/composables/use-keyboard'
+import { useTooltip } from '@/composables/use-tooltip'
+import { isHiddenGroup } from '@/helper'
 import { KEYBOARD_SHORTCUT_ACTION } from '@/helper/keyboard'
 import { getDownloadSpeedByProxyGroup } from '@/helper/proxy-group-traffic'
-import { isHiddenGroup } from '@/helper'
 import { checkTruncation } from '@/helper/tooltip'
-import { useTooltip } from '@/composables/use-tooltip'
 import { prettyBytesHelper } from '@/helper/utils'
-import { proxyMap } from '@/assembly/proxies'
+import { hiddenGroupMap } from '@/store/proxies'
 import { manageHiddenGroup, proxyGroupIconMargin, proxyGroupIconSize } from '@/store/settings'
+import { LockClosedIcon } from '@heroicons/vue/24/outline'
 import { twMerge } from 'tailwind-merge'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'

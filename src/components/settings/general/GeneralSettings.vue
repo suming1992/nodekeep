@@ -37,7 +37,10 @@
   <template v-if="hasVisibleNetworkItems">
     <div class="settings-section-label">{{ $t('settingsSectionNetworkData') }}</div>
     <div class="settings-grid">
-      <SettingItem :setting-key="k.autoDisconnectIdleUDP">
+      <SettingItem
+        :setting-key="k.autoDisconnectIdleUDP"
+        :when="can('connectionsClose')"
+      >
         <div class="setting-item-label">
           {{ $t('autoDisconnectIdleUDP') }}
           <QuestionMarkCircleIcon
@@ -53,7 +56,7 @@
       </SettingItem>
       <SettingItem
         :setting-key="k.autoDisconnectIdleUDPTime"
-        :when="autoDisconnectIdleUDP"
+        :when="can('connectionsClose') && autoDisconnectIdleUDP"
         class="settings-dependent-item"
       >
         <div class="setting-item-label">{{ $t('autoDisconnectIdleUDPTime') }}</div>
@@ -255,8 +258,9 @@ const hasVisibleApplicationItems = computed(
 )
 const hasVisibleNetworkItems = computed(
   () =>
-    isVisibleAutoDisconnectIdleUDP.value ||
-    (autoDisconnectIdleUDP.value && isVisibleAutoDisconnectIdleUDPTime.value) ||
+    (can('connectionsClose') &&
+      (isVisibleAutoDisconnectIdleUDP.value ||
+        (autoDisconnectIdleUDP.value && isVisibleAutoDisconnectIdleUDPTime.value))) ||
     isVisibleIPInfoAPI.value ||
     isVisibleGeoipCountryDatabaseURL.value ||
     isVisibleGeoipASNDatabaseURL.value,
