@@ -39,10 +39,10 @@ Configure the Clash API (`external-controller` and `secret`), serve `dist/` or s
 
 ## Updates
 
-- **Update checks are disabled by default in this build** (`UPDATE.source = 'disabled'`; `VITE_NODEKEEP_UPDATE` unset). NodeKeep sends no panel version/release query on startup, shows no update indicator, performs no automatic UI upgrade, and makes no `/upgrade/ui` request unless you explicitly click the manual upgrade button.
+- **Update checks are disabled by default in this build** (`UPDATE.source = 'disabled'`; `VITE_NODEKEEP_UPDATE` unset). NodeKeep sends no panel version/release query on startup, shows no update indicator, performs no automatic UI upgrade, and makes no `/upgrade/ui` request.
 - Optional builds may enable panel update checks with `VITE_NODEKEEP_UPDATE=nodekeep` (not enabled in the default release package). When enabled, NodeKeep queries only its own release metadata (`https://api.github.com/repos/suming1992/nodekeep/releases/latest`) and only shows an update indicator for a confirmed newer stable release that provides a `dist.zip` asset. Unreachable, non-2xx, invalid, older/equivalent, unparsable-tag or missing-asset responses never prompt and never fall back to upstream zashboard.
-- Even when an update is indicated, NodeKeep does **not** auto-upgrade or call `/upgrade/ui`. Updates are manual. The separate **Upgrade dashboard** button in Settings (Mihomo-family cores only) is an explicit kernel action that asks the core to download UI from the core's configured `external-ui-url`; the panel cannot verify that target, and sing-box/dae do not support it.
-- To update manually, download `dist.zip` from this repository's Releases, verify its SHA-256, and replace/serve the extracted `dist/` (or point your core's `external-ui-url` at the release asset). Release filenames remain `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`. Details and compatibility notes: [docs/migration-plan.md](docs/migration-plan.md).
+- Even when an update is indicated, NodeKeep does **not** auto-upgrade. The Settings page only keeps NodeKeep's own manual update guidance and a link to this repository's Releases; **the panel cannot trigger kernel UI upgrades and never calls `/upgrade/ui`**.
+- To update manually, download `dist.zip` from this repository's Releases, verify its SHA-256, and replace/serve the extracted `dist/` (or point your core's `external-ui-url` at the release asset). Release filenames remain `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`. Details and compatibility notes: [docs/migration-plan.md](docs/migration-plan.md); release notes are tracked in [docs/release-notes.md](docs/release-notes.md).
 
 ## Migrating from zashboard 3.31.0
 
@@ -72,7 +72,7 @@ docker run -d -p 80:80 nodekeep
 2. Right-clicking on a node / node group card will perform a speedtest for the node / node group.
 3. Proxy group sorting follows the node order in the GLOBAL group (configuration file order); override the GLOBAL group order if you need custom ordering.
 4. The dashboard supports PWA (Progressive Web App) for an app-like mobile experience via "Add to Home Screen".
-5. The dashboard's upgrade button and auto-upgrade functionality require the core's UI download path (e.g. Mihomo's `external-ui-url`) to point at the matching release; otherwise clicking update may install the core's default panel. Check whether your core expects `dist.zip` or an extracted `dist/`.
+5. NodeKeep updates are manual: download and verify the release asset, then replace/serve `dist/` or point your core's UI path (e.g. Mihomo's `external-ui-url`) at the verified release. The panel does not trigger kernel UI upgrades. Check whether your core expects `dist.zip` or an extracted `dist/`.
 
 ## URL parameters (legacy compatibility)
 
