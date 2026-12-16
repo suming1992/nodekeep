@@ -3,7 +3,7 @@
 // - 纯函数：直接导入 src/helper/version-compare.ts。
 // - 新旧对照：同一张 isConfirmedNewerRelease 表再用旧判断 Boolean(tag && tag !== `v${version}`) 跑一遍，
 //   记录旧判断的失败项；旧判断必须至少失败一项，证明用例能区分新旧行为。
-// - 集成桩：从 version.ts 源码中原样截取 checkUIUpdate 函数体，剥离类型后注入桩
+// - 集成桩：从 version.ts 源码中原样截取 checkUIUpdate 函数体，剥离类型后注入桩（UPDATE 由桩指定为启用的自有源）
 //   （captureSession / coreReady / can / fetchPanelUpdateWithCache / autoUpgradeDashboard / upgradeUI），
 //   断言 isUIUpdateAvailable 的取值与 upgradeUI 的调用次数。--version-source 可指向旧版 version.ts 做对照。
 import assert from 'node:assert/strict'
@@ -31,6 +31,12 @@ process.emitWarning = (w, ...rest) =>
 const { parseVersion, compareVersions, isConfirmedNewerRelease } = await import(
   pathToFileURL(source).href
 )
+const {
+  resolvePanelUpdateUrl,
+  runPanelUpdateCheck,
+  shouldAutoUpgradeKernelUI,
+  resolveKernelUIUpgrade,
+} = await import(pathToFileURL(join(repo, 'src/helper/panel-update.ts')).href)
 const legacy = (tag, version) => Boolean(tag && tag !== `v${version}`)
 
 let passed = 0
@@ -262,50 +268,79 @@ const extractCheckUIUpdate = (file) => {
 }
 const checkUIUpdateCode = extractCheckUIUpdate(versionSource)
 
-// 源码级约束：判断只走 isConfirmedNewerRelease，其余流程（会话复核、能力、开关、upgradeUI）保持
+// 源码级约束：判断经 runPanelUpdateCheck（内部只用 isConfirmedNewerRelease），查询地址只来自 UPDATE，
+// 会话与能力在查询前后复核，自动升级只经 shouldAutoUpgradeKernelUI 判定
 section = '源码断言'
-check('源码：checkUIUpdate 使用 isConfirmedNewerRelease 且不再按字符串不等判断', () => {
+check('源码：checkUIUpdate 走 UPDATE / runPanelUpdateCheck，且不含上游地址与字符串不等判断', () => {
+  assert.match(checkUIUpdateCode, /if \(!resolvePanelUpdateUrl\(UPDATE\)\)/)
+  assert.match(checkUIUpdateCode, /config: UPDATE/)
+  assert.match(checkUIUpdateCode, /isActive: \(\) => current\(\) && can\('dashboardUpgrade'\)/)
   assert.match(
     checkUIUpdateCode,
-    /isUIUpdateAvailable\.value = isConfirmedNewerRelease\(tag_name, zashboardVersion\.value\)/,
+    /shouldAutoUpgradeKernelUI\(result, autoUpgradeDashboard\.value, kernelUIUpgrade\.value\)/,
   )
   assert.doesNotMatch(checkUIUpdateCode, /tag_name !==/)
-  assert.equal(checkUIUpdateCode.match(/!current\(\) \|\| !can\('dashboardUpgrade'\)/g)?.length, 2)
-  assert.match(
-    checkUIUpdateCode,
-    /if \(isUIUpdateAvailable\.value && autoUpgradeDashboard\.value\)/,
-  )
+  assert.doesNotMatch(checkUIUpdateCode, /zephyruso|api\.github\.com/i)
 })
 
-const makeHarness = ({ tag, auto, session, capability, local = LOCAL }) => {
+const NK_CONFIG = {
+  source: 'nodekeep',
+  releasesApi: 'https://api.github.com/repos/suming1992/nodekeep/releases/latest',
+  distAsset: 'dist.zip',
+}
+const DIST = [{ name: 'dist.zip' }, { name: 'dist.zip.sha256' }]
+
+// kernelMode：'auto' 为假设内核下载目标可确认（用于保留版本比较语义与新旧对照）；
+// 'manual' 为当前 Mihomo 的真实状态（resolveKernelUIUpgrade(true)），任何情况下都不得自动升级。
+const makeHarness = ({
+  tag,
+  auto,
+  session,
+  capability,
+  local = LOCAL,
+  kernelMode = 'auto',
+  config = NK_CONFIG,
+}) => {
   // session: 'valid' | 'stale-before-fetch' | 'stale-after-fetch'
   // capability: 'yes' | 'no' | 'revoked-after-fetch'
   let fetched = false
-  const calls = { fetch: 0, upgrade: 0 }
+  const calls = { fetch: 0, upgrade: 0, coreReady: 0 }
   const state = {
     isUIUpdateAvailable: { value: false },
+    panelUpdateReason: { value: undefined },
     zashboardVersion: { value: local },
     autoUpgradeDashboard: { value: auto },
+    kernelUIUpgrade: {
+      value:
+        kernelMode === 'auto'
+          ? { mode: 'auto', reason: 'kernel-target-unverified' }
+          : resolveKernelUIUpgrade(capability !== 'no'),
+    },
   }
   const deps = {
+    UPDATE: config,
+    resolvePanelUpdateUrl,
+    runPanelUpdateCheck,
+    shouldAutoUpgradeKernelUI,
     captureSession: () => () =>
       session === 'valid' || (session === 'stale-after-fetch' && !fetched),
-    coreReady: async () => {},
+    coreReady: async () => {
+      calls.coreReady++
+    },
     can: (cap) => {
       assert.equal(cap, 'dashboardUpgrade')
       return capability === 'yes' || (capability === 'revoked-after-fetch' && !fetched)
     },
     fetchPanelUpdateWithCache: async (url, version) => {
-      assert.equal(url, 'https://api.github.com/repos/Zephyruso/zashboard/releases/latest')
+      assert.equal(url, NK_CONFIG.releasesApi)
       assert.equal(version, local)
       calls.fetch++
       fetched = true
-      return tag === undefined ? {} : { tag_name: tag }
+      return tag === undefined ? { assets: DIST } : { tag_name: tag, assets: DIST }
     },
     upgradeUI: async () => {
       calls.upgrade++
     },
-    isConfirmedNewerRelease,
     ...state,
   }
   const names = Object.keys(deps)
@@ -393,6 +428,63 @@ for (const [local, tag, auto, expectAvailable, expectUpgrade] of [
     record(true, name)
   } catch (e) {
     record(false, name, e)
+  }
+}
+
+// 当前 Mihomo 真实状态：内核下载目标不可确认 → 即使有新版本且开启自动升级也绝不调用 upgradeUI
+section = 'Mihomo·目标不可确认不自动升级'
+for (const [tag, newer] of TAGS) {
+  for (const auto of [true, false]) {
+    const name = `checkUIUpdate(manual) tag=${show(tag)} auto=${auto}`
+    const { checkUIUpdate, calls, state } = makeHarness({
+      tag,
+      auto,
+      session: 'valid',
+      capability: 'yes',
+      kernelMode: 'manual',
+    })
+    try {
+      await checkUIUpdate()
+      await new Promise((r) => setImmediate(r))
+      assert.equal(calls.fetch, 1, 'fetch 次数')
+      assert.equal(state.isUIUpdateAvailable.value, newer, 'isUIUpdateAvailable')
+      assert.equal(calls.upgrade, 0, 'upgradeUI 次数')
+      record(true, name)
+    } catch (e) {
+      record(false, name, e)
+    }
+  }
+}
+
+// 更新源未启用（默认构建）：零 coreReady、零查询、零升级、不提示
+section = '更新源禁用·零请求'
+for (const config of [
+  { ...NK_CONFIG, source: 'disabled' },
+  { ...NK_CONFIG, source: undefined },
+  { ...NK_CONFIG, releasesApi: 'http://api.github.com/repos/suming1992/nodekeep/releases/latest' },
+  { ...NK_CONFIG, releasesApi: 'not a url' },
+]) {
+  for (const auto of [true, false]) {
+    const name = `checkUIUpdate source=${show(config.source)} api=${config.releasesApi} auto=${auto}`
+    const { checkUIUpdate, calls, state } = makeHarness({
+      tag: 'v999.0.0',
+      auto,
+      session: 'valid',
+      capability: 'yes',
+      config,
+    })
+    try {
+      await checkUIUpdate()
+      await new Promise((r) => setImmediate(r))
+      assert.equal(calls.coreReady, 0, 'coreReady 次数')
+      assert.equal(calls.fetch, 0, 'fetch 次数')
+      assert.equal(calls.upgrade, 0, 'upgradeUI 次数')
+      assert.equal(state.isUIUpdateAvailable.value, false)
+      assert.equal(state.panelUpdateReason.value, 'source-disabled')
+      record(true, name)
+    } catch (e) {
+      record(false, name, e)
+    }
   }
 }
 

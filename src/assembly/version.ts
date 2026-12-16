@@ -2,11 +2,18 @@ import DaeLogo from '@/assets/images/dae.jpg'
 import HonkLogo from '@/assets/images/honk.svg'
 import MetacubexLogo from '@/assets/images/metacubex.jpg'
 import SingboxLogo from '@/assets/images/sing-box.svg'
+import { UPDATE } from '@/config/brand'
 import { MIHOMO, MIHOMO_CHANNEL } from '@/constant'
 import { fetchWithLocalCache } from '@/helper/cache'
+import {
+  resolveKernelUIUpgrade,
+  resolvePanelUpdateUrl,
+  runPanelUpdateCheck,
+  shouldAutoUpgradeKernelUI,
+  type PanelUpdateReason,
+} from '@/helper/panel-update'
 import { fetchPanelUpdateWithCache } from '@/helper/panel-update-cache'
 import { getRequestErrorMessage } from '@/helper/request-error'
-import { isConfirmedNewerRelease } from '@/helper/version-compare'
 import { autoUpgradeCore, autoUpgradeDashboard, checkUpgradeCore } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import type { Backend } from '@/types'
@@ -20,6 +27,10 @@ export const version = ref()
 export const singboxApiVersion = ref<number>()
 export const isCoreUpdateAvailable = ref(false)
 export const isUIUpdateAvailable = ref(false)
+// 面板更新检查的结论理由码（供界面选择文案）；undefined 表示尚未检查
+export const panelUpdateReason = ref<PanelUpdateReason>()
+// 内核侧 UI 下载（Mihomo /upgrade/ui）状态：与面板自身更新分离，目标不可确认时只能手动
+export const kernelUIUpgrade = computed(() => resolveKernelUIUpgrade(can('dashboardUpgrade')))
 export const zashboardVersion = ref(__APP_VERSION__)
 
 export type BackendProbe = {
@@ -161,6 +172,7 @@ export const probeActiveBackend = () => {
   singboxApiVersion.value = undefined
   isCoreUpdateAvailable.value = false
   isUIUpdateAvailable.value = false
+  panelUpdateReason.value = undefined
   backendProbe.value = backend
     ? { uuid: backend.uuid, status: 'probing', latency: 0, message: '' }
     : undefined
@@ -180,19 +192,29 @@ const fetchIsCoreUpdateAvailable = async () => {
 }
 
 export const checkUIUpdate = async () => {
+  // 未启用更新源：零请求、不提示，也不等待内核探测
+  if (!resolvePanelUpdateUrl(UPDATE)) {
+    panelUpdateReason.value = 'source-disabled'
+    return
+  }
+
   const current = captureSession()
   await coreReady()
-  if (!current() || !can('dashboardUpgrade')) return
+  if (!current()) return
 
-  const { tag_name } = await fetchPanelUpdateWithCache<{ tag_name: string }>(
-    'https://api.github.com/repos/Zephyruso/zashboard/releases/latest',
-    zashboardVersion.value,
-  )
+  const result = await runPanelUpdateCheck({
+    config: UPDATE,
+    localVersion: zashboardVersion.value,
+    isActive: () => current() && can('dashboardUpgrade'),
+    fetchRelease: fetchPanelUpdateWithCache,
+  })
 
-  if (!current() || !can('dashboardUpgrade')) return
-  isUIUpdateAvailable.value = isConfirmedNewerRelease(tag_name, zashboardVersion.value)
+  if (!current()) return
+  panelUpdateReason.value = result.reason
+  isUIUpdateAvailable.value = result.available
 
-  if (isUIUpdateAvailable.value && autoUpgradeDashboard.value) {
+  // 内核下载目标（external-ui-url）不可确认时绝不自动调用 /upgrade/ui
+  if (shouldAutoUpgradeKernelUI(result, autoUpgradeDashboard.value, kernelUIUpgrade.value)) {
     upgradeUI().catch(() => {})
   }
 }
