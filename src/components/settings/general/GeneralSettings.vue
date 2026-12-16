@@ -21,15 +21,27 @@
       </SettingItem>
       <LanguageSelect />
       <SettingItem
-        v-if="showDashboardUpgrade"
         :setting-key="k.autoUpgradeDashboard"
+        class="max-sm:flex-col max-sm:items-start! max-sm:gap-2 max-sm:py-3"
       >
-        <div class="setting-item-label">{{ $t('autoUpgradeDashboard') }}</div>
-        <input
-          v-model="autoUpgradeDashboard"
-          class="toggle"
-          type="checkbox"
-        />
+        <div class="min-w-0 flex-1">
+          <div class="setting-item-label">{{ $t('autoUpgradeDashboard') }}</div>
+          <p class="text-base-content/60 text-xs">
+            {{
+              isUpdateCheckEnabled
+                ? $t('dashboardManualUpdateOnly')
+                : $t('dashboardUpdateCheckDisabled')
+            }}
+          </p>
+        </div>
+        <a
+          :href="UPDATE.releasesPage"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-sm shrink-0"
+        >
+          {{ $t('viewReleases') }}
+        </a>
       </SettingItem>
     </div>
   </template>
@@ -208,17 +220,17 @@ import KeyboardShortcutsSettings from '@/components/settings/general/KeyboardSho
 import LanguageSelect from '@/components/settings/general/LanguageSelect.vue'
 import SettingItem from '@/components/settings/SettingItem.vue'
 import { useIsSettingVisible } from '@/composables/use-setting-visibility'
+import { useTooltip } from '@/composables/use-tooltip'
+import { UPDATE } from '@/config/brand'
 import { GENERAL_ITEM_KEYS } from '@/config/settings-items'
 import { IP_INFO_API } from '@/constant'
 import { handlerUpgradeSuccess } from '@/helper'
 import { notifyActionPending } from '@/helper/notification'
 import { notifyRequestError } from '@/helper/request-error'
-import { useTooltip } from '@/composables/use-tooltip'
 import { isMiddleScreen } from '@/helper/utils'
 import {
   autoDisconnectIdleUDP,
   autoDisconnectIdleUDPTime,
-  autoUpgradeDashboard,
   disablePullToRefresh,
   displayAllFeatures,
   geoipASNDatabaseURL,
@@ -251,10 +263,7 @@ const isVisibleShortcuts = useIsSettingVisible(k.keyboardShortcuts)
 const isVisibleDisplayAllFeatures = useIsSettingVisible(k.displayAllFeatures)
 
 const hasVisibleApplicationItems = computed(
-  () =>
-    isVisibleActions.value ||
-    isVisibleLanguage.value ||
-    (showDashboardUpgrade.value && isVisibleAutoUpgrade.value),
+  () => isVisibleActions.value || isVisibleLanguage.value || isVisibleAutoUpgrade.value,
 )
 const hasVisibleNetworkItems = computed(
   () =>
@@ -277,6 +286,7 @@ const hasVisibleInteractionItems = computed(
 )
 
 const showDashboardUpgrade = computed(() => can('dashboardUpgrade'))
+const isUpdateCheckEnabled = UPDATE.source === 'nodekeep'
 
 const isUIUpgrading = ref(false)
 const handlerClickUpgradeUI = async () => {

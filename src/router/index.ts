@@ -1,4 +1,5 @@
 import { can } from '@/assembly/backend'
+import { BRAND } from '@/config/brand'
 import { ROUTE_NAME } from '@/constant'
 import { resolvePageTransition } from '@/helper/page-transition'
 import { getLabelFromBackend } from '@/helper/utils'
@@ -71,12 +72,12 @@ const router = createRouter({
   ],
 })
 
-const title = useTitle('zashboard')
+const title = useTitle(BRAND.name)
 const setTitleByName = (name: string | symbol | undefined) => {
   if (typeof name === 'string' && activeBackend.value) {
     title.value = `${getLabelFromBackend(activeBackend.value)} | ${i18n.global.t(name)}`
   } else {
-    title.value = 'zashboard'
+    title.value = BRAND.name
   }
 }
 

@@ -190,7 +190,7 @@ const zhTW: LANG_MESSAGE = {
   customCSSTip: '以下樣式會原樣注入頁面，無效的規則可能導致介面顯示異常。',
   unavailableProxy: '隱藏不可用節點',
   protocolTips:
-    '您正在嘗試連接一個http後端但zashboard是通過https提供的，這可能會導致連接錯誤，請在瀏覽器設定中允許不安全的內容，或者使用http版本面板',
+    '您正在嘗試連接一個 HTTP 後端，但 NodeKeep 是通過 HTTPS 提供的，這可能會導致連接錯誤，請在瀏覽器設定中允許不安全的內容，或者使用 HTTP 版本面板',
   global: '全域',
   direct: '直連',
   lowLatencyDesc: '黃色的閾值',
@@ -201,7 +201,10 @@ const zhTW: LANG_MESSAGE = {
   restartCore: '重啟核心',
   restartCoreConfirm: '確定要重啟核心嗎？代理服務將短暫中斷，現有連接會被斷開。',
   checkCoreUpgrade: '檢查核心升級',
-  autoUpgradeDashboard: '自動升級面板',
+  autoUpgradeDashboard: '面板更新',
+  dashboardManualUpdateOnly: '僅檢查自有 Release，需手動更新',
+  dashboardUpdateCheckDisabled: '預設不檢查更新，請前往 Releases 手動更新',
+  viewReleases: '查看發佈',
   autoUpgradeCore: '自動升級核心',
   secondaryPath: '二級路徑',
   secondaryPathTip: '如果有的話以/開頭，沒有則留空不填',
@@ -359,7 +362,7 @@ const zhTW: LANG_MESSAGE = {
   autoDisconnectIdleUDP: '自動斷開空閒UDP',
   autoDisconnectIdleUDPTime: 'UDP空閒時間',
   autoDisconnectIdleUDPTip:
-    '啟用後，開啟zashboard時將關閉持續時間超過配置分鐘數的UDP連接，這可能對某些無法正常自動斷開的UDP連接帶來幫助。(這是作者自己的私貨，你大概率不需要開啟它)',
+    '啟用後，開啟 NodeKeep 時將關閉持續時間超過配置分鐘數的 UDP 連接，這可能對某些無法正常自動斷開的 UDP 連接帶來幫助。(這是作者自己的私貨，你大概率不需要開啟它)',
   connectionTopology: '連接拓撲',
   applyConnectionFilter: '套用連接篩選',
   topologyPause: '暫停拓撲更新',
@@ -381,7 +384,7 @@ const zhTW: LANG_MESSAGE = {
   importFailed: '匯入失敗，請檢查 URL {url}',
   autoImportFromUrl: '自動從 URL 匯入設定',
   autoImportFromUrlTip:
-    '啟用後，每次開啟 zashboard 時會自動從 URL 匯入設定並計算 hash，如果 hash 與上次匯入的不同，則重新匯入並重新整理頁面。',
+    '啟用後，每次開啟 NodeKeep 時會自動從 URL 匯入設定並計算 hash，如果 hash 與上次匯入的不同，則重新匯入並重新整理頁面。',
   getting: '獲取中...',
   mmdbSizeTip: 'mmdb等格式的geo檔案無法統計數量，因此數量為0',
   displayFinalOutbound: '顯示最終出口節點',
