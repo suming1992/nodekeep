@@ -256,7 +256,7 @@ async function directCalls(page) {
 }
 
 async function checkUpdate(page, scenario) {
-  const { mode, checks = true } = scenario
+  const { mode, checks = true, name = '', auto, mihomoNote } = scenario
   await page.evaluate("location.hash='#/settings?section=generalSettings'")
   const upgrade = `document.querySelector('[id$=".upgradeDashboard"] button')`
   // 品牌链接必须精确指向 NodeKeep 目标仓库（同步原 M3 设置链接断言，不削弱覆盖，不接受上游链接）
@@ -280,13 +280,44 @@ async function checkUpdate(page, scenario) {
       ),
       available,
     )
-  // 面板升级按钮（如仍存在）：点击也不得产生写入、成功提示或重载
+  // A 返修：执行入口/死锚点已撤下，自有 Releases 手动说明保留；旧配置键不被改写
   const button = await page.evaluate('!!' + upgrade)
-  if (button) {
-    await page.evaluate(upgrade + '.click()')
-    await sleep(1500)
-  }
+  assert.equal(button, false, '面板 upgradeDashboard 按钮必须已撤下')
+  assert.equal(
+    await page.evaluate(`document.querySelectorAll('[id$=".upgradeDashboard"]').length`),
+    0,
+    'upgradeDashboard 死锚点必须已移除',
+  )
+  const settingsText = await page.evaluate('document.body.innerText')
+  const expectMihomoNote =
+    mihomoNote ?? !['honk-all', 'singbox-clash', 'singbox-native'].includes(name)
+  assert.equal(
+    settingsText.includes('Mihomo note:'),
+    expectMihomoNote,
+    'Mihomo external-ui-url 提示仅适用于 Mihomo 内核',
+  )
+  assert.equal(
+    await page.evaluate(
+      `!!document.querySelector('a[href="https://github.com/${BRAND.repo}/releases"]')`,
+    ),
+    true,
+    '应保留自有 Releases 链接',
+  )
+  assert.ok(settingsText.toLowerCase().includes('manual'), '应保留手动下载说明')
+  const expectedAutoPref = String(auto ?? (!!mode && !['manual', 'new', 'cached'].includes(mode)))
+  assert.equal(
+    await page.evaluate("localStorage.getItem('config/auto-upgrade')"),
+    expectedAutoPref,
+    '旧自动升级偏好键值应保留且不被改写',
+  )
+  // 无按钮也必须验证调用层直接调用被拒绝（仅源码模式可导入模块）；dist 模式由零写入/零重载/无虚假成功覆盖
   const direct = await directCalls(page)
+  if (direct !== 'skipped(dist)') {
+    const expectedKernelMode = ['singbox-clash', 'singbox-native'].includes(name)
+      ? 'unsupported'
+      : 'blocked'
+    assert.equal(direct.kernel.mode, expectedKernelMode)
+  }
   await sleep(300)
   const audit = await page.evaluate('window.audit')
   const loads = await page.evaluate("Number(sessionStorage.getItem('nk-loads'))")
@@ -296,7 +327,10 @@ async function checkUpdate(page, scenario) {
   assert.deepEqual(audit.unhandled, [])
   assert.deepEqual(audit.blocked, [])
   assert.deepEqual(audit.writes, [])
-  if (button) assert.match(audit.toasts.join(' '), new RegExp(blockedMessage))
+  assert.deepEqual(
+    audit.toasts.filter((t) => /upgrade|升级成功/i.test(t)),
+    [],
+  )
 }
 
 async function check(browser, url, scenario, endpoint) {
@@ -466,7 +500,13 @@ async function runNativeSingbox(browser, url) {
     const updates = await page.evaluate('window.audit.updates')
     console.log(JSON.stringify({ name: 'singbox-native', updates }))
     assert.equal(updates, 0, '原生 sing-box 不得查询面板版本')
-    await checkUpdate(page, { mode: 'new', checks: false })
+    await checkUpdate(page, {
+      mode: 'new',
+      checks: false,
+      name: 'singbox-native',
+      auto: true,
+      mihomoNote: false,
+    })
     const paths = mock.state.requests.map((r) => r.path)
     assert.ok(
       paths.every((p) => typeof p === 'string' && !p.includes('/upgrade')),

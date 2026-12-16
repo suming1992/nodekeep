@@ -59,6 +59,7 @@ jobs:
           node test/m3-regression.mjs --dist
           node test/m3-regression.mjs --dist --mobile
           node test/m3-compat.mjs --dist dist --update disabled
+          node test/m3-compat.mjs --update disabled
           node test/m3-compat.mjs --update nodekeep
       - name: Package NodeKeep dist artifact
         run: |
@@ -143,3 +144,26 @@ jobs:
             dist-build-info.txt
           if-no-files-found: error
           retention-days: 30
+
+  verify-update-enabled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build enabled update source (verification only; never uploaded as artifact)
+        env:
+          VITE_NODEKEEP_UPDATE: nodekeep
+        run: pnpm run build
+      - name: Test enabled update build against local mock servers
+        run: |
+          set -euo pipefail
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node test/m3-compat.mjs --dist dist --update nodekeep

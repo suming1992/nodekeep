@@ -13,7 +13,7 @@
 ## 2. 自动编译验证（verify.yml）
 
 - 触发于 PR、main push 或手动/可复用调用；顶层权限仅 `contents: read`，检出 `persist-credentials: false`，不访问 secrets。
-- 步骤：`pnpm install --frozen-lockfile --ignore-scripts` → 包身份/许可校验（`package.json` `name=nodekeep`、`LICENSE` 含 Zephyruso MIT 全文标记、存在 `public/THIRD_PARTY_NOTICES.md` 与 `docs/release-notes.md`）→ **`node scripts/nk-release-selftest.mjs` 离线发布/归档反例自测** → `type-check` → `build` → 复制 `dist/LICENSE` 并 `cmp`、校验 `dist/THIRD_PARTY_NOTICES.md` 与源文件一致 → `pnpm run test:unit`（brand、panel-update、version-compare、cache-order）→ 桌面/移动本地 mock 回归（M1、M2、M3）与更新安全浏览器回归（`m3-compat --dist dist --update disabled` 及启用态源码模式 `m3-compat --update nodekeep`）→ 打包。
+- 步骤：`pnpm install --frozen-lockfile --ignore-scripts` → 包身份/许可校验（`package.json` `name=nodekeep`、`LICENSE` 含 Zephyruso MIT 全文标记、存在 `public/THIRD_PARTY_NOTICES.md` 与 `docs/release-notes.md`）→ **`node scripts/nk-release-selftest.mjs` 离线发布/归档反例自测** → `type-check` → `build`（默认禁用）→ 复制 `dist/LICENSE` 并 `cmp`、校验 `dist/THIRD_PARTY_NOTICES.md` 与源文件一致 → `pnpm run test:unit`（brand、panel-update、version-compare、cache-order）→ 桌面/移动本地 mock 回归（M1、M2、M3）与更新安全浏览器回归（`m3-compat` 四种组合：主作业 `--dist dist --update disabled`、源码 `--update disabled`、源码 `--update nodekeep`；只读 `verify-update-enabled` 作业另以 `VITE_NODEKEEP_UPDATE=nodekeep` 构建仅用于验证的 dist 并运行 `--dist dist --update nodekeep`，该启用态产物**不上传 artifact、不打包、不发布**）→ 打包默认禁用产物。
 - **默认构建保持面板更新检查禁用**：verify 与 release 工作流均不设置 `VITE_NODEKEEP_UPDATE`（默认 `UPDATE.source='disabled'`，不开启线上检查、不发版本查询）；待测/默认发布包为此模式。未来如需启用自有更新源，属独立决定，需单独验证并在发布说明中写明，不在发布阶段临时注入。
 - **先验归档后解包**：打包步骤先用 `zip -qr dist.zip dist`、生成单条精确 `dist.zip.sha256`，然后调用 `node scripts/nk-archive-verify.mjs verify-dist ...` 完整检查（见 §6）后才读取/比对归档内容；不再使用裸 `unzip -q` 先解包。
 - 打包产物（artifact 名 **`nodekeep-dist-<checkout HEAD SHA>`**）：
