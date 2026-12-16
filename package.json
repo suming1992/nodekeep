@@ -1,6 +1,6 @@
 {
-  "name": "zashboard",
-  "version": "3.31.0",
+  "name": "nodekeep",
+  "version": "3.32.0",
   "description": "A Dashboard Using Clash API",
   "license": "MIT",
   "type": "module",

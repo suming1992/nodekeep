@@ -1,0 +1,225 @@
+name: Publish NodeKeep release (manual approval)
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_run_id:
+        description: 'Successful "Verify NodeKeep" push run ID on main that produced the tested artifact'
+        required: true
+        type: string
+      confirm_repository:
+        description: 'Type suming1992/nodekeep to confirm the renamed repository'
+        required: true
+        type: string
+      confirm_tag:
+        description: 'Type the exact tag derived from package.json (for example v3.32.0)'
+        required: true
+        type: string
+      confirm_sha:
+        description: 'Type the full 40-character commit SHA to tag and release'
+        required: true
+        type: string
+      release_notes_file:
+        description: 'Optional repository path to curated release notes (if empty, a generated summary is used)'
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: nodekeep-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Guard release identity, package name, and manual approval inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+          CONFIRM_REPOSITORY: ${{ inputs.confirm_repository }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          NOTES_FILE_INPUT: ${{ inputs.release_notes_file }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_EVENT_NAME}" = "workflow_dispatch"
+          test "${GITHUB_REF}" = "refs/heads/main"
+          test "${GITHUB_REPOSITORY}" = "suming1992/nodekeep"
+          test "${CONFIRM_REPOSITORY}" = "suming1992/nodekeep"
+          test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"
+          test "${CONFIRM_SHA}" = "${GITHUB_SHA}"
+          PACKAGE_NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v${VERSION}"
+          test "${PACKAGE_NAME}" = "nodekeep"
+          test "${CONFIRM_TAG}" = "${TAG}"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" = "${GITHUB_SHA}"
+          grep -Fq "Copyright 2024 Zephyruso" LICENSE
+          grep -Fq "Permission is hereby granted, free of charge" LICENSE
+          test -f public/THIRD_PARTY_NOTICES.md
+          if [ -n "${NOTES_FILE_INPUT}" ]; then
+            case "${NOTES_FILE_INPUT}" in
+              /*|*..*) echo "release_notes_file must be a relative repository path" >&2; exit 1 ;;
+            esac
+            test -f "${NOTES_FILE_INPUT}"
+          fi
+          {
+            echo "PACKAGE_NAME=${PACKAGE_NAME}"
+            echo "VERSION=${VERSION}"
+            echo "TAG=${TAG}"
+            echo "NOTES_FILE=${NOTES_FILE_INPUT}"
+          } >> "$GITHUB_ENV"
+      - name: Verify tested run and download its exact artifact (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+        run: |
+          set -euo pipefail
+          case "${VERIFY_RUN_ID}" in (''|*[!0-9]*) echo "verify_run_id must be numeric" >&2; exit 1 ;; esac
+          RUN_JSON="$(gh run view "${VERIFY_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json workflowName,headSha,headBranch,event,status,conclusion,url)"
+          printf '%s' "${RUN_JSON}" | jq -e --arg sha "${GITHUB_SHA}" '
+            .workflowName == "Verify NodeKeep" and
+            .headSha == $sha and
+            .headBranch == "main" and
+            .event == "push" and
+            .status == "completed" and
+            .conclusion == "success"
+          ' >/dev/null
+          mkdir -p release
+          gh run download "${VERIFY_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name "nodekeep-dist-${GITHUB_SHA}" --dir release
+          test "$(find release -maxdepth 1 -type f | wc -l | tr -d ' ')" = "3"
+          test -f release/dist.zip
+          test -f release/dist.zip.sha256
+          test -f release/dist-build-info.txt
+          cd release
+          sha256sum -c dist.zip.sha256
+          ZIP_SHA="$(sha256sum dist.zip | cut -d' ' -f1)"
+          get() { grep -E "^$1=" dist-build-info.txt | cut -d= -f2- || true ; }
+          test "$(get package_name)" = "${PACKAGE_NAME}"
+          test "$(get version)" = "${VERSION}"
+          test "$(get checkout_head)" = "${GITHUB_SHA}"
+          test "$(get event_sha)" = "${GITHUB_SHA}"
+          test "$(get short_sha)" = "${GITHUB_SHA:0:7}"
+          test -z "$(get pr_head)"
+          test "$(get ref)" = "refs/heads/main"
+          test "$(get event_name)" = "push"
+          test "$(get distributable)" = "true"
+          test "$(get dist_zip_sha256)" = "${ZIP_SHA}"
+          test "$(get license_sha256)" = "$(sha256sum ../LICENSE | cut -d' ' -f1)"
+          DIST_FILE_COUNT="$(get dist_file_count)"
+          case "${DIST_FILE_COUNT}" in (''|*[!0-9]*) echo "bad dist_file_count" >&2; exit 1 ;; esac
+          TMP_EXTRACT="$(mktemp -d)"
+          trap 'rm -rf "${TMP_EXTRACT}"' EXIT
+          unzip -q dist.zip -d "${TMP_EXTRACT}"
+          test "$(find "${TMP_EXTRACT}/dist" -type f | wc -l | tr -d ' ')" = "${DIST_FILE_COUNT}"
+          unzip -Z1 dist.zip | grep -Fxq "dist/LICENSE"
+          unzip -Z1 dist.zip | grep -Fxq "dist/THIRD_PARTY_NOTICES.md"
+          if unzip -Z1 dist.zip | grep -Eq '(^/|(^|/)\.\.(/|$)|\\|^[^d])'; then
+            echo "unexpected zip entry" >&2
+            exit 1
+          fi
+          cmp ../LICENSE "${TMP_EXTRACT}/dist/LICENSE"
+          cmp ../public/THIRD_PARTY_NOTICES.md "${TMP_EXTRACT}/dist/THIRD_PARTY_NOTICES.md"
+          grep -Fq "${VERSION}" "${TMP_EXTRACT}/dist/assets/index-"*.js
+          grep -Fq "$(get short_sha)" "${TMP_EXTRACT}/dist/assets/index-"*.js
+          rm -rf "${TMP_EXTRACT}"
+          {
+            echo "ZIP_SHA=${ZIP_SHA}"
+            echo "DIST_FILE_COUNT=${DIST_FILE_COUNT}"
+          } >> "$GITHUB_ENV"
+      - name: Guard tag and Release do not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          set +e
+          RELEASE_OUT="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>&1)"; RELEASE_RC=$?
+          TAG_OUT="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>&1)"; TAG_RC=$?
+          set -e
+          if [ "${RELEASE_RC}" -eq 0 ]; then echo "release ${TAG} already exists; refusing to republish" >&2; exit 1; fi
+          if [ "${TAG_RC}" -eq 0 ]; then echo "tag ${TAG} already exists; refusing to overwrite" >&2; exit 1; fi
+          printf '%s' "${RELEASE_OUT}" | grep -qi 'Not Found' || { echo "unexpected release lookup failure: ${RELEASE_OUT}" >&2; exit 1; }
+          printf '%s' "${TAG_OUT}" | grep -qi 'Not Found' || { echo "unexpected tag lookup failure: ${TAG_OUT}" >&2; exit 1; }
+      - name: Create tag at the tested SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha')" = "${GITHUB_SHA}"
+      - name: Create draft Release and upload the exact tested assets (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NOTES_FILE}" ]; then
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --target "${GITHUB_SHA}" --title "NodeKeep ${TAG}" --notes-file "${NOTES_FILE}" release/dist.zip release/dist.zip.sha256 release/dist-build-info.txt
+          else
+            NOTES_CONTENT="$(printf 'NodeKeep %s\n\n- Commit: `%s`\n- Tested artifact: Verify NodeKeep run %s\n- `dist.zip` SHA-256: `%s`\n- `dist.zip` contains %s files under `dist/`, including `dist/LICENSE` (MIT, upstream zashboard by Zephyruso) and `dist/THIRD_PARTY_NOTICES.md`.\n- Migration and rollback: `docs/migration-plan.md`' "${TAG}" "${GITHUB_SHA}" "${VERIFY_RUN_ID}" "${ZIP_SHA}" "${DIST_FILE_COUNT}")"
+            gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --target "${GITHUB_SHA}" --title "NodeKeep ${TAG}" --notes "${NOTES_CONTENT}" release/dist.zip release/dist.zip.sha256 release/dist-build-info.txt
+          fi
+          REL_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=30" --jq --arg tag "${TAG}" '[.[] | select(.tag_name == $tag and .draft == true)][0].id')"
+          test -n "${REL_ID}" && test "${REL_ID}" != "null"
+          SHA_FILE_SHA="$(sha256sum release/dist.zip.sha256 | cut -d' ' -f1)"
+          INFO_FILE_SHA="$(sha256sum release/dist-build-info.txt | cut -d' ' -f1)"
+          ZIP_SIZE="$(stat -c%s release/dist.zip)"
+          SHA_FILE_SIZE="$(stat -c%s release/dist.zip.sha256)"
+          INFO_FILE_SIZE="$(stat -c%s release/dist-build-info.txt)"
+          {
+            echo "REL_ID=${REL_ID}"
+            echo "SHA_FILE_SHA=${SHA_FILE_SHA}"
+            echo "INFO_FILE_SHA=${INFO_FILE_SHA}"
+            echo "ZIP_SIZE=${ZIP_SIZE}"
+            echo "SHA_FILE_SIZE=${SHA_FILE_SIZE}"
+            echo "INFO_FILE_SIZE=${INFO_FILE_SIZE}"
+          } >> "$GITHUB_ENV"
+          REL_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${REL_ID}")"
+          printf '%s' "${REL_JSON}" | jq -e \
+            --arg zip_sha "${ZIP_SHA}" --arg sha_file_sha "${SHA_FILE_SHA}" --arg info_file_sha "${INFO_FILE_SHA}" \
+            --argjson zip_size "${ZIP_SIZE}" --argjson sha_file_size "${SHA_FILE_SIZE}" --argjson info_file_size "${INFO_FILE_SIZE}" '
+            (.assets | length) == 3 and
+            ([.assets[] | select(.name == "dist.zip" and .size == $zip_size and .digest == ("sha256:" + $zip_sha) and .state == "uploaded")] | length) == 1 and
+            ([.assets[] | select(.name == "dist.zip.sha256" and .size == $sha_file_size and .digest == ("sha256:" + $sha_file_sha) and .state == "uploaded")] | length) == 1 and
+            ([.assets[] | select(.name == "dist-build-info.txt" and .size == $info_file_size and .digest == ("sha256:" + $info_file_sha) and .state == "uploaded")] | length) == 1
+          ' >/dev/null
+      - name: Publish Release as latest stable (non-prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false --prerelease=false --latest=true
+          REL_JSON="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          printf '%s' "${REL_JSON}" | jq -e --arg tag "${TAG}" '
+            .draft == false and .prerelease == false and .published_at != null and
+            .tag_name == $tag and (.assets | length) == 3
+          ' >/dev/null
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.tag_name')" = "${TAG}"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq '.object.sha')" = "${GITHUB_SHA}"
+      - name: Summary
+        env:
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### NodeKeep ${TAG} published"
+            echo ""
+            echo "- Commit / tag target: \`${GITHUB_SHA}\`"
+            echo "- Tested Verify run: \`${VERIFY_RUN_ID}\` (artifact \`nodekeep-dist-${GITHUB_SHA}\`, no rebuild)"
+            echo "- Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+            echo "- Assets: \`dist.zip\` (\`${ZIP_SHA}\`, ${DIST_FILE_COUNT} files), \`dist.zip.sha256\`, \`dist-build-info.txt\`"
+            echo "- Latest stable: yes; repository/package/artifact SHA guards passed"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,4 @@
-name: Verify dashboard
+name: Verify NodeKeep
 
 on:
   pull_request:
@@ -23,14 +23,25 @@ jobs:
           node-version: '24'
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Validate NodeKeep package identity and upstream license
+        run: |
+          set -euo pipefail
+          PACKAGE_NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          test "${PACKAGE_NAME}" = "nodekeep"
+          test -n "${VERSION}"
+          grep -Fq "Copyright 2024 Zephyruso" LICENSE
+          grep -Fq "Permission is hereby granted, free of charge" LICENSE
+          test -f public/THIRD_PARTY_NOTICES.md
       - run: pnpm run type-check
       - run: pnpm run build
-      - name: Include LICENSE in dist
+      - name: Include LICENSE and verify third-party notices in dist
         run: |
           set -euo pipefail
           cp LICENSE dist/LICENSE
           cmp LICENSE dist/LICENSE
           test -f dist/THIRD_PARTY_NOTICES.md
+          cmp public/THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
           sha256sum LICENSE dist/LICENSE
       - name: Test panel update version comparison
         run: node test/version-compare.mjs
@@ -46,10 +57,12 @@ jobs:
           node test/m2-regression.mjs --dist --mobile
           node test/m3-regression.mjs --dist
           node test/m3-regression.mjs --dist --mobile
-      - name: Package dist artifact
+      - name: Package NodeKeep dist artifact
         run: |
           set -euo pipefail
+          PACKAGE_NAME="$(node -p "require('./package.json').name")"
           VERSION="$(node -p "require('./package.json').version")"
+          test "${PACKAGE_NAME}" = "nodekeep"
           CHECKOUT_HEAD="$(git rev-parse HEAD)"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           EVENT_SHA="${GITHUB_SHA}"
@@ -72,6 +85,7 @@ jobs:
           fi
           cmp LICENSE dist/LICENSE
           test -f dist/THIRD_PARTY_NOTICES.md
+          cmp public/THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
           grep -Fq "${VERSION}" dist/assets/index-*.js
           grep -Fq "${SHORT_SHA}" dist/assets/index-*.js
           DIST_FILE_COUNT="$(find dist -type f | wc -l | tr -d ' ')"
@@ -84,9 +98,14 @@ jobs:
           unzip -q dist.zip -d "${TMP_EXTRACT}"
           unzip -Z1 dist.zip | grep -Fxq "dist/LICENSE"
           unzip -Z1 dist.zip | grep -Fxq "dist/THIRD_PARTY_NOTICES.md"
+          if unzip -Z1 dist.zip | grep -Eq '(^/|(^|/)\.\.(/|$)|\\|^[^d])'; then
+            echo "unexpected zip entry" >&2
+            exit 1
+          fi
           cmp LICENSE "${TMP_EXTRACT}/dist/LICENSE"
-          cmp dist/THIRD_PARTY_NOTICES.md "${TMP_EXTRACT}/dist/THIRD_PARTY_NOTICES.md"
+          cmp public/THIRD_PARTY_NOTICES.md "${TMP_EXTRACT}/dist/THIRD_PARTY_NOTICES.md"
           {
+            echo "package_name=${PACKAGE_NAME}"
             echo "checkout_head=${CHECKOUT_HEAD}"
             echo "short_sha=${SHORT_SHA}"
             echo "event_sha=${EVENT_SHA}"
@@ -101,8 +120,9 @@ jobs:
             echo "distribution_note=${DISTRIBUTION_NOTE}"
           } > dist-build-info.txt
           {
-            echo "### Zashboard build artifact"
+            echo "### NodeKeep build artifact"
             echo ""
+            echo "- package: \`${PACKAGE_NAME}\`"
             echo "- checkout HEAD: \`${CHECKOUT_HEAD}\` (short \`${SHORT_SHA}\`)"
             echo "- event SHA: \`${EVENT_SHA}\`"
             echo "- PR head: \`${PR_HEAD:-N/A}\`"
@@ -113,14 +133,14 @@ jobs:
             echo "- dist.zip sha256: \`${ZIP_SHA}\`"
             echo "- distributable: \`${DISTRIBUTABLE}\`"
             echo "- note: ${DISTRIBUTION_NOTE}"
-            echo "- artifact: \`zashboard-dist-${CHECKOUT_HEAD}\`"
+            echo "- artifact: \`nodekeep-dist-${CHECKOUT_HEAD}\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: zashboard-dist-${{ github.sha }}
+          name: nodekeep-dist-${{ github.sha }}
           path: |
             dist.zip
             dist.zip.sha256
             dist-build-info.txt
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
