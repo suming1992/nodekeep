@@ -50,10 +50,11 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       manifest: {
-        name: 'zashboard',
-        short_name: 'zashboard',
-        description: 'a dashboard using clash api',
-        theme_color: '#000000',
+        name: 'NodeKeep',
+        short_name: 'NodeKeep',
+        description: 'Multi-Core Proxy Dashboard',
+        theme_color: '#0B1120',
+        background_color: '#0B1120',
         icons: [
           {
             src: './pwa-192x192.png',

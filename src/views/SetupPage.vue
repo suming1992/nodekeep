@@ -12,6 +12,30 @@
     <div
       class="border-base-border bg-base-100 mx-auto flex w-96 max-w-[90%] flex-col gap-3 rounded-xl border px-6 py-5 shadow-none max-sm:my-4"
     >
+      <div class="border-base-content/10 mb-1 flex items-center gap-3 border-b pb-3">
+        <img
+          :src="brandIconUrl"
+          alt="NodeKeep"
+          class="h-10 w-10 shrink-0 rounded-xl"
+        />
+        <div class="min-w-0">
+          <div class="flex items-baseline gap-2">
+            <span class="text-base leading-tight font-semibold tracking-tight">
+              {{ $t('brandName') }}
+            </span>
+            <span
+              v-if="$t('brandLocalName')"
+              class="text-base-content/70 text-xs font-medium"
+            >
+              {{ $t('brandLocalName') }}
+            </span>
+          </div>
+          <p class="text-base-content/60 truncate text-xs">
+            {{ $t('brandTagline') }}
+          </p>
+        </div>
+      </div>
+
       <h1 class="mb-1 text-lg">{{ $t('setup') }}</h1>
 
       <BackendForm
@@ -76,6 +100,8 @@ import type { Backend, BackendType } from '@/types'
 import { computed, ref, watch } from 'vue'
 
 type SetupForm = Omit<Backend, 'uuid'>
+
+const brandIconUrl = `${import.meta.env.BASE_URL}icon.svg`
 
 const defaultForm: SetupForm = {
   type: 'clash' as BackendType,

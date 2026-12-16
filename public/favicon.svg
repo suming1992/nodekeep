@@ -1,8 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="nk-light-r-line" x1="152" y1="256" x2="360" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <radialGradient id="nk-light-r-glow" cx="30%" cy="22%" r="75%">
+      <stop offset="0%" stop-color="#14B8A6" stop-opacity="0.07"/>
+      <stop offset="60%" stop-color="#3B82F6" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
   <rect width="512" height="512" rx="114" fill="#FFFFFF"/>
+  <rect width="512" height="512" rx="114" fill="url(#nk-light-r-glow)"/>
+  <rect x="4" y="4" width="504" height="504" rx="110" fill="none" stroke="#E2E8F0" stroke-width="8"/>
   <g>
-    <rect x="105" y="131" width="123" height="250" rx="38" fill="#7E92AB"/>
-    <rect x="251" y="131" width="156" height="109" rx="38" fill="#A8B8CC"/>
-    <rect x="251" y="272" width="156" height="109" rx="38" fill="#5C6E86"/>
+    <path d="M152 356V156L360 356V156" fill="none" stroke="url(#nk-light-r-line)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="152" cy="356" r="32" fill="#14B8A6"/>
+    <circle cx="152" cy="356" r="13" fill="#FFFFFF"/>
+    <circle cx="152" cy="156" r="32" fill="#14B8A6"/>
+    <circle cx="152" cy="156" r="13" fill="#FFFFFF"/>
+    <circle cx="360" cy="356" r="32" fill="#3B82F6"/>
+    <circle cx="360" cy="356" r="13" fill="#FFFFFF"/>
+    <circle cx="360" cy="156" r="32" fill="#3B82F6"/>
+    <circle cx="360" cy="156" r="13" fill="#FFFFFF"/>
   </g>
 </svg>

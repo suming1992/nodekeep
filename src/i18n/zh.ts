@@ -1,6 +1,9 @@
 import type { LANG_MESSAGE } from './en'
 
 const zh: LANG_MESSAGE = {
+  brandName: 'NodeKeep',
+  brandLocalName: '节点管家',
+  brandTagline: 'Multi-Core Proxy Dashboard',
   setup: '配置',
   overview: '概览',
   proxies: '代理',
@@ -190,7 +193,7 @@ const zh: LANG_MESSAGE = {
   customCSSTip: '以下样式会原样注入页面，无效的规则可能导致界面显示异常。',
   unavailableProxy: '隐藏不可用节点',
   protocolTips:
-    '您正在尝试连接一个http后端但zashboard是通过https提供的，这可能会导致连接错误，请在浏览器设置中允许不安全的内容，或者使用http版本面板',
+    '您正在尝试连接一个 HTTP 后端，但 NodeKeep 是通过 HTTPS 提供的，这可能会导致连接错误，请在浏览器设置中允许不安全的内容，或者使用 HTTP 版本面板',
   global: '全局',
   direct: '直连',
   lowLatencyDesc: '黄色的阈值',
@@ -359,7 +362,7 @@ const zh: LANG_MESSAGE = {
   autoDisconnectIdleUDP: '自动断开空闲UDP',
   autoDisconnectIdleUDPTime: 'UDP空闲时间',
   autoDisconnectIdleUDPTip:
-    '启用后，打开zashboard时将关闭持续时间超过配置分钟数的UDP连接，这可能对某些无法正常自动断开的UDP连接带来帮助。(这是作者自己的私货，你大概率不需要打开它)',
+    '启用后，打开 NodeKeep 时将关闭持续时间超过配置分钟数的 UDP 连接，这可能对某些无法正常自动断开的 UDP 连接带来帮助。(这是作者自己的私货，你大概率不需要打开它)',
   connectionTopology: '连接拓扑',
   applyConnectionFilter: '应用连接筛选',
   topologyPause: '暂停拓扑更新',
@@ -381,7 +384,7 @@ const zh: LANG_MESSAGE = {
   importFailed: '导入失败，请检查 URL {url}',
   autoImportFromUrl: '自动从 URL 导入设置',
   autoImportFromUrlTip:
-    '启用后，每次打开 zashboard 时会自动从 URL 导入设置并计算 hash，如果 hash 与上次导入的不同，则重新导入并刷新页面。',
+    '启用后，每次打开 NodeKeep 时会自动从 URL 导入设置并计算 hash，如果 hash 与上次导入的不同，则重新导入并刷新页面。',
   getting: '获取中...',
   mmdbSizeTip: 'mmdb等格式的geo文件无法统计数量，因此数量为0',
   displayFinalOutbound: '显示最终出口节点',
