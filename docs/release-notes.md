@@ -16,11 +16,11 @@ For sing-box 1.14+, run an API service bound to loopback with a random secret an
 - Renamed and rebranded product experience as NodeKeep, with an original NodeKeep logo and icons for light/dark favicons, PWA, Android maskable and iOS touch icons.
 - Unified single brand configuration: NodeKeep is the only product name in every language; existing Chinese and other localized interface translations and feature descriptions are preserved.
 - Existing storage keys, stored settings, backend configurations, import/export formats and legacy paths remain compatible.
-- Panel update checks are disabled by default. Panel update behavior is limited to manual update guidance and a link to this repository's Releases; the panel does not trigger kernel UI upgrades and never falls back to upstream zashboard releases.
+- The official 3.32.0 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades.
 
 ## Updates and manual installation
 
-- The default build sends no panel update/release queries and performs no automatic or kernel UI upgrade requests.
+- Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries. The official 3.32.0 release build enables only the read-only own-Releases check described above; no build performs automatic upgrades or kernel UI upgrade requests (`/upgrade/ui`), and the panel never falls back to upstream zashboard releases.
 - To update, download the newer `dist.zip` from this repository's Releases, verify its checksum and build info, then replace or serve the extracted `dist/` (or point the core's `external-ui-url` at the verified release asset).
 - This fork does not publish a hosted site, GitHub Pages site, or container image; updates are manual.
 

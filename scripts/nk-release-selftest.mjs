@@ -3376,12 +3376,13 @@ async function runReleaseTests() {
         !/unzip -q|unzip -Z1/.test(verifyText),
         'verify workflow must validate archive before extraction via validator script',
       )
-      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update disabled'))
+      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update nodekeep'))
       assert(verifyText.includes('node test/m3-compat.mjs --update disabled'))
       assert(verifyText.includes('node test/m3-compat.mjs --update nodekeep'))
-      assert(verifyText.includes('verify-update-enabled'))
+      assert(verifyText.includes('verify-update-disabled'))
       assert(verifyText.includes('VITE_NODEKEEP_UPDATE: nodekeep'))
-      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update nodekeep'))
+      assert(verifyText.includes("VITE_NODEKEEP_UPDATE: ''"))
+      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update disabled'))
       check(
         'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, protected environment, minimal permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
       )

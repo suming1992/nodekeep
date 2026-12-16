@@ -37,7 +37,10 @@ jobs:
       - name: Test offline release workflow simulation and archive rejections
         run: node scripts/nk-release-selftest.mjs
       - run: pnpm run type-check
-      - run: pnpm run build
+      - name: Build official NodeKeep artifact (query-only own Releases check; no upgrade writes)
+        env:
+          VITE_NODEKEEP_UPDATE: nodekeep
+        run: pnpm run build
       - name: Include LICENSE and verify third-party notices in dist
         run: |
           set -euo pipefail
@@ -49,6 +52,8 @@ jobs:
       - name: Test NodeKeep brand, panel update safety, version comparison and cache ordering
         run: pnpm run test:unit
       - name: Test the built dashboard against local mock servers
+        env:
+          VITE_NODEKEEP_UPDATE: nodekeep
         run: |
           set -euo pipefail
           export CHROME_BIN="$(command -v google-chrome)"
@@ -58,7 +63,7 @@ jobs:
           node test/m2-regression.mjs --dist --mobile
           node test/m3-regression.mjs --dist
           node test/m3-regression.mjs --dist --mobile
-          node test/m3-compat.mjs --dist dist --update disabled
+          node test/m3-compat.mjs --dist dist --update nodekeep
           node test/m3-compat.mjs --update disabled
           node test/m3-compat.mjs --update nodekeep
       - name: Package NodeKeep dist artifact
@@ -145,7 +150,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  verify-update-enabled:
+  verify-update-disabled:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -157,13 +162,13 @@ jobs:
           node-version: '24'
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build enabled update source (verification only; never uploaded as artifact)
+      - name: Build disabled update source (negative-control verification only; never uploaded as artifact)
         env:
-          VITE_NODEKEEP_UPDATE: nodekeep
+          VITE_NODEKEEP_UPDATE: ''
         run: pnpm run build
-      - name: Test enabled update build against local mock servers
+      - name: Test disabled update build against local mock servers
         run: |
           set -euo pipefail
           export CHROME_BIN="$(command -v google-chrome)"
           test -x "$CHROME_BIN"
-          node test/m3-compat.mjs --dist dist --update nodekeep
+          node test/m3-compat.mjs --dist dist --update disabled
