@@ -49,30 +49,43 @@ export const launchChrome = async ({ port = 9222, headless = true, args = [] } =
     ].filter(Boolean),
     { stdio: 'ignore' },
   )
+  let spawnError = null
+  child.once('error', (error) => {
+    spawnError = error
+  })
 
-  for (let i = 0; i < 100; i++) {
+  // CI 冷启动/忙碌时 Chrome 调试端口可能在 10 秒后才就绪；最多等待 60 秒并识别提前退出。
+  for (let i = 0; i < 600; i++) {
+    if (spawnError) break
+    if (child.exitCode !== null) break
     try {
-      await fetch(`http://127.0.0.1:${port}/json/version`)
-      return {
-        async close() {
-          // 等进程真的退出再删 user-data-dir,否则 Chrome 还在写文件,rmdir 会 ENOTEMPTY;
-          // 但进程可能已经自己没了,所以既要判断 exitCode,也要留个超时兜底,不能干等。
-          if (child.exitCode === null) {
-            const exited = new Promise((resolve) => child.once('exit', resolve))
+      const res = await fetch(`http://127.0.0.1:${port}/json/version`)
+      if (res.ok)
+        return {
+          async close() {
+            // 等进程真的退出再删 user-data-dir,否则 Chrome 还在写文件,rmdir 会 ENOTEMPTY;
+            // 但进程可能已经自己没了,所以既要判断 exitCode,也要留个超时兜底,不能干等。
+            if (child.exitCode === null) {
+              const exited = new Promise((resolve) => child.once('exit', resolve))
 
-            child.kill()
-            await Promise.race([exited, sleep(3000)])
-          }
+              child.kill()
+              await Promise.race([exited, sleep(3000)])
+            }
 
-          await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
-        },
-      }
+            await rm(userDataDir, { recursive: true, force: true }).catch(() => {})
+          },
+        }
     } catch {
-      await sleep(100)
+      // 调试端点尚未监听，继续等待
     }
+    await sleep(100)
   }
 
-  child.kill()
+  if (child.exitCode === null) child.kill()
   await rm(userDataDir, { recursive: true, force: true })
-  throw new Error(`Chrome 起来了但 ${port} 端口的调试接口没响应`)
+  throw new Error(
+    `Chrome 起来了但 ${port} 端口的调试接口没响应` +
+      (spawnError ? `（启动错误：${spawnError.message}）` : '') +
+      (child.exitCode !== null ? `（进程退出码 ${child.exitCode}）` : ''),
+  )
 }
