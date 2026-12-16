@@ -1,6 +1,6 @@
 {
-  "name": "zashboard",
-  "version": "3.31.0",
+  "name": "nodekeep",
+  "version": "3.32.0",
   "description": "A Dashboard Using Clash API",
   "license": "MIT",
   "type": "module",
@@ -21,6 +21,7 @@
     "test:bench": "node test/bench.mjs",
     "test:mock": "node test/mock-server.mjs",
     "test:setup": "node test/setup.mjs",
+    "test:unit": "node test/brand.mjs && node test/panel-update.mjs && node test/version-compare.mjs && node test/cache-order.mjs",
     "test:verify": "node test/verify.mjs",
     "type-check": "vue-tsc --build --force"
   },

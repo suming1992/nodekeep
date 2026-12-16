@@ -31,6 +31,7 @@ export type Cap =
   | 'coreUpgrade'
   | 'coreRestart'
   | 'dashboardUpgrade'
+  | 'dashboardUpdateCheck'
   | 'reloadConfigs'
   | 'updateConfigs'
   | 'updateGeoDatabase'
@@ -88,7 +89,10 @@ const clashCaps = computed<Caps>(() => {
   return {
     coreUpgrade: mihomoOrForkCore,
     coreRestart: mihomoOrForkCore,
-    dashboardUpgrade: mihomoOrForkCore,
+    // /upgrade/ui 下载目标（external-ui-url）无法核实：任何内核都不开放面板升级
+    dashboardUpgrade: false,
+    // 面板自身版本查询（只查自有源，禁查规则另由 UPDATE 控制）沿用原能力范围
+    dashboardUpdateCheck: mihomoOrForkCore,
     reloadConfigs: mihomoOrForkCore,
     updateConfigs: mihomoOrForkCore,
     updateGeoDatabase: mihomoOrForkCore,

@@ -1,0 +1,177 @@
+name: Publish NodeKeep release (manual approval)
+
+# External prerequisites NOT verifiable from this workflow file (see docs/release-process.md):
+# - repository has been approved/renamed to suming1992/nodekeep;
+# - a separate owner approval record exists (entered as approval_record);
+# - the `release` environment is protected with required reviewers, self-review
+#   prevention enabled and bypass disabled; main is branch-protected.
+# If any prerequisite is unprotected or cannot be proven, do NOT run/approve: default deny.
+# The preflight job is read-only and locks the explicit objects shown in its job summary;
+# the publish job runs only after the protected `release` environment approval.
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_run_id:
+        description: 'Successful "Verify NodeKeep" push run ID on main that produced the tested artifact'
+        required: true
+        type: string
+      verify_run_attempt:
+        description: 'Exact successful run attempt number to lock (reject reruns with a different attempt)'
+        required: true
+        type: string
+      expected_dist_sha256:
+        description: 'Independent expected SHA-256 of dist.zip (64 lowercase hex)'
+        required: true
+        type: string
+      expected_sha256_file_sha256:
+        description: 'Independent expected SHA-256 of dist.zip.sha256 (64 lowercase hex)'
+        required: true
+        type: string
+      expected_build_info_sha256:
+        description: 'Independent expected SHA-256 of dist-build-info.txt (64 lowercase hex)'
+        required: true
+        type: string
+      confirm_repository:
+        description: 'Type suming1992/nodekeep to confirm the renamed target repository'
+        required: true
+        type: string
+      confirm_tag:
+        description: 'Type the exact tag derived from package.json (for example v3.32.0)'
+        required: true
+        type: string
+      confirm_sha:
+        description: 'Type the full 40-character commit SHA (must equal current main) to tag and release'
+        required: true
+        type: string
+      approval_record:
+        description: 'Reference to the separate owner approval record (single line, 4-256 printable chars)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: nodekeep-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      target_repository: ${{ steps.lock.outputs.target_repository }}
+      main_sha: ${{ steps.lock.outputs.main_sha }}
+      tag: ${{ steps.lock.outputs.tag }}
+      package_name: ${{ steps.lock.outputs.package_name }}
+      version: ${{ steps.lock.outputs.version }}
+      release_title: ${{ steps.lock.outputs.release_title }}
+      verify_workflow_id: ${{ steps.lock.outputs.verify_workflow_id }}
+      verify_workflow_path: ${{ steps.lock.outputs.verify_workflow_path }}
+      verify_workflow_blob_sha: ${{ steps.lock.outputs.verify_workflow_blob_sha }}
+      verify_workflow_sha256: ${{ steps.lock.outputs.verify_workflow_sha256 }}
+      verify_run_id: ${{ steps.lock.outputs.verify_run_id }}
+      verify_run_attempt: ${{ steps.lock.outputs.verify_run_attempt }}
+      verify_run_url: ${{ steps.lock.outputs.verify_run_url }}
+      verify_artifact_id: ${{ steps.lock.outputs.verify_artifact_id }}
+      verify_artifact_name: ${{ steps.lock.outputs.verify_artifact_name }}
+      verify_artifact_outer_digest: ${{ steps.lock.outputs.verify_artifact_outer_digest }}
+      verify_artifact_size: ${{ steps.lock.outputs.verify_artifact_size }}
+      expected_dist_sha256: ${{ steps.lock.outputs.expected_dist_sha256 }}
+      expected_sha256_file_sha256: ${{ steps.lock.outputs.expected_sha256_file_sha256 }}
+      expected_build_info_sha256: ${{ steps.lock.outputs.expected_build_info_sha256 }}
+      notes_path: ${{ steps.lock.outputs.notes_path }}
+      notes_blob_sha: ${{ steps.lock.outputs.notes_blob_sha }}
+      notes_sha256: ${{ steps.lock.outputs.notes_sha256 }}
+      license_sha256: ${{ steps.lock.outputs.license_sha256 }}
+      third_party_notices_sha256: ${{ steps.lock.outputs.third_party_notices_sha256 }}
+      dist_file_count: ${{ steps.lock.outputs.dist_file_count }}
+      dist_manifest_sha256: ${{ steps.lock.outputs.dist_manifest_sha256 }}
+      approval_record: ${{ steps.lock.outputs.approval_record }}
+      target_commitish: ${{ steps.lock.outputs.target_commitish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Read-only release preflight and locked-object summary (no GitHub writes)
+        id: lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+          VERIFY_RUN_ATTEMPT: ${{ inputs.verify_run_attempt }}
+          EXPECTED_DIST_SHA256: ${{ inputs.expected_dist_sha256 }}
+          EXPECTED_SHA256_FILE_SHA256: ${{ inputs.expected_sha256_file_sha256 }}
+          EXPECTED_BUILD_INFO_SHA256: ${{ inputs.expected_build_info_sha256 }}
+          CONFIRM_REPOSITORY: ${{ inputs.confirm_repository }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          APPROVAL_RECORD: ${{ inputs.approval_record }}
+        run: node scripts/nk-release.mjs preflight
+
+  publish:
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Publish locked release by ID (re-verify artifact/main before writes; no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
+          VERIFY_RUN_ATTEMPT: ${{ inputs.verify_run_attempt }}
+          EXPECTED_DIST_SHA256: ${{ inputs.expected_dist_sha256 }}
+          EXPECTED_SHA256_FILE_SHA256: ${{ inputs.expected_sha256_file_sha256 }}
+          EXPECTED_BUILD_INFO_SHA256: ${{ inputs.expected_build_info_sha256 }}
+          CONFIRM_REPOSITORY: ${{ inputs.confirm_repository }}
+          CONFIRM_TAG: ${{ inputs.confirm_tag }}
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+          APPROVAL_RECORD: ${{ inputs.approval_record }}
+          LOCKED_TARGET_REPOSITORY: ${{ needs.preflight.outputs.target_repository }}
+          LOCKED_MAIN_SHA: ${{ needs.preflight.outputs.main_sha }}
+          LOCKED_TAG: ${{ needs.preflight.outputs.tag }}
+          LOCKED_PACKAGE_NAME: ${{ needs.preflight.outputs.package_name }}
+          LOCKED_VERSION: ${{ needs.preflight.outputs.version }}
+          LOCKED_RELEASE_TITLE: ${{ needs.preflight.outputs.release_title }}
+          LOCKED_VERIFY_WORKFLOW_ID: ${{ needs.preflight.outputs.verify_workflow_id }}
+          LOCKED_VERIFY_WORKFLOW_PATH: ${{ needs.preflight.outputs.verify_workflow_path }}
+          LOCKED_VERIFY_WORKFLOW_BLOB_SHA: ${{ needs.preflight.outputs.verify_workflow_blob_sha }}
+          LOCKED_VERIFY_WORKFLOW_SHA256: ${{ needs.preflight.outputs.verify_workflow_sha256 }}
+          LOCKED_VERIFY_RUN_ID: ${{ needs.preflight.outputs.verify_run_id }}
+          LOCKED_VERIFY_RUN_ATTEMPT: ${{ needs.preflight.outputs.verify_run_attempt }}
+          LOCKED_VERIFY_RUN_URL: ${{ needs.preflight.outputs.verify_run_url }}
+          LOCKED_VERIFY_ARTIFACT_ID: ${{ needs.preflight.outputs.verify_artifact_id }}
+          LOCKED_VERIFY_ARTIFACT_NAME: ${{ needs.preflight.outputs.verify_artifact_name }}
+          LOCKED_VERIFY_ARTIFACT_OUTER_DIGEST: ${{ needs.preflight.outputs.verify_artifact_outer_digest }}
+          LOCKED_VERIFY_ARTIFACT_SIZE: ${{ needs.preflight.outputs.verify_artifact_size }}
+          LOCKED_EXPECTED_DIST_SHA256: ${{ needs.preflight.outputs.expected_dist_sha256 }}
+          LOCKED_EXPECTED_SHA256_FILE_SHA256: ${{ needs.preflight.outputs.expected_sha256_file_sha256 }}
+          LOCKED_EXPECTED_BUILD_INFO_SHA256: ${{ needs.preflight.outputs.expected_build_info_sha256 }}
+          LOCKED_NOTES_PATH: ${{ needs.preflight.outputs.notes_path }}
+          LOCKED_NOTES_BLOB_SHA: ${{ needs.preflight.outputs.notes_blob_sha }}
+          LOCKED_NOTES_SHA256: ${{ needs.preflight.outputs.notes_sha256 }}
+          LOCKED_LICENSE_SHA256: ${{ needs.preflight.outputs.license_sha256 }}
+          LOCKED_THIRD_PARTY_NOTICES_SHA256: ${{ needs.preflight.outputs.third_party_notices_sha256 }}
+          LOCKED_DIST_FILE_COUNT: ${{ needs.preflight.outputs.dist_file_count }}
+          LOCKED_DIST_MANIFEST_SHA256: ${{ needs.preflight.outputs.dist_manifest_sha256 }}
+          LOCKED_APPROVAL_RECORD: ${{ needs.preflight.outputs.approval_record }}
+          LOCKED_TARGET_COMMITISH: ${{ needs.preflight.outputs.target_commitish }}
+        run: node scripts/nk-release.mjs publish

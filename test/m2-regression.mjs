@@ -8,7 +8,9 @@
  *   node test/m2-regression.mjs --mock-only # 只自检本地模拟服务协议（无需浏览器）
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
- * 页面脚本层与 Chrome DNS 层双重拦截外部网络，不接触真实内核、订阅、日志、凭据或更新源。
+ * 页面脚本层与 Chrome DNS 层双重拦截外部网络，不接触真实内核、订阅、日志、凭据或更新源。 *
+ * 面板更新查询：默认按禁查（VITE_NODEKEEP_UPDATE 未设为 nodekeep）断言严格零查询；
+ * 对启用构建（--dist 指向 VITE_NODEKEEP_UPDATE=nodekeep 的产物）运行时，须以同样的环境变量启动本脚本。
  */
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
@@ -37,6 +39,8 @@ import {
   encodeSelectOutboundRequest,
 } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
+
+const UPDATE_ENABLED = process.env.VITE_NODEKEEP_UPDATE === 'nodekeep'
 
 const { values } = parseArgs({
   options: {
@@ -231,7 +235,7 @@ const createClashMock = async ({
 
 // ---------- 隔离浏览器与页面脚本（保持外部网络拦截） ----------
 const EXTERNAL_UPDATE_URLS = {
-  'https://api.github.com/repos/Zephyruso/zashboard/releases/latest': () => ({
+  'https://api.github.com/repos/suming1992/nodekeep/releases/latest': () => ({
     tag_name: `v${APP_VERSION}`,
   }),
   'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest': () => ({
@@ -1725,14 +1729,16 @@ const runClashPathScenarios = async ({ appUrl, browser }) => {
       const requestsBeforeReload = mock.state.requests.length
       const beforeReload = await checkPage(page)
       check(
-        `${variant.name}：刷新前仅 Mihomo 可命中本地模拟的面板更新查询`,
-        beforeReload.length <= 1 &&
+        UPDATE_ENABLED
+          ? `${variant.name}：刷新前仅 Mihomo 可命中本地模拟的面板更新查询`
+          : `${variant.name}：禁查时刷新前面板更新查询严格为零`,
+        (UPDATE_ENABLED ? beforeReload.length <= 1 : beforeReload.length === 0) &&
           beforeReload.every(
             (item) =>
               variant.version.meta === true &&
               item.kind === 'fetch' &&
               item.method === 'GET' &&
-              item.url === 'https://api.github.com/repos/Zephyruso/zashboard/releases/latest',
+              item.url === 'https://api.github.com/repos/suming1992/nodekeep/releases/latest',
           ),
         describeExternal(beforeReload),
       )

@@ -133,7 +133,6 @@ const en = {
   expire: 'Expires',
   noExpire: 'No expiry',
   updated: 'Updated',
-  upgradeDashboard: 'Upgrade dashboard',
   reloadConfigs: 'Reload configs',
   updateConfigs: 'Update configs',
   updateConfigsSuccess: 'Configs updated successfully',
@@ -190,7 +189,7 @@ const en = {
     'The styles below are injected into the page as-is. Invalid rules may break the layout.',
   unavailableProxy: 'Hide unavailable proxies',
   protocolTips:
-    'You are trying to connect to an HTTP backend, but zashboard is provided via HTTPS. This may cause connection errors. Please allow insecure content in your browser settings or use the HTTP version of zashboard.',
+    'You are trying to connect to an HTTP backend, but NodeKeep is provided via HTTPS. This may cause connection errors. Please allow insecure content in your browser settings or use the HTTP version of NodeKeep.',
   global: 'Global',
   direct: 'Direct',
   lowLatencyDesc: 'Yellow threshold',
@@ -202,7 +201,14 @@ const en = {
   restartCoreConfirm:
     'Restart the core now? The proxy service will be briefly interrupted and existing connections will be dropped.',
   checkCoreUpgrade: 'Check for core upgrades',
-  autoUpgradeDashboard: 'Auto-upgrade dashboard',
+  autoUpgradeDashboard: 'Dashboard updates',
+  dashboardManualUpdateOnly:
+    'Checks NodeKeep Releases only and never upgrades automatically. Download the release archive manually and replace the static files (target Releases URL applies once the repository migration is live).',
+  dashboardUpdateCheckDisabled:
+    'Update checks are disabled by default and the UI never triggers core dashboard upgrades. Download the NodeKeep release archive manually and replace the static files (target Releases URL applies once the repository migration is live).',
+  dashboardMihomoExternalUiUrlNote:
+    'Mihomo note: core-fetched UI packages are controlled by external-ui-url in your core config; this UI does not modify it.',
+  viewReleases: 'Releases',
   autoUpgradeCore: 'Auto-upgrade core',
   secondaryPath: 'Secondary path',
   secondaryPathTip: 'If present, start with "/", otherwise leave empty.',
@@ -275,7 +281,7 @@ const en = {
 
   independentLatencyTest: 'Independent latency test',
   independentLatencyTestTip:
-    "When enabled, the latency test will use URLs specified in the configuration file instead of zashboard's URL settings. Latency will be displayed independently based on the URLs set in policy groups.",
+    "When enabled, the latency test will use URLs specified in the configuration file instead of NodeKeep's URL settings. Latency will be displayed independently based on the URLs set in policy groups.",
   search: 'Search',
   searchVisibleColumns: 'Search displayed columns',
   searchHiddenColumns: 'Search hidden columns too',
@@ -362,7 +368,7 @@ const en = {
   flushSmartWeights: 'Clear smart weights',
   IPInfoAPI: 'IP info API',
   IPInfoAPITip:
-    "This API is used for IP geolocation lookups in connection details and zashboard's DNS query feature. IP Check and Earth use their own API selections.",
+    "This API is used for IP geolocation lookups in connection details and NodeKeep's DNS query feature. IP Check and Earth use their own API selections.",
   general: 'General',
   groupProxiesByProvider: 'Group proxies by provider',
   useSmartGroupSort: 'Sort smart groups by usage frequency',
@@ -370,7 +376,7 @@ const en = {
   autoDisconnectIdleUDP: 'Auto-disconnect idle UDP connections',
   autoDisconnectIdleUDPTime: 'UDP idle time',
   autoDisconnectIdleUDPTip:
-    "When enabled, opening zashboard will close UDP connections that have been idle longer than the configured time. This can help with UDP connections that don't disconnect automatically.",
+    "When enabled, opening NodeKeep will close UDP connections that have been idle longer than the configured time. This can help with UDP connections that don't disconnect automatically.",
   connectionTopology: 'Connection topology',
   applyConnectionFilter: 'Apply connection filters',
   topologyPause: 'Pause topology updates',
@@ -392,7 +398,7 @@ const en = {
   importFailed: 'Import failed, please check the URL {url}',
   autoImportFromUrl: 'Auto-import settings from URL',
   autoImportFromUrlTip:
-    'When enabled, settings will be automatically imported from the URL each time zashboard is opened. If the hash differs from the last imported one, settings will be re-imported and the page will be refreshed.',
+    'When enabled, settings will be automatically imported from the URL each time NodeKeep is opened. If the hash differs from the last imported one, settings will be re-imported and the page will be refreshed.',
   getting: 'Getting...',
   mmdbSizeTip: 'If you are using MMDB-format GEO files, this number will be 0.',
   displayFinalOutbound: 'Show final outbound node',
