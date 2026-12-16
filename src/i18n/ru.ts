@@ -1,9 +1,7 @@
 import type { LANG_MESSAGE } from './en'
 
 const ru: LANG_MESSAGE = {
-  brandName: 'NodeKeep',
   brandLocalName: '',
-  brandTagline: 'Multi-Core Proxy Dashboard',
   setup: 'Настройка',
   overview: 'Обзор',
   proxies: 'Прокси',

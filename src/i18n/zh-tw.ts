@@ -1,9 +1,7 @@
 import type { LANG_MESSAGE } from './en'
 
 const zhTW: LANG_MESSAGE = {
-  brandName: 'NodeKeep',
   brandLocalName: '節點管家',
-  brandTagline: 'Multi-Core Proxy Dashboard',
   setup: '配置',
   overview: '概覽',
   proxies: '代理',

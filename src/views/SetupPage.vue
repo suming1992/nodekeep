@@ -15,24 +15,33 @@
       <div class="border-base-content/10 mb-1 flex items-center gap-3 border-b pb-3">
         <img
           :src="brandIconUrl"
-          alt="NodeKeep"
+          :alt="BRAND.name"
           class="h-10 w-10 shrink-0 rounded-xl"
         />
         <div class="min-w-0">
           <div class="flex items-baseline gap-2">
             <span class="text-base leading-tight font-semibold tracking-tight">
-              {{ $t('brandName') }}
+              {{ BRAND.name }}
             </span>
             <span
-              v-if="$t('brandLocalName')"
+              v-if="localizedBrandName"
               class="text-base-content/70 text-xs font-medium"
             >
-              {{ $t('brandLocalName') }}
+              {{ localizedBrandName }}
             </span>
           </div>
-          <p class="text-base-content/60 truncate text-xs">
-            {{ $t('brandTagline') }}
-          </p>
+          <div class="text-base-content/60 flex flex-wrap items-center gap-x-1.5 text-xs">
+            <span>{{ BRAND.tagline }}</span>
+            <span aria-hidden="true">·</span>
+            <a
+              :href="BRAND.homepage"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="hover:text-base-content underline-offset-2 transition-colors hover:underline"
+            >
+              {{ homepageHost }}
+            </a>
+          </div>
         </div>
       </div>
 
@@ -88,20 +97,30 @@ import DashboardSettings from '@/components/common/DashboardSettings.vue'
 import ReachabilityIndicator from '@/components/common/ReachabilityIndicator.vue'
 import BackendForm from '@/components/settings/backend/BackendForm.vue'
 import LanguageSelect from '@/components/settings/general/LanguageSelect.vue'
-import { ROUTE_NAME } from '@/constant'
-import { syncSettingsFromCore } from '@/helper/auto-import-settings'
 import { useBackendReachability } from '@/composables/use-backend-reachability'
+import { BRAND } from '@/config/brand'
+import { LANG, ROUTE_NAME } from '@/constant'
+import { syncSettingsFromCore } from '@/helper/auto-import-settings'
 import { describeProbeFailure } from '@/helper/connectivity'
 import { showNotification } from '@/helper/notification'
 import { getBackendFromUrl, getBackendProbeUrl, getOriginBackend } from '@/helper/utils'
 import router from '@/router'
+import { language } from '@/store/settings'
 import { addBackend, backendList, openBackendManager } from '@/store/setup'
 import type { Backend, BackendType } from '@/types'
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 
 type SetupForm = Omit<Backend, 'uuid'>
 
+const { t } = useI18n()
 const brandIconUrl = `${import.meta.env.BASE_URL}icon.svg`
+const homepageHost = new URL(BRAND.homepage).host
+const localizedBrandName = computed(() => {
+  if (language.value === LANG.ZH_CN) return BRAND.nameZh
+  if (language.value === LANG.ZH_TW) return t('brandLocalName')
+  return ''
+})
 
 const defaultForm: SetupForm = {
   type: 'clash' as BackendType,

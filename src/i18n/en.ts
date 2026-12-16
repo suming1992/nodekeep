@@ -1,7 +1,5 @@
 const en = {
-  brandName: 'NodeKeep',
   brandLocalName: '',
-  brandTagline: 'Multi-Core Proxy Dashboard',
   setup: 'Setup',
   overview: 'Overview',
   proxies: 'Proxies',
