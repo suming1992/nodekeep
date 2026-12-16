@@ -202,7 +202,10 @@ const en = {
   restartCoreConfirm:
     'Restart the core now? The proxy service will be briefly interrupted and existing connections will be dropped.',
   checkCoreUpgrade: 'Check for core upgrades',
-  autoUpgradeDashboard: 'Auto-upgrade dashboard',
+  autoUpgradeDashboard: 'Dashboard updates',
+  dashboardManualUpdateOnly: 'Checks own releases only; manual update required',
+  dashboardUpdateCheckDisabled: 'Update checks disabled by default; update manually via Releases',
+  viewReleases: 'Releases',
   autoUpgradeCore: 'Auto-upgrade core',
   secondaryPath: 'Secondary path',
   secondaryPathTip: 'If present, start with "/", otherwise leave empty.',

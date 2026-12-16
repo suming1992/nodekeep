@@ -204,7 +204,11 @@ const ru: LANG_MESSAGE = {
   restartCoreConfirm:
     'Перезапустить ядро сейчас? Работа прокси ненадолго прервётся, существующие соединения будут разорваны.',
   checkCoreUpgrade: 'Проверить доступность обновления ядра',
-  autoUpgradeDashboard: 'Автоматически обновлять панель до новой версии',
+  autoUpgradeDashboard: 'Обновления панели',
+  dashboardManualUpdateOnly: 'Проверка только собственных релизов; обновление вручную',
+  dashboardUpdateCheckDisabled:
+    'Проверка обновлений отключена по умолчанию; обновляйте вручную через Releases',
+  viewReleases: 'Релизы',
   autoUpgradeCore: 'Автоматически обновлять ядро до новой версии',
   secondaryPath: 'Дополнительный путь',
   secondaryPathTip: 'Если присутствует, начните с "/", в противном случае оставьте пустым.',
