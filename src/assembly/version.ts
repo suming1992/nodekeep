@@ -6,15 +6,15 @@ import { UPDATE } from '@/config/brand'
 import { MIHOMO, MIHOMO_CHANNEL } from '@/constant'
 import { fetchWithLocalCache } from '@/helper/cache'
 import {
+  rejectDashboardUpgrade,
   resolveKernelUIUpgrade,
   resolvePanelUpdateUrl,
   runPanelUpdateCheck,
-  shouldAutoUpgradeKernelUI,
   type PanelUpdateReason,
 } from '@/helper/panel-update'
 import { fetchPanelUpdateWithCache } from '@/helper/panel-update-cache'
 import { getRequestErrorMessage } from '@/helper/request-error'
-import { autoUpgradeCore, autoUpgradeDashboard, checkUpgradeCore } from '@/store/settings'
+import { autoUpgradeCore, checkUpgradeCore } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import type { Backend } from '@/types'
 import { computed, nextTick, ref } from 'vue'
@@ -29,8 +29,8 @@ export const isCoreUpdateAvailable = ref(false)
 export const isUIUpdateAvailable = ref(false)
 // 面板更新检查的结论理由码（供界面选择文案）；undefined 表示尚未检查
 export const panelUpdateReason = ref<PanelUpdateReason>()
-// 内核侧 UI 下载（Mihomo /upgrade/ui）状态：与面板自身更新分离，目标不可确认时只能手动
-export const kernelUIUpgrade = computed(() => resolveKernelUIUpgrade(can('dashboardUpgrade')))
+// 内核侧 UI 下载（Mihomo /upgrade/ui）状态：与面板自身更新分离；目标不可确认，恒为 blocked / unsupported
+export const kernelUIUpgrade = computed(() => resolveKernelUIUpgrade(can('dashboardUpdateCheck')))
 export const zashboardVersion = ref(__APP_VERSION__)
 
 export type BackendProbe = {
@@ -96,10 +96,8 @@ export const upgradeCore = async (channel: 'release' | 'alpha' | 'auto') => {
   await driver().system.upgradeCore(channel)
 }
 
-export const upgradeUI = async () => {
-  if (!can('dashboardUpgrade')) throw new Error('unsupported')
-  await driver().system.upgradeUI()
-}
+// 面板升级（/upgrade/ui）在前端一律拒绝：不调用驱动、不发请求、不返回成功
+export const upgradeUI = (): Promise<never> => rejectDashboardUpgrade()
 
 const probeBackendVersion = async (backend: Backend) => {
   const startAt = Date.now()
@@ -205,16 +203,12 @@ export const checkUIUpdate = async () => {
   const result = await runPanelUpdateCheck({
     config: UPDATE,
     localVersion: zashboardVersion.value,
-    isActive: () => current() && can('dashboardUpgrade'),
+    isActive: () => current() && can('dashboardUpdateCheck'),
     fetchRelease: fetchPanelUpdateWithCache,
   })
 
   if (!current()) return
   panelUpdateReason.value = result.reason
   isUIUpdateAvailable.value = result.available
-
-  // 内核下载目标（external-ui-url）不可确认时绝不自动调用 /upgrade/ui
-  if (shouldAutoUpgradeKernelUI(result, autoUpgradeDashboard.value, kernelUIUpgrade.value)) {
-    upgradeUI().catch(() => {})
-  }
+  // 只提示，不升级：旧的 autoUpgradeDashboard（config/auto-upgrade）偏好保留在存储中但不再被读取
 }

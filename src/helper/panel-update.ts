@@ -6,7 +6,8 @@
 //    启用时只查自有 Release，任何不确定（不可达、非 2xx、响应非法、tag 不能按 SemVer 比较、
 //    assets 中没有 dist.zip、不比本地新）一律不提示，绝不回退上游。
 // 2) 内核侧 UI 下载：Mihomo 的 /upgrade/ui 从内核配置的 external-ui-url 下载，面板无法读取或确认该目标，
-//    因此永远不自动调用，只暴露“需手动”状态与理由码；sing-box / dae / 未知内核判定为不可用。
+//    因此前端一律不发起 /upgrade/ui 写入（API 函数、驾驶层、能力判定、调用入口四层都拒绝），
+//    只暴露 'blocked' 状态与理由码；sing-box / dae / 未知内核判定为 'unsupported'。
 import { UPDATE, type UpdateSource } from '../config/brand.ts'
 import { isConfirmedNewerRelease, parseVersion } from './version-compare.ts'
 
@@ -101,24 +102,33 @@ export const runPanelUpdateCheck = async ({
 }
 
 // ---------- 内核侧 UI 下载（Mihomo /upgrade/ui） ----------
-// 'auto' 仅在能确认内核下载目标时才可能出现；当前面板无从确认 external-ui-url，因此不会返回 'auto'。
-export type KernelUIUpgradeMode = 'unsupported' | 'manual' | 'auto'
+// 面板无从确认内核 external-ui-url，因此任何内核上都不发起 /upgrade/ui；只有理由码不同。
+export type KernelUIUpgradeMode = 'unsupported' | 'blocked'
 export type KernelUIUpgradeReason =
   | 'core-unsupported' // sing-box（Clash API 与原生 gRPC-Web）、dae、未知内核
-  | 'kernel-target-unverified' // Mihomo：下载目标由内核 external-ui-url 决定，面板无法确认
+  | 'kernel-target-unverified' // Mihomo / Honk 显示全部：下载目标由内核 external-ui-url 决定，面板无法确认
 
 export interface KernelUIUpgradeStatus {
   mode: KernelUIUpgradeMode
   reason: KernelUIUpgradeReason
 }
 
-export const resolveKernelUIUpgrade = (dashboardUpgradeCapable: boolean): KernelUIUpgradeStatus =>
-  dashboardUpgradeCapable
-    ? { mode: 'manual', reason: 'kernel-target-unverified' }
+export const resolveKernelUIUpgrade = (kernelHasUIEndpoint: boolean): KernelUIUpgradeStatus =>
+  kernelHasUIEndpoint
+    ? { mode: 'blocked', reason: 'kernel-target-unverified' }
     : { mode: 'unsupported', reason: 'core-unsupported' }
 
-export const shouldAutoUpgradeKernelUI = (
-  result: PanelUpdateResult,
-  autoUpgrade: boolean,
-  kernel: KernelUIUpgradeStatus,
-) => result.available && autoUpgrade && kernel.mode === 'auto'
+export const DASHBOARD_UPGRADE_BLOCKED_MESSAGE =
+  'Dashboard upgrade via /upgrade/ui is disabled: the kernel external-ui-url cannot be verified. Download dist.zip from the NodeKeep releases page manually.'
+
+export class DashboardUpgradeBlockedError extends Error {
+  readonly reason = 'kernel-target-unverified'
+  constructor() {
+    super(DASHBOARD_UPGRADE_BLOCKED_MESSAGE)
+    this.name = 'DashboardUpgradeBlockedError'
+  }
+}
+
+// 所有 /upgrade/ui 入口统一调用：不发请求，立即拒绝
+export const rejectDashboardUpgrade = (): Promise<never> =>
+  Promise.reject(new DashboardUpgradeBlockedError())

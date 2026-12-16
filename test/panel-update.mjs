@@ -4,11 +4,11 @@
 // 覆盖：
 // 1) 更新源禁用：零请求、零 IndexedDB 打开、不提示；
 // 2) 启用时只查自有 Release：不可达 / 非 2xx / 非法 JSON / tag 不可解析 / 无 dist.zip / 不更新 → 不提示，绝不回退上游；
-// 3) Mihomo：下载目标不可确认 → 只给 manual 状态与理由码，绝不自动 /upgrade/ui；
+// 3) 面板 /upgrade/ui：内核 external-ui-url 无法核实 → 能力、API 函数、驱动、调用入口四层一律拒绝，零写入；
 // 4) sing-box（Clash API 与原生 gRPC-Web）：能力不可用，零请求；
 // 5) 兼容：真实 panel-update-cache.ts 按 [url, version] 隔离，上游旧条目与旧 localStorage 缓存不会被误判为新版本。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -21,7 +21,8 @@ const {
   evaluatePanelRelease,
   runPanelUpdateCheck,
   resolveKernelUIUpgrade,
-  shouldAutoUpgradeKernelUI,
+  rejectDashboardUpgrade,
+  DashboardUpgradeBlockedError,
 } = await load('helper/panel-update.ts')
 const { UPDATE, BRAND } = await load('config/brand.ts')
 
@@ -327,10 +328,10 @@ await check('查询后能力被撤销 → 不提示', async () => {
 })
 
 // ---------- 4) Mihomo 与 sing-box ----------
-section = '内核侧 UI 下载'
-await check('Mihomo（能力可用）：manual + kernel-target-unverified', () =>
+section = '面板 /upgrade/ui 阻断'
+await check('Mihomo / Honk 显示全部：blocked + kernel-target-unverified', () =>
   assert.deepEqual(resolveKernelUIUpgrade(true), {
-    mode: 'manual',
+    mode: 'blocked',
     reason: 'kernel-target-unverified',
   }),
 )
@@ -340,31 +341,78 @@ await check('sing-box / dae / 未知：unsupported + core-unsupported', () =>
     reason: 'core-unsupported',
   }),
 )
-for (const capable of [true, false]) {
-  for (const auto of [true, false]) {
-    await check(
-      `shouldAutoUpgradeKernelUI(available, auto=${auto}, capable=${capable}) === false`,
-      () =>
-        assert.equal(
-          shouldAutoUpgradeKernelUI(
-            { reason: 'available', available: true, url: OWN },
-            auto,
-            resolveKernelUIUpgrade(capable),
-          ),
-          false,
-        ),
-    )
-  }
-}
-await check('源码：checkUIUpdate 中 upgradeUI 只经 shouldAutoUpgradeKernelUI 调用', () => {
-  const v = src('assembly/version.ts')
-  const body = v.slice(v.indexOf('export const checkUIUpdate'))
-  assert.equal(body.match(/upgradeUI\(\)/g)?.length, 1)
+await check('rejectDashboardUpgrade：立即拒绝、零 fetch、错误类型与理由码明确', async () => {
+  resetFetch(() => ok({}))
+  await assert.rejects(rejectDashboardUpgrade(), (e) => {
+    assert.ok(e instanceof DashboardUpgradeBlockedError)
+    assert.equal(e.reason, 'kernel-target-unverified')
+    assert.match(e.message, /external-ui-url/)
+    return true
+  })
+  assert.equal(fetchLog.length, 0)
+})
+
+// 源码级：src 里不得再有任何 /upgrade/ui 请求字面量（注释除外），也不得有调用驱动 upgradeUI 的入口
+const walk = (dir) =>
+  readdirSync(join(repo, dir), { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? walk(join(dir, d.name)) : [join(dir, d.name)],
+  )
+const srcFiles = walk('src').filter((f) => /\.(ts|vue)$/.test(f))
+const stripComments = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+await check('源码：src 中无 /upgrade/ui 请求字面量', () => {
+  const hits = srcFiles.filter((f) =>
+    /['"`]\/upgrade\/ui/.test(stripComments(readFileSync(join(repo, f), 'utf8'))),
+  )
+  assert.deepEqual(hits, [])
+})
+await check('源码：upgradeUIAPI 不调用 axios，直接 rejectDashboardUpgrade', () => {
+  const api = src('api/clash.ts')
   assert.match(
-    body,
-    /if \(shouldAutoUpgradeKernelUI\(result, autoUpgradeDashboard\.value, kernelUIUpgrade\.value\)\) \{\n\s+upgradeUI\(\)/,
+    api,
+    /export const upgradeUIAPI = \(\): Promise<never> => rejectDashboardUpgrade\(\)/,
   )
 })
+await check('源码：Clash 驱动 upgradeUI 只转到恒拒绝的 upgradeUIAPI', () =>
+  assert.match(src('assembly/driver/clash.ts'), /upgradeUI: \(\) => upgradeUIAPI\(\),/),
+)
+await check('源码：version.ts upgradeUI 恒拒绝，且 src 中无 system.upgradeUI() 调用', () => {
+  assert.match(
+    src('assembly/version.ts'),
+    /export const upgradeUI = \(\): Promise<never> => rejectDashboardUpgrade\(\)/,
+  )
+  const hits = srcFiles.filter((f) =>
+    /system\.upgradeUI\(/.test(stripComments(readFileSync(join(repo, f), 'utf8'))),
+  )
+  assert.deepEqual(hits, [])
+})
+await check('源码：checkUIUpdate 不调用 upgradeUI、不读旧 autoUpgradeDashboard 偏好', () => {
+  const v = src('assembly/version.ts')
+  const body = v.slice(v.indexOf('export const checkUIUpdate'))
+  assert.doesNotMatch(body, /upgradeUI\s*\(/)
+  assert.doesNotMatch(body, /autoUpgradeDashboard\.value/)
+  assert.doesNotMatch(v, /import \{[^}]*autoUpgradeDashboard[^}]*\} from '@\/store\/settings'/)
+})
+await check(
+  '源码：Clash API 能力 dashboardUpgrade 恒 false；版本查询改用 dashboardUpdateCheck',
+  () => {
+    const b = src('assembly/backend.ts')
+    assert.match(b, /\n\s+dashboardUpgrade: false,\n/)
+    assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
+    assert.equal(b.match(/dashboardUpgrade:/g)?.length, 1)
+  },
+)
+await check(
+  '源码：无后台定时检查（checkUIUpdate 只在 HomePage 启动时调用一次，无 setInterval）',
+  () => {
+    const callers = srcFiles.filter((f) =>
+      /checkUIUpdate\(/.test(readFileSync(join(repo, f), 'utf8')),
+    )
+    assert.deepEqual(callers.map((f) => f.replace(/\\/g, '/')).sort(), ['src/views/HomePage.vue'])
+    const home = src('views/HomePage.vue')
+    assert.equal(home.match(/checkUIUpdate\(/g)?.length, 1)
+    assert.doesNotMatch(home, /setInterval\([^)]*checkUIUpdate/)
+  },
+)
 
 section = 'sing-box 能力不可用·零请求'
 await check('sing-box（能力不可用）+ 启用源：零请求、不提示', async () => {
@@ -378,15 +426,15 @@ await check('sing-box（能力不可用）+ 启用源：零请求、不提示', 
   assert.deepEqual(r, { reason: 'capability-unavailable', available: false })
   assert.equal(fetches, 0)
 })
-await check('源码：原生 sing-box 能力表无 dashboardUpgrade', () => {
+await check('源码：原生 sing-box 与 dae 能力表无 dashboardUpgrade / dashboardUpdateCheck', () => {
   const b = src('assembly/backend.ts')
-  const caps = b.slice(b.indexOf('const singboxCaps'), b.indexOf('const soft'))
-  assert.doesNotMatch(caps, /dashboardUpgrade/)
+  const caps = b.slice(b.indexOf('const daeCaps'), b.indexOf('const soft'))
+  assert.doesNotMatch(caps, /dashboardUp/)
 })
-await check('源码：Clash API 下 dashboardUpgrade 仅 Mihomo / fork 覆盖，不含 sing-box', () => {
+await check('源码：Clash API 下面板版本查询仅 Mihomo / fork 覆盖，不含 sing-box', () => {
   const b = src('assembly/backend.ts')
   assert.match(b, /const mihomoOrForkCore = mihomo \|\| isForkCoreOverride\.value/)
-  assert.match(b, /dashboardUpgrade: mihomoOrForkCore,/)
+  assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
   assert.match(b, /const isNonMihomoCore = computed\(\n\s+\(\) => core\.value === Core\.Honk/)
 })
 await check('源码：sing-box / dae 驱动的 upgradeUI 为 unsupported', () => {

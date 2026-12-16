@@ -1,4 +1,5 @@
 import type { ProbeResult } from '@/helper/connectivity'
+import { rejectDashboardUpgrade } from '@/helper/panel-update'
 import { getUrlFromBackend } from '@/helper/utils'
 import { activeBackend } from '@/store/setup'
 import type {
@@ -334,9 +335,8 @@ export const restartCoreAPI = () => {
   return axios.post('/restart')
 }
 
-export const upgradeUIAPI = () => {
-  return axios.post('/upgrade/ui')
-}
+// 面板升级（/upgrade/ui）已在前端阻断：内核 external-ui-url 无法核实，直接调用也不发请求、立即拒绝
+export const upgradeUIAPI = (): Promise<never> => rejectDashboardUpgrade()
 
 export const getStorageAPI = () => {
   return axios.get<Record<string, unknown>>(`/storage/zashboard`)
