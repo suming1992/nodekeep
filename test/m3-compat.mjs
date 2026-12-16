@@ -178,11 +178,17 @@ async function until(page, expression) {
 async function checkUpdate(page, mode) {
   await page.evaluate("location.hash='#/settings?section=generalSettings'")
   const upgrade = `document.querySelector('[id$=".upgradeDashboard"] button')`
-  // 品牌链接由 A 决定，这里同时接受上游与 nodekeep 链接
-  const brandLink = 'a[href$="/Zephyruso/zashboard"], a[href*="nodekeep"]'
-  await until(page, `!!${upgrade} && !!document.querySelector('.indicator :is(${brandLink})')`)
+  // 品牌链接必须精确指向 NodeKeep 目标仓库（同步原 M3 设置链接断言，不削弱覆盖，不接受上游链接）
+  const repoLink = `a[href="https://github.com/${BRAND.repo}"]`
+  await until(page, `!!${upgrade} && !!document.querySelector('.indicator ${repoLink}')`)
   const indicator = await page.evaluate(
-    `!!document.querySelector('.indicator:has(:is(${brandLink})) .indicator-item')`,
+    `!!document.querySelector('.indicator:has(${repoLink}) .indicator-item')`,
+  )
+  assert.equal(
+    await page.evaluate(
+      `document.querySelectorAll('.indicator a[href*="Zephyruso/zashboard"]').length`,
+    ),
+    0,
   )
   const available = updateEnabled && ['new', 'auto', 'cached', 'manual'].includes(mode)
   assert.equal(indicator, available)

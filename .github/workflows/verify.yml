@@ -43,10 +43,8 @@ jobs:
           test -f dist/THIRD_PARTY_NOTICES.md
           cmp public/THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
           sha256sum LICENSE dist/LICENSE
-      - name: Test panel update version comparison
-        run: node test/version-compare.mjs
-      - name: Test panel update cache ordering
-        run: node test/cache-order.mjs
+      - name: Test NodeKeep brand, panel update safety, version comparison and cache ordering
+        run: pnpm run test:unit
       - name: Test the built dashboard against local mock servers
         run: |
           set -euo pipefail
@@ -57,6 +55,8 @@ jobs:
           node test/m2-regression.mjs --dist --mobile
           node test/m3-regression.mjs --dist
           node test/m3-regression.mjs --dist --mobile
+          node test/m3-compat.mjs --dist dist --update disabled
+          node test/m3-compat.mjs --update nodekeep
       - name: Package NodeKeep dist artifact
         run: |
           set -euo pipefail

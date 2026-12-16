@@ -39,8 +39,10 @@ Configure the Clash API (`external-controller` and `secret`), serve `dist/` or s
 
 ## Updates
 
-- The in-app panel update check is being switched to NodeKeep's own release source with source-isolation protection: only a confirmed newer stable NodeKeep release may prompt or auto-upgrade. Legacy/upstream zashboard sources, remote prereleases, older/equal tags and unparsable tags must not trigger automatic upgrades (details and compatibility notes: [docs/migration-plan.md](docs/migration-plan.md)).
-- To update manually, download `dist.zip` from this repository's Releases, verify its SHA-256, and replace/serve the extracted `dist/` (or point your core's `external-ui-url` at the release asset). Release filenames remain `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`.
+- **Update checks are disabled by default in this build** (`UPDATE.source = 'disabled'`; `VITE_NODEKEEP_UPDATE` unset). NodeKeep sends no panel version/release query on startup, shows no update indicator, performs no automatic UI upgrade, and makes no `/upgrade/ui` request unless you explicitly click the manual upgrade button.
+- Optional builds may enable panel update checks with `VITE_NODEKEEP_UPDATE=nodekeep` (not enabled in the default release package). When enabled, NodeKeep queries only its own release metadata (`https://api.github.com/repos/suming1992/nodekeep/releases/latest`) and only shows an update indicator for a confirmed newer stable release that provides a `dist.zip` asset. Unreachable, non-2xx, invalid, older/equivalent, unparsable-tag or missing-asset responses never prompt and never fall back to upstream zashboard.
+- Even when an update is indicated, NodeKeep does **not** auto-upgrade or call `/upgrade/ui`. Updates are manual. The separate **Upgrade dashboard** button in Settings (Mihomo-family cores only) is an explicit kernel action that asks the core to download UI from the core's configured `external-ui-url`; the panel cannot verify that target, and sing-box/dae do not support it.
+- To update manually, download `dist.zip` from this repository's Releases, verify its SHA-256, and replace/serve the extracted `dist/` (or point your core's `external-ui-url` at the release asset). Release filenames remain `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`. Details and compatibility notes: [docs/migration-plan.md](docs/migration-plan.md).
 
 ## Migrating from zashboard 3.31.0
 

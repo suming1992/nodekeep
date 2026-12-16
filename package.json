@@ -21,6 +21,7 @@
     "test:bench": "node test/bench.mjs",
     "test:mock": "node test/mock-server.mjs",
     "test:setup": "node test/setup.mjs",
+    "test:unit": "node test/brand.mjs && node test/panel-update.mjs && node test/version-compare.mjs && node test/cache-order.mjs",
     "test:verify": "node test/verify.mjs",
     "type-check": "vue-tsc --build --force"
   },
