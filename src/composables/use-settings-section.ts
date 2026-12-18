@@ -1,12 +1,13 @@
-import { SETTINGS_MENU_KEY } from '@/constant'
+import { ROUTE_NAME, SETTINGS_MENU_KEY } from '@/constant'
 import { visibleSectionKeys } from '@/helper/settings-section'
 import { isMiddleScreen } from '@/helper/utils'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryValue } from 'vue-router'
 
 type SettingsQuery = Record<string, LocationQueryValue | LocationQueryValue[] | undefined>
 
 const enteredFromMobileIndex = ref(false)
+let enterSectionSeq = 0
 
 export const useSettingsSection = () => {
   const route = useRoute()
@@ -20,7 +21,18 @@ export const useSettingsSection = () => {
 
   const isSettingsSubPage = computed(() => isMiddleScreen.value && Boolean(sectionKey.value))
 
+  watch(
+    () => [route.name, route.query.section] as const,
+    ([name, section]) => {
+      if (name !== ROUTE_NAME.settings || !section) {
+        enterSectionSeq++
+        enteredFromMobileIndex.value = false
+      }
+    },
+  )
+
   const enterSection = async (key: SETTINGS_MENU_KEY, settingKey?: string) => {
+    const seq = ++enterSectionSeq
     const fromMobileIndex = isMiddleScreen.value && !sectionKey.value
     const query: SettingsQuery = { ...route.query, section: key }
 
@@ -34,11 +46,21 @@ export const useSettingsSection = () => {
       return
     }
 
-    await router.push({ query })
-    if (fromMobileIndex) enteredFromMobileIndex.value = true
+    const failure = await router.push({ query })
+    if (
+      !failure &&
+      seq === enterSectionSeq &&
+      fromMobileIndex &&
+      isMiddleScreen.value &&
+      route.name === ROUTE_NAME.settings &&
+      route.query.section === key
+    ) {
+      enteredFromMobileIndex.value = true
+    }
   }
 
   const exitSection = async () => {
+    enterSectionSeq++
     if (enteredFromMobileIndex.value) {
       enteredFromMobileIndex.value = false
       router.back()
