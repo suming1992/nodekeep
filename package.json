@@ -1,6 +1,6 @@
 {
   "name": "nodekeep",
-  "version": "3.32.0",
+  "version": "3.32.1",
   "description": "A Dashboard Using Clash API",
   "license": "MIT",
   "type": "module",
