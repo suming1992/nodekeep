@@ -3357,10 +3357,15 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
     })),
   })
   const native = await createSingboxMockServer({
-    connections: ids.map((id) => ({
+    connections: [
+      { id: 'idle', destination: '192.0.2.10:8443', domain: '', protocol: 'quic' },
+      { id: 'up-only', destination: '192.0.2.53:53', domain: 'dns.example', protocol: 'dns' },
+      { id: 'down-only', destination: '192.0.2.44:443', domain: '', protocol: '' },
+      { id: 'tcp', domain: 'tcp.example' },
+    ].map(({ id, ...metadata }) => ({
       ...nativeBase,
+      ...metadata,
       id,
-      domain: `${id}.example`,
       createdAt: 1577836800,
       network: id === 'tcp' ? 'tcp' : 'udp',
     })),
@@ -3432,9 +3437,17 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
         'config/check-upgrade-core': 'false',
         'config/auto-upgrade-core': 'false',
         'config/auto-disconnect-idle-udp-time': '0.05',
+        'config/connection-display-style': 'table',
       },
     })
+    const checkNetworkLabel = async (name, host, label) => {
+      const cells = await page.evaluateJson(`JSON.stringify([...document.querySelectorAll('tbody tr')]
+        .filter(row => row.innerText.includes(${JSON.stringify(host)}))
+        .flatMap(row => [...row.cells].map(cell => cell.innerText.trim())))`)
+      check(name, cells.includes(label), cells.join(' '))
+    }
     assert.ok(await waitForBodyIncludes(page, 'idle.example', 5000))
+    await checkNetworkLabel('Mihomo UDP/443 保持 Clash QUIC 展示', 'idle.example', 'HTTP | quic')
     for (let i = 0; i < 4; i++) await tick(clash)
     assertOnly(clash, [])
     check('开关默认关闭，历史连接达到测试阈值后仍保留', true)
@@ -3489,11 +3502,17 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
     await switchBackendViaUi(page, 'Idle Clash', 'Idle Native')
     await page.evaluate("location.hash = '#/connections'")
     assert.notEqual(await waitForActiveSubscriptions(native, 'SubscribeConnections', 1), null)
+    assert.ok(await waitForBodyIncludes(page, '192.0.2.10', 5000))
+    await checkNetworkLabel('原生 DNS UDP/53 带域名仍显示 UDP', 'dns.example', 'mixed | udp')
+    await checkNetworkLabel('原生 UDP/443 缺少协议标记时仍显示 UDP', '192.0.2.44', 'mixed | udp')
+    await checkNetworkLabel('原生 QUIC 由明确协议标记显示', '192.0.2.10', 'mixed | quic')
+    await checkNetworkLabel('原生 TCP/443 仍显示 TCP', 'tcp.example', 'mixed | tcp')
     await tick(native)
     assertOnly(native, [])
     check('切换后端时，两边同名连接及历史累计量不会继承空闲观察', true)
 
     await exercise(native, '原生')
+    check('带 QUIC 标记的原生连接仍按原始 UDP 执行空闲关闭', requested(native).includes('idle'))
     await tick(native)
     await tick(native)
     const opens = native.subscriptionTotal('SubscribeConnections')

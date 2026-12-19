@@ -103,11 +103,8 @@ export const toEpochMillis = (value: bigint | number | undefined) => {
   return n < 1e12 ? n * 1000 : n
 }
 
-const pbNetwork = (c: PbConnection) => {
-  const [, port] = splitHostPort(c.destination)
-
-  return (port === '443' || c.domain) && c.network === 'udp' ? 'quic' : c.network
-}
+const pbNetwork = (c: PbConnection) =>
+  c.network === 'udp' && c.protocol === 'quic' ? 'quic' : c.network
 
 const pbHostname = (c: PbConnection) => c.domain || splitHostPort(c.destination)[0]
 const sampleSeconds = Number(STATUS_INTERVAL) / 1e9
