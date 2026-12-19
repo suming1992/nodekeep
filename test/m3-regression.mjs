@@ -1121,6 +1121,51 @@ const readNativeOverview = (page) =>
     closed: connections.closedConnections.value.map((item) => item.id),
   }))`)
 
+const toggleConnectionsPause = async (page) => {
+  assert.equal(
+    await page.evaluate(`(() => {
+      const pause = document.querySelector('button.btn-sm path[d^="M15.75 5.25v13.5"], button.btn-sm path[d^="M5.25 5.653"]')?.closest('button')
+      if (!pause) return false
+      pause.click()
+      return true
+    })()`),
+    true,
+    '未找到连接暂停按钮',
+  )
+}
+
+const connectionRows = (page, host) =>
+  page.evaluateJson(`JSON.stringify([...document.querySelectorAll('tbody tr')]
+    .filter(row => row.innerText.includes(${JSON.stringify(host)}))
+    .map(row => row.innerText))`)
+
+const waitConnectionSpeed = async (page, host, speed) =>
+  (await waitFor(
+    () =>
+      page.evaluate(`(() => {
+      const row = [...document.querySelectorAll('tbody tr')]
+        .find(row => row.innerText.includes(${JSON.stringify(host)}))
+      return [...(row?.cells ?? [])].find(cell => cell.textContent.trim().endsWith('/s'))
+        ?.textContent.trim() === ${JSON.stringify(speed)}
+    })()`),
+    { timeout: 4000 },
+  )) !== null
+
+const selectConnectionTab = (page, tab) =>
+  page.evaluate(`document.querySelector('[data-value="${tab}"]').click()`)
+
+const checkProxyGroupSpeed = async (page, group, speed) => {
+  await navigate(page, '#/proxies')
+  const found = await waitFor(
+    () =>
+      page.evaluate(`document.querySelector(${JSON.stringify(`[data-group-name="${group}"]`)})
+        ?.innerText.split('\\n').includes(${JSON.stringify(speed)})`),
+    { timeout: 4000 },
+  )
+  await navigate(page, '#/connections')
+  return found !== null
+}
+
 const readNativeLogs = (page) =>
   page.evaluateJson(`import('/src/assembly/logs.ts').then((m) =>
     JSON.stringify(m.logs.value.map((item) => ({ type: item.type, payload: item.payload, seq: item.seq }))),
@@ -1184,6 +1229,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
           },
         ]),
         'setup/active-uuid': 'native-m3',
+        'config/two-columns': 'false',
         'config/auto-ip-check': 'false',
         'config/check-upgrade-core': 'false',
         'config/auto-upgrade-core': 'false',
@@ -1436,6 +1482,69 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       )
     }
 
+    mock.pushConnectionDelta('conn-1', { downlinkDelta: 102400 })
+    const initialSpeed = await waitConnectionSpeed(page, 'example.com', '102 kB/s')
+    await toggleConnectionsPause(page)
+    mock.pushConnectionDelta('conn-1', { downlinkDelta: 0, uplinkDelta: 0 })
+    await sleep(350)
+    const frozenSpeed = await waitConnectionSpeed(page, 'example.com', '102 kB/s')
+    const frozenGroup = await checkProxyGroupSpeed(page, 'Proxy', '102 kB/s')
+    const zeroSamplePushes = mock.state.pushCounts.SubscribeConnections
+    await toggleConnectionsPause(page)
+    const resumedSpeed = await waitConnectionSpeed(page, 'example.com', '0 B/s')
+    const resumedGroup = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')
+    check(
+      '原生零速 UPDATE：暂停时列表及分组保持 102400 B/s，静默恢复后同时归零',
+      initialSpeed &&
+        frozenSpeed &&
+        frozenGroup &&
+        resumedSpeed &&
+        resumedGroup &&
+        mock.state.pushCounts.SubscribeConnections === zeroSamplePushes,
+      `active=${initialSpeed}/${frozenSpeed}/${resumedSpeed} group=${frozenGroup}/${resumedGroup}`,
+    )
+
+    const pausedClose = {
+      ...mock.state.connections[1],
+      id: 'paused-close',
+      domain: 'paused-close.test',
+      downlink: 2048,
+    }
+    mock.pushConnectionNew(pausedClose)
+    const closeVisible = await waitForBodyIncludes(page, 'paused-close.test', 4000)
+    await toggleConnectionsPause(page)
+    mock.pushConnectionClosed(pausedClose.id)
+    await sleep(350)
+    const frozenClose = await bodyIncludes(page, 'paused-close.test')
+    const closeGroupFrozen = await checkProxyGroupSpeed(page, 'Proxy', '2.05 kB/s')
+    const closePushes = mock.state.pushCounts.SubscribeConnections
+    await toggleConnectionsPause(page)
+    const resumedClose = await waitForBodyExcludes(page, 'paused-close.test', 4000)
+    const closeGroupCleared = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')
+    await selectConnectionTab(page, 'allConnections')
+    const historyVisible = await waitForBodyIncludes(page, 'paused-close.test', 4000)
+    const historyBefore = await connectionRows(page, 'paused-close.test')
+    const noNewPush = mock.state.pushCounts.SubscribeConnections === closePushes
+    const batchBefore = SOURCE_MODE ? await readNativeOverview(page) : null
+    mock.pushConnectionDelta('conn-1', { downlinkDelta: 301 })
+    const nextSpeed = await waitConnectionSpeed(page, 'example.com', '301 B/s')
+    const historyAfter = await connectionRows(page, 'paused-close.test')
+    check(
+      '原生再次暂停后关闭：恢复即移出活跃、清空分组速度，后续事件仍只有一条关闭历史',
+      closeVisible !== null &&
+        frozenClose &&
+        closeGroupFrozen &&
+        resumedClose !== null &&
+        closeGroupCleared &&
+        historyVisible !== null &&
+        historyBefore.length === 1 &&
+        nextSpeed &&
+        historyAfter.length === 1 &&
+        noNewPush &&
+        (!SOURCE_MODE || batchBefore.closed.filter((id) => id === pausedClose.id).length === 1),
+    )
+    await selectConnectionTab(page, 'activeConnections')
+
     await checkCloseFailure(page, mock, 'example.com', 'conn-1')
     const closeClick = await clickConnectionClose(page, 'example.com')
     const closeRequested = await waitFor(
@@ -1479,7 +1588,14 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
     }
 
     // reset 清空活跃连接，再推新连接只显示新连接
+    await toggleConnectionsPause(page)
     mock.resetConnections()
+    mock.pushConnectionEvents([{ type: 1, id: 'conn-2', downlinkDelta: 999999 }], {
+      updateState: false,
+    })
+    await sleep(350)
+    const resetFrozen = await bodyIncludes(page, 'api.test')
+    await toggleConnectionsPause(page)
     await waitFor(async () => (await bodyIncludes(page, 'api.test')) === false, {
       timeout: 8000,
       interval: 150,
@@ -1506,11 +1622,13 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       (await bodyIncludes(page, 'api.test')) === false
     check(
       'SubscribeConnections reset 清除旧活跃连接，仅展示 reset 后新连接',
-      afterResetRendered !== null &&
+      resetFrozen &&
+        afterResetRendered !== null &&
         afterResetRule &&
         oldHostsGone &&
         (!SOURCE_MODE ||
           (afterResetState?.active.length === 0 &&
+            !afterResetState?.closed.includes('conn-2') &&
             (await readNativeOverview(page)).active.map((item) => item.id).join(',') === 'conn-3')),
       `sourceActiveAfterReset=${afterResetState?.active.length ?? 'n/a'}`,
     )
@@ -1943,7 +2061,11 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
       downlinkTotal: 42000,
       trafficAvailable: true,
     },
-    connections: makeNativeConnections('b', 'b.example', 'domain:b.example'),
+    connections: makeNativeConnections('a', 'b.example', 'domain:b.example').map((item) => ({
+      ...item,
+      chainList: ['BGroup', 'Node-A'],
+      downlink: 512,
+    })),
   })
   let page
   const methods = [
@@ -1983,6 +2105,7 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
           },
         ]),
         'setup/active-uuid': 'm3-a',
+        'config/two-columns': 'false',
         'config/auto-ip-check': 'false',
         'config/check-upgrade-core': 'false',
         'config/auto-upgrade-core': 'false',
@@ -1998,6 +2121,17 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
     await navigate(page, '#/logs', 400)
     assert.notEqual(await waitForBodyIncludes(page, 'M3-LOG-A-ONLY', 8000), null, 'A 日志未显示')
 
+    await navigate(page, '#/connections')
+    const oldConnection = {
+      ...mockA.state.connections[0],
+      id: 'a-paused-close',
+      domain: 'a-paused-close.test',
+    }
+    mockA.pushConnectionNew(oldConnection)
+    assert.notEqual(await waitForBodyIncludes(page, oldConnection.domain, 4000), null)
+    await toggleConnectionsPause(page)
+    mockA.pushConnectionClosed(oldConnection.id)
+    mockA.pushConnectionDelta('a-conn-1', { downlinkDelta: 9123 })
     await navigate(page, '#/proxies', 400)
     assert.notEqual(await waitGroupVisible(page, 'AGroup'), null, '切换前未显示 AGroup')
     await switchBackendViaUi(page, 'M3 Backend A', 'M3 Backend B')
@@ -2018,6 +2152,24 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
     await navigate(page, '#/connections', 400)
     const bConnVisible = await waitForBodyIncludes(page, 'b.example', 8000)
     const aConnGone = await waitForBodyExcludes(page, 'a.example', 6000)
+    mockA.pushConnectionDelta('a-conn-1', { downlinkDelta: 56789 })
+    const bSpeed = await waitConnectionSpeed(page, 'b.example', '512 B/s')
+    const bGroupSpeed = await checkProxyGroupSpeed(page, 'BGroup', '512 B/s')
+    await selectConnectionTab(page, 'allConnections')
+    const oldHistoryGone = (await connectionRows(page, oldConnection.domain)).length === 0
+    await selectConnectionTab(page, 'activeConnections')
+    const switchedState = SOURCE_MODE ? await readNativeOverview(page) : null
+    check(
+      '暂停中切换后端：相同连接 ID 使用 B 的速度，旧事件及历史不串入 B',
+      bSpeed &&
+        bGroupSpeed &&
+        oldHistoryGone &&
+        (!SOURCE_MODE ||
+          (switchedState.active.length === 1 &&
+            switchedState.active[0].id === 'a-conn-1' &&
+            switchedState.active[0].downloadSpeed === 512 &&
+            switchedState.closed.length === 0)),
+    )
     await navigate(page, '#/logs', 300)
     const aLogGone = await waitForBodyExcludes(page, 'M3-LOG-A-ONLY', 6000)
     mockB.pushLogs({ messages: [{ level: 4, message: 'M3-LOG-B-ONLY' }] })
@@ -2037,7 +2189,7 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
     await waitForBodyIncludes(page, 'b.example', 8000)
     const closeB = await clickConnectionClose(page, 'b.example')
     const closeBRequested = await waitFor(
-      () => mockB.state.closeRequests.some((item) => item.id === 'b-conn-1'),
+      () => mockB.state.closeRequests.some((item) => item.id === 'a-conn-1'),
       { timeout: 5000, interval: 100 },
     )
     check(
@@ -2205,6 +2357,9 @@ const runClashM3Scenario = async ({ appUrl, browser }) => {
       delayValue: 123,
     })
     mock.state.connections[0].metadata.smartBlock = 'normal'
+    for (const connection of mock.state.connections) {
+      connection.chains[0] = variant.groupName
+    }
     let page
 
     try {
@@ -2226,6 +2381,7 @@ const runClashM3Scenario = async ({ appUrl, browser }) => {
             },
           ]),
           'setup/active-uuid': `clash-m3-${variant.groupName}`,
+          'config/two-columns': 'false',
           'config/auto-ip-check': 'false',
           'config/check-upgrade-core': 'false',
           'config/auto-upgrade-core': 'false',
@@ -2382,6 +2538,44 @@ const runClashM3Scenario = async ({ appUrl, browser }) => {
         actionCount === (variant.version.meta ? 2 : 1),
         `actions=${actionCount}`,
       )
+      if (variant.version.meta) {
+        const [first, second] = mock.state.connections
+        mock.pushConnectionsSnapshot({
+          connections: [{ ...first, download: first.download + 4096 }, second],
+        })
+        const before = await waitConnectionSpeed(page, 'clash.example', '4.1 kB/s')
+        await toggleConnectionsPause(page)
+        mock.pushConnectionsSnapshot({
+          connections: [{ ...first, download: first.download + 5120 }],
+        })
+        await sleep(350)
+        const frozen = await bodyIncludes(page, 'clash2.example')
+        const frozenSpeed = await waitConnectionSpeed(page, 'clash.example', '4.1 kB/s')
+        const frozenGroup = await checkProxyGroupSpeed(page, variant.groupName, '4.1 kB/s')
+        const pushes = mock.state.pushCounts.connections
+        await toggleConnectionsPause(page)
+        const resumed = await waitConnectionSpeed(page, 'clash.example', '1.02 kB/s')
+        const removed = await waitForBodyExcludes(page, 'clash2.example', 4000)
+        const resumedGroup = await checkProxyGroupSpeed(page, variant.groupName, '1.02 kB/s')
+        await selectConnectionTab(page, 'allConnections')
+        const history = await waitForBodyIncludes(page, 'clash2.example', 4000)
+        check(
+          'Mihomo 暂停时保留原快照，静默恢复时采用相邻快照差值并补上消失连接的历史',
+          before &&
+            frozen &&
+            frozenSpeed &&
+            frozenGroup &&
+            resumed &&
+            resumedGroup &&
+            removed !== null &&
+            history !== null &&
+            (await connectionRows(page, 'clash2.example')).length === 1 &&
+            mock.state.pushCounts.connections === pushes,
+        )
+        await selectConnectionTab(page, 'activeConnections')
+        mock.pushConnectionsSnapshot({ connections: [mock.state.connections[0], second] })
+        await waitForBodyIncludes(page, 'clash2.example', 4000)
+      }
       await checkCloseFailure(page, mock, 'clash.example', 'clash-conn-1')
       const closeClick = await clickConnectionClose(page, 'clash.example')
       const closeRequested = await waitFor(

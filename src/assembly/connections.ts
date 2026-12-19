@@ -10,6 +10,7 @@ import * as ipaddr from 'ipaddr.js'
 import { ref, shallowRef, watch } from 'vue'
 import { can } from './backend'
 import { driver, type ConnectionAccessor, type ConnectionsFilter } from './driver'
+import { captureSession } from './session-guard'
 
 export type ConnectionDisplayOptions = {
   mode: 'card' | 'table'
@@ -48,10 +49,26 @@ export const initConnections = () => {
 
   const accessor = connectionAccessor()
   const source = driver().connections.subscribe()
+  const isCurrent = captureSession()
   let previousMap = new Map<string, Connection>()
+  let latestActive: Connection[] = []
+  let latestClosed: Connection[] = []
+
+  const publish = () => {
+    activeConnections.value = latestActive
+    closedConnections.value = latestClosed
+  }
+
+  const unwatchPause = watch(
+    isPaused,
+    (paused) => {
+      if (!paused && isCurrent()) publish()
+    },
+    { flush: 'sync' },
+  )
 
   const unwatch = watch(source.data, (payload) => {
-    if (!payload) return
+    if (!payload || !isCurrent()) return
 
     if (payload.downloadTotal != null && payload.uploadTotal != null) {
       downloadTotal.value = payload.downloadTotal
@@ -84,11 +101,8 @@ export const initConnections = () => {
 
     const closed = previousMap
     previousMap = currentMap
-
-    if (isPaused.value) return
-
-    activeConnections.value = Array.from(currentMap.values())
-    const retained = closedConnections.value.filter((connection) => !currentMap.has(connection.id))
+    latestActive = Array.from(currentMap.values())
+    const retained = latestClosed.filter((connection) => !currentMap.has(connection.id))
     const known = new Set(retained.map((connection) => connection.id))
     for (const raw of payload.closed ?? []) {
       closed.set(raw.id, { ...raw, downloadSpeed: 0, uploadSpeed: 0 })
@@ -97,9 +111,11 @@ export const initConnections = () => {
       (connection) => !known.has(connection.id) && !currentMap.has(connection.id),
     )
 
-    if (batch.length > 0 || retained.length !== closedConnections.value.length) {
-      closedConnections.value = retained.concat(batch).slice(-500)
+    if (batch.length > 0 || retained.length !== latestClosed.length) {
+      latestClosed = retained.concat(batch).slice(-500)
     }
+    if (!isPaused.value) publish()
+    // Persist each closure even when the connection views are frozen.
     if (batch.length > 0) closedBatch.value = batch
   })
 
@@ -121,6 +137,7 @@ export const initConnections = () => {
 
   cancel = () => {
     stopIdleWatcher?.()
+    unwatchPause()
     unwatch()
     source.close()
   }
