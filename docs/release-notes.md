@@ -1,4 +1,4 @@
-# NodeKeep 3.32.1
+# NodeKeep 3.32.2
 
 NodeKeep is the renamed continuation of this fork of zashboard by Zephyruso (MIT). It keeps both Mihomo (Clash API) and sing-box support, including sing-box Clash API backends and the native gRPC-Web API service.
 
@@ -11,22 +11,22 @@ NodeKeep is the renamed continuation of this fork of zashboard by Zephyruso (MIT
 
 For sing-box 1.14+, run an API service bound to loopback with a random secret and restrict `access_control_allow_origin` to the dashboard origin; then add a sing-box backend on the Setup form. For Mihomo / Clash API, configure the Clash API endpoint and secret and add the backend on the Setup form.
 
-## What's new in 3.32.1
+## What's new in 3.32.2
 
-- Fixed mobile Settings subpage back navigation: after opening a Settings category, leaving Settings for another page, and entering a Settings category directly, pressing Back or using browser back could return to the wrong page (for example, Proxies). Leaving Settings or clearing the section now resets the mobile entry marker, and stale, cancelled, or redirected category navigations no longer set it.
-- The Settings page Back button, browser history back, and touch right-swipe back now return to the Settings index; rapid taps and repeated back actions stay in Settings without landing on an unrelated page.
-- Product code change is limited to `src/composables/use-settings-section.ts`; this release adds only version 3.32.1 and these release notes alongside that fix. No other product, visual, data, or performance changes are included. Existing settings, backends, import/export formats, and legacy paths remain compatible.
+- Removed the old website link from the Settings panel and the first-visit Setup page; these surfaces now show only the NodeKeep tagline next to the logo.
+- Removed the `homepage` field from the brand configuration (`src/config/brand.ts`). The GitHub repository link (`suming1992/nodekeep`) and the existing query-only own-Releases update mechanism are unchanged. There is still no one-click update, no automatic upgrade, and no kernel UI upgrade request.
+- Updated the brand unit test and migration documentation references to match. No other product, visual, data, or performance changes are included.
+- Existing settings, backends, import/export formats, stored preferences, and legacy paths remain compatible.
 
 ## Verification and known limits
 
-- Deterministic navigation regression cases for the reported flow improved from 1/4 on 3.32.0 to 4/4 on this fix, covering stale entry, cancelled navigation, redirected navigation, and normal back behavior.
-- Automated mobile 390x844 viewport checks confirmed that the page Back button, browser back, and touch right-swipe all return to the Settings index; rapid taps and repeated back actions stayed in Settings. Desktop Settings categories and main routes were regression-checked, and steady-state screenshots showed no visual regressions beyond dynamic data and sub-pixel anti-aliasing.
-- Same-profile rollback checks (3.32.0 -> 3.32.1 -> 3.32.0) restored the previous behavior while keeping saved settings intact.
-- Known limits: mobile UI verification uses a headless browser viewport and touch-event emulation, not physical devices; rapid switching between Settings categories and jumping to another route mid-swipe remain untested.
+- Patch scope is limited to five files: the Settings panel, first-visit Setup page, brand configuration, brand test, and migration plan. This release also updates `package.json` to version 3.32.2 and these release notes. The source tree and the official build contain zero references to the removed website domain.
+- GitHub Actions Verify NodeKeep runs the existing package identity, license, release-selftest, type-check, official build, unit tests, M1-M3/m3-compat mock regressions, archive validation, and artifact packaging checks; the verified artifact is bound to the final main commit and version 3.32.2.
+- Known limits: the removal affects displayed links and brand metadata only; no hosted website is launched or used for downloads or hosting.
 
 ## Updates and manual installation
 
-- The official 3.32.1 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades. Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries.
+- The official 3.32.2 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades. Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries.
 - To update, download the newer `dist.zip` from this repository's Releases, verify its checksum and build info, then replace or serve the extracted `dist/` (or point the core's `external-ui-url` at the verified release asset).
 - This fork does not publish a hosted site, GitHub Pages site, or container image; updates are manual.
 
