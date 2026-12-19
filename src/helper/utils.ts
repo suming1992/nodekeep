@@ -3,6 +3,7 @@ import type { Backend, BackendType } from '@/types'
 import { useMediaQuery } from '@vueuse/core'
 import dayjs from 'dayjs'
 import prettyBytes, { type Options } from 'pretty-bytes'
+import { betaStorage, betaStorageKeys, resetBetaSettings } from './beta-storage'
 
 export const isPreferredDark = useMediaQuery('(prefers-color-scheme: dark)')
 export const isMiddleScreen = useMediaQuery('(max-width: 768px)')
@@ -42,10 +43,9 @@ export const prettyUptimeHelper = (seconds: number) => {
 export const getDashboardSettingsFromStorage = () => {
   const settings: Record<string, string> = {}
 
-  for (const key in localStorage) {
-    if (key.startsWith('config/')) {
-      settings[key] = localStorage.getItem(key) as string
-    }
+  for (const key of betaStorageKeys().filter((key) => key.startsWith('config/'))) {
+    const value = betaStorage.getItem(key)
+    if (value !== null) settings[key] = value
   }
 
   return settings
@@ -54,7 +54,7 @@ export const getDashboardSettingsFromStorage = () => {
 export const applyDashboardSettingsToStorage = (settings: Record<string, unknown>) => {
   for (const key in settings) {
     if (key.startsWith('config/')) {
-      localStorage.setItem(key, settings[key] as string)
+      betaStorage.setItem(key, settings[key] as string)
     }
   }
 }
@@ -71,11 +71,7 @@ export const exportSettings = () => {
 }
 
 export const resetSettings = () => {
-  const keysToReset = Object.keys(localStorage).filter((key) => {
-    return key.startsWith('config/')
-  })
-
-  keysToReset.forEach((key) => localStorage.removeItem(key))
+  resetBetaSettings((key) => key.startsWith('config/'))
   window.location.reload()
 }
 
@@ -134,7 +130,7 @@ const getUrlQuery = () => {
 
 const queryBackendType = (query: URLSearchParams): BackendType | undefined => {
   const type = query.get('type')
-  if ((type === 'singbox-grpc' || type === 'singbox')) return 'singbox'
+  if (type === 'singbox-grpc' || type === 'singbox') return 'singbox'
 }
 
 const getBackendFromQuery = (

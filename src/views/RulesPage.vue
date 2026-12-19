@@ -48,6 +48,7 @@
       </div>
     </template>
     <VirtualScroller
+      v-else
       :data="renderRules"
       :size="44"
     >

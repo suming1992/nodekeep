@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { cpus } from 'node:os'
-import { aggregateInTypeScript, createWasmAggregator, withTypeScriptFallback } from '../src/helper/proxy-group-aggregation.ts'
+import {
+  aggregateInTypeScript,
+  createWasmAggregator,
+  wasmLimits,
+  withTypeScriptFallback,
+} from '../src/helper/proxy-group-aggregation.ts'
 
 const bytes = await readFile(new URL('../src/helper/proxy-group-aggregation.wasm', import.meta.url))
 const { module, instance } = await WebAssembly.instantiate(bytes)
@@ -23,7 +28,11 @@ const fixture = [
   { downloadSpeed: 3.5, chains: ['Node', '', 'Node'] },
   { downloadSpeed: 42, chains: [] },
 ]
-const expected = [['Proxy', 12.5], ['Node', 16], ['', 3.5]]
+const expected = [
+  ['Proxy', 12.5],
+  ['Node', 16],
+  ['', 3.5],
+]
 assert.deepEqual([...wasm(fixture, chainsOf)], expected)
 assert.equal(calls, 1)
 assert.deepEqual([...wasm([], chainsOf)], [])
@@ -31,16 +40,52 @@ assert.deepEqual([...wasm([{ downloadSpeed: 0, chains: ['Proxy'] }], chainsOf)],
 assert.deepEqual([...wasm([{ downloadSpeed: 10, chains: ['other'] }], chainsOf)], [['other', 10]])
 assert.deepEqual([...wasm(fixture, chainsOf)], expected)
 
+let allocations = 0
+const guarded = createWasmAggregator({
+  exports: {
+    ...instance.exports,
+    prepare_inputs(...args) {
+      allocations++
+      return instance.exports.prepare_inputs(...args)
+    },
+  },
+})
+const sample = (length) => ({ downloadSpeed: 1, chains: Array(length).fill('Duplicate') })
+const maxWords = Array.from({ length: wasmLimits.words / 64 }, () => sample(63))
+for (const [input, allocate] of [
+  [[sample(wasmLimits.chain)], true],
+  [[sample(wasmLimits.chain + 1)], false],
+  [Array(wasmLimits.rows).fill(sample(1)), true],
+  [Array(wasmLimits.rows + 1).fill(sample(1)), false],
+  [maxWords, true],
+  [[...maxWords, sample(1)], false],
+  [[...fixture, { ...sample(1), downloadSpeed: NaN }], false],
+  [[...fixture, { ...sample(1), downloadSpeed: Infinity }], false],
+  [[...fixture, { ...sample(1), downloadSpeed: -Infinity }], false],
+  [[...fixture, { ...sample(1), downloadSpeed: -1 }], false],
+  [[...fixture, { ...sample(1), downloadSpeed: '15' }], false],
+  [[...fixture, { ...sample(1), chains: [null] }], false],
+]) {
+  const before = allocations
+  assert.deepEqual([...guarded(input, chainsOf)], [...aggregateInTypeScript(input, chainsOf)])
+  assert.equal(allocations - before, Number(allocate))
+}
+assert.throws(() => instance.exports.memory.grow(wasmLimits.memory / 65_536), RangeError)
+
 for (const load of [
   () => WebAssembly.instantiate(new Uint8Array(0)),
-  async () => () => { throw new Error('Simulated runtime trap') },
+  async () => () => {
+    throw new Error('Simulated runtime trap')
+  },
 ]) {
   const fallback = withTypeScriptFallback(load)
   assert.deepEqual([...fallback.aggregate(fixture, chainsOf)], expected)
   await fallback.ready
   assert.deepEqual([...fallback.aggregate(fixture, chainsOf)], expected)
 }
-console.log('Rust WASM execution, duplicate chains, empty/zero snapshots, isolation, and fallback passed')
+console.log(
+  'Rust WASM execution, duplicate chains, empty/zero snapshots, isolation, and fallback passed',
+)
 
 if (process.argv.includes('--bench')) {
   assert.equal(typeof global.gc, 'function', 'Use node --expose-gc for the benchmark')
@@ -49,11 +94,14 @@ if (process.argv.includes('--bench')) {
     const connections = Array.from({ length: count }, (_, i) => {
       const group = `group-${i % 37}`
       return {
-        downloadSpeed: i % 17 === 0 ? 0 : (i * 107 % 32768) / 8,
+        downloadSpeed: i % 17 === 0 ? 0 : ((i * 107) % 32768) / 8,
         chains: [group, `node-${i % 257}`, i % 5 === 0 ? group : `route-${i % 13}`],
       }
     })
-    assert.deepEqual([...wasm(connections, chainsOf)], [...aggregateInTypeScript(connections, chainsOf)])
+    assert.deepEqual(
+      [...wasm(connections, chainsOf)],
+      [...aggregateInTypeScript(connections, chainsOf)],
+    )
     const variants = { ts: aggregateInTypeScript, wasm }
     const samples = []
     const iterations = Math.max(150, Math.ceil(1500000 / count))
@@ -74,18 +122,31 @@ if (process.argv.includes('--bench')) {
         const cpuUs = process.cpuUsage(cpu)
         const after = process.memoryUsage()
         samples.push({
-          round, variant, iterations, checksum, wallMs, cpuUs, before, after,
+          round,
+          variant,
+          iterations,
+          checksum,
+          wallMs,
+          cpuUs,
+          before,
+          after,
           wasmLinearMemoryBytes: instance.exports.memory.buffer.byteLength,
         })
       }
     }
     results.push({ count, equal: true, samples })
   }
-  console.log(JSON.stringify({
-    node: process.version,
-    cpu: cpus()[0].model,
-    platform: process.platform,
-    wasmBytes: bytes.length,
-    results,
-  }, null, 2))
+  console.log(
+    JSON.stringify(
+      {
+        node: process.version,
+        cpu: cpus()[0].model,
+        platform: process.platform,
+        wasmBytes: bytes.length,
+        results,
+      },
+      null,
+      2,
+    ),
+  )
 }

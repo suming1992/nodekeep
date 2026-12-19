@@ -1,4 +1,5 @@
 import { useStorage } from '@/composables/use-storage'
+import { inheritsStableSettings } from '@/helper/beta-storage'
 import type { Backend } from '@/types'
 import { isEqual, omit } from 'lodash'
 import { v4 as uuid } from 'uuid'
@@ -10,26 +11,31 @@ type StoredBackend = Omit<Backend, 'type'> & {
   singboxChannel?: { protocol?: string; host?: string; port?: string; secret?: string }
 }
 
-const savedBackends = useStorage<StoredBackend[]>('setup/api-list', [])
-
-// Retain legacy endpoints in storage for rollback.
-const hasDriver = (item: { type?: string }): item is Backend => item.type === 'singbox'
+const hasDriver = (item: { type?: string } | null): item is Backend => item?.type === 'singbox'
+const stableBackends = (() => {
+  try {
+    const entries: unknown = JSON.parse(localStorage.getItem('setup/api-list') ?? '[]')
+    return Array.isArray(entries) ? (entries as (StoredBackend | null)[]) : [null]
+  } catch {
+    return [null]
+  }
+})()
+export const hasLegacyBackendConfiguration = stableBackends.some((item) => !hasDriver(item))
+const inheritedBackends = inheritsStableSettings() ? stableBackends.filter(hasDriver) : []
+const savedBackends = useStorage<Backend[]>('setup/api-list', inheritedBackends)
 
 export const backendList = computed<Backend[]>({
   get: () => savedBackends.value.filter(hasDriver),
   set: (list) => {
-    savedBackends.value = [
-      ...list.filter(hasDriver),
-      ...savedBackends.value.filter((item) => !hasDriver(item)),
-    ]
+    savedBackends.value = list.filter(hasDriver)
   },
 })
 
-const stableActiveUuid = useStorage<string>('setup/active-uuid', '')
+const stableActiveUuid = inheritsStableSettings() ? localStorage.getItem('setup/active-uuid') : null
 export const activeUuid = useStorage<string>(
-  'setup/rust-beta-active-uuid',
-  backendList.value.some((item) => item.uuid === stableActiveUuid.value)
-    ? stableActiveUuid.value
+  'setup/active-uuid',
+  stableActiveUuid && backendList.value.some((item) => item.uuid === stableActiveUuid)
+    ? stableActiveUuid
     : '',
 )
 

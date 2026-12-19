@@ -86,7 +86,12 @@ import { describeProbeFailure } from '@/helper/connectivity'
 import { showNotification } from '@/helper/notification'
 import { getBackendFromUrl, getBackendProbeUrl, getOriginBackend } from '@/helper/utils'
 import router from '@/router'
-import { addBackend, backendList, openBackendManager } from '@/store/setup'
+import {
+  addBackend,
+  backendList,
+  hasLegacyBackendConfiguration,
+  openBackendManager,
+} from '@/store/setup'
 import type { Backend } from '@/types'
 import { computed, ref, watch } from 'vue'
 
@@ -108,10 +113,20 @@ const urlBackend = getBackendFromUrl()
 const originBackend = !urlBackend && backendList.value.length === 0 ? getOriginBackend() : null
 const form = ref<SetupForm>({ ...(originBackend ?? defaultForm) })
 
-const reachability = useBackendReachability(form)
+const allowProbe = ref(!hasLegacyBackendConfiguration || !!originBackend)
+watch(
+  form,
+  () => {
+    allowProbe.value = true
+  },
+  { deep: true },
+)
+const reachability = useBackendReachability(computed(() => (allowProbe.value ? form.value : null)))
 
 const isSubmitting = ref(false)
-const canSubmit = computed(() => reachability.status.value === 'online' && !isSubmitting.value)
+const canSubmit = computed(
+  () => !isSubmitting.value && (!allowProbe.value || reachability.status.value === 'online'),
+)
 
 let detectController: AbortController | null = null
 
@@ -204,7 +219,9 @@ const autoDetect = async (candidates: SetupForm[]) => {
 
 if (urlBackend) {
   handleSubmit(urlBackend)
-} else if (backendList.value.length === 0) {
-  autoDetect(originBackend ? [originBackend, defaultForm] : [defaultForm])
+} else if (originBackend) {
+  autoDetect(hasLegacyBackendConfiguration ? [originBackend] : [originBackend, defaultForm])
+} else if (backendList.value.length === 0 && !hasLegacyBackendConfiguration) {
+  autoDetect([defaultForm])
 }
 </script>

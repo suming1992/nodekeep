@@ -68,7 +68,10 @@ const { values } = parseArgs({
 })
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const DIST_DIR = join(REPO_ROOT, 'dist')
+const DIST_DIR =
+  values['singbox-only'] && process.env.NODEKEEP_BETA_TEST_DIST
+    ? process.env.NODEKEEP_BETA_TEST_DIST
+    : join(REPO_ROOT, 'dist')
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = packageJson.version
 const MOCK_ONLY = values['mock-only']
@@ -1235,39 +1238,152 @@ const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
   let page
   try {
     const endpoint = streamBackend('Legacy Clash', legacy, 'clash')
-    const records = [
-      {
-        ...endpoint,
-        password: 'test-secret',
-        singboxChannel: { host: endpoint.host, port: endpoint.port },
-      },
-      { ...endpoint, uuid: 'Legacy DAE', label: 'Legacy DAE', type: 'dae' },
-      { ...endpoint, uuid: 'Native Saved', label: 'Native Saved', type: 'singbox' },
+    const scenarios = [
+      [
+        'Clash/Mihomo/DAE',
+        [
+          endpoint,
+          { ...endpoint, uuid: 'Mihomo', type: 'mihomo' },
+          { ...endpoint, uuid: 'DAE', type: 'dae' },
+        ],
+      ],
+      [
+        '无 type',
+        [
+          {
+            ...endpoint,
+            type: undefined,
+            singboxChannel: { host: endpoint.host, port: endpoint.port },
+          },
+        ],
+      ],
+      ['127.0.0.1:9090', [{ ...endpoint, port: '9090' }]],
     ]
-    page = await openAppPage({
-      appUrl,
-      browser,
-      hash: '#/proxies',
-      seedEntries: {
-        'setup/api-list': JSON.stringify(records),
-        'setup/active-uuid': endpoint.uuid,
-      },
-    })
-    const setup = await waitFor(() => page.evaluate('location.hash.startsWith("#/setup")'), {
-      timeout: 5000,
-    })
-    const stored = await page.evaluateJson(`JSON.stringify({
-      backends: JSON.parse(localStorage.getItem('setup/api-list')),
+    for (const [label, records] of scenarios) {
+      const raw = JSON.stringify(records, null, 2)
+      page = await openAppPage({
+        appUrl,
+        browser,
+        hash: '#/proxies',
+        seedEntries: {
+          'setup/api-list': raw,
+          'setup/active-uuid': endpoint.uuid,
+        },
+      })
+      const setup = await waitFor(() => page.evaluate('location.hash.startsWith("#/setup")'), {
+        timeout: 5000,
+      })
+      await sleep(650)
+      const stored = await page.evaluateJson(`JSON.stringify({
+      backends: localStorage.getItem('setup/api-list'),
       active: localStorage.getItem('setup/active-uuid'),
+      defaultAttempts: window.__m2BlockedDefaultPort,
+      stayedOnSetup: location.hash.startsWith('#/setup'),
       requests: performance.getEntriesByType('resource')
         .filter((entry) => new URL(entry.name).port === '${legacy.port}').length,
     })`)
-    assert.deepEqual(stored.backends, records)
-    assert.equal(stored.active, endpoint.uuid)
-    check('Beta 不激活或探测旧后端，原端点与正式版选择保留', !!setup && stored.requests === 0)
+      assert.equal(stored.backends, raw)
+      assert.equal(stored.active, endpoint.uuid)
+      check(
+        `Beta 旧配置 ${label} 零探测零登录`,
+        !!setup && stored.stayedOnSetup && stored.requests === 0 && stored.defaultAttempts === 0,
+      )
+      await page.close()
+      page = undefined
+    }
+    page = await openAppPage({
+      appUrl,
+      browser,
+      hash: `#/setup?type=singbox-grpc&hostname=127.0.0.1&port=${legacy.port}&secret=test-secret`,
+      seedEntries: {
+        'setup/api-list': JSON.stringify([endpoint]),
+        'setup/active-uuid': endpoint.uuid,
+      },
+    })
+    check('旧配置存在时仍可用显式原生地址登录', await waitForNativeSubscriptions(legacy))
   } finally {
     await page?.close()
     await legacy.close()
+  }
+}
+
+const checkBetaStorageLifecycle = async ({ appUrl, browser }) => {
+  const mock = await createSingboxMockServer({ authToken: 'test-secret' })
+  const native = streamBackend('Native', mock, 'singbox')
+  const seed = {
+    'setup/api-list': JSON.stringify([streamBackend('Legacy', mock, 'clash'), native], null, 2),
+    'setup/active-uuid': native.uuid,
+    'config/use-connecticon-card': 'false',
+    'config/source-ip-label-list': JSON.stringify([
+      { id: 'ip', label: 'Stable', key: '127.0.0.1', scope: [native.uuid] },
+    ]),
+  }
+  const readStable = (page) =>
+    page.evaluateJson(`JSON.stringify(Object.entries(localStorage)
+    .filter(([key]) => key.startsWith('config/') || key.startsWith('setup/')))`)
+  const mounted = (page) =>
+    waitFor(
+      async () => {
+        try {
+          return await page.evaluate('!!document.querySelector("#app")?.children.length')
+        } catch {
+          return false
+        }
+      },
+      { timeout: 10000 },
+    )
+  let page
+  try {
+    page = await openAppPage({ appUrl, browser, hash: '#/proxies', seedEntries: seed })
+    assert.equal(await waitForNativeSubscriptions(mock), true)
+    const stable = await readStable(page)
+    for (const [key, value] of Object.entries(seed))
+      assert.equal(Object.fromEntries(stable)[key], value)
+    await page.evaluate(`import('/src/store/setup.ts').then((store) => {
+      const { uuid, ...native } = ${JSON.stringify(native)};
+      const id = store.addBackend({ ...native, label: 'Beta add' });
+      store.updateBackend(id, { ...native, label: 'Beta edited' });
+      store.removeBackend(uuid);
+    })`)
+    const betaEdited = () =>
+      page.evaluate(`JSON.parse(localStorage.getItem('nodekeep-beta/setup/api-list'))
+      ?.map(item => item.label).join(',') === 'Beta edited'`)
+    assert.notEqual(await waitFor(betaEdited, { timeout: 5000 }), null)
+    assert.deepEqual(await readStable(page), stable)
+    await page.close()
+    page = await browser.newPage()
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
+    await page.goto(`${appUrl}/#/proxies`)
+    assert.notEqual(await mounted(page), null)
+    assert.equal(await betaEdited(), true)
+    assert.deepEqual(await readStable(page), stable)
+    await page.reload()
+    assert.notEqual(await mounted(page), null)
+    assert.equal(await betaEdited(), true)
+    assert.deepEqual(await readStable(page), stable)
+    await page.evaluate(`import('/src/helper/utils.ts').then(({ resetSettings }) => {
+      setTimeout(resetSettings, 0);
+    })`)
+    assert.notEqual(
+      await waitFor(
+        async () => {
+          try {
+            return await page.evaluate(`localStorage.getItem('nodekeep-beta/reset') === '1'
+          && localStorage.getItem('nodekeep-beta/setup/api-list') === null
+          && location.hash.startsWith('#/setup')`)
+          } catch {
+            return false
+          }
+        },
+        { timeout: 10000 },
+      ),
+      null,
+    )
+    assert.deepEqual(await readStable(page), stable)
+    check('Beta 新增、编辑、删除、关页、刷新与重置均保留正式版 key/value 序列', true)
+  } finally {
+    await page?.close()
+    await mock.close()
   }
 }
 
@@ -4081,6 +4197,7 @@ if (MOCK_ONLY) {
     if (values['singbox-only']) {
       const target = { appUrl: app.url, browser }
       await checkLegacyBackendsInBeta(target)
+      if (SOURCE_MODE) await checkBetaStorageLifecycle(target)
       await runNativeStreamSpeeds(target)
       if (!values['stream-speeds']) {
         await runNativeM3Scenario(target)

@@ -1,5 +1,6 @@
 import { getSyncedSettings } from '@/assembly/storage'
 import { useStorage } from '@/composables/use-storage'
+import { betaStorage } from '@/helper/beta-storage'
 import { showConfirmDialog } from '@/helper/confirm-dialog'
 import { showNotification } from '@/helper/notification'
 import { applyDashboardSettingsToStorage } from '@/helper/utils'
@@ -62,7 +63,7 @@ const confirmSettingsOverride = async (
 
 const getOverriddenSettingKeys = (settings: Record<string, unknown>) => {
   return Object.keys(settings).filter(
-    (key) => key.startsWith('config/') && localStorage.getItem(key) !== (settings[key] as string),
+    (key) => key.startsWith('config/') && betaStorage.getItem(key) !== (settings[key] as string),
   )
 }
 
@@ -116,7 +117,7 @@ const getImportOverriddenKeys = (settings: Record<string, unknown>) => {
     if (key === IMPORT_SETTINGS_URL_KEY && !settings[key]) {
       return false
     }
-    return localStorage.getItem(key) !== (settings[key] as string)
+    return betaStorage.getItem(key) !== (settings[key] as string)
   })
 }
 
@@ -172,10 +173,11 @@ export const importSettingsFromUrl = async ({
   autoImportSettingsHash.value = newHash
 
   for (const key in settings) {
+    if (!key.startsWith('config/')) continue
     if (key === IMPORT_SETTINGS_URL_KEY && !settings[key]) {
       continue
     }
-    localStorage.setItem(key, settings[key] as string)
+    betaStorage.setItem(key, settings[key] as string)
   }
   location.reload()
   return true

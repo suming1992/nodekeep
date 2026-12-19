@@ -31,6 +31,13 @@ type WasmExports = {
   aggregate: (groups: number) => number
 }
 
+export const wasmLimits = {
+  rows: 32_768,
+  chain: 64,
+  words: 262_144,
+  memory: 16 * 1024 * 1024,
+} as const
+
 export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate => {
   const wasm = instance.exports as WasmExports
   if (
@@ -43,22 +50,37 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
   }
 
   return (connections, chainsOf) => {
+    const fallback = () => aggregateInTypeScript(connections, chainsOf)
+    if (connections.length > wasmLimits.rows || wasm.memory.buffer.byteLength > wasmLimits.memory)
+      return fallback()
+
     const chains: (readonly string[])[] = []
     const speeds: number[] = []
     let words = 0
     for (const connection of connections) {
-      if (!connection.downloadSpeed) continue
+      const speed = connection.downloadSpeed
+      if (!Number.isFinite(speed) || speed < 0) return fallback()
+      if (!speed) continue
       const chain = chainsOf(connection)
       if (!chain.length) continue
+      const nextWords = words + chain.length + 1
+      if (chain.length > wasmLimits.chain || nextWords > wasmLimits.words || !Array.isArray(chain))
+        return fallback()
+      for (const name of chain) {
+        if (typeof name !== 'string') return fallback()
+      }
       chains.push(chain)
-      speeds.push(connection.downloadSpeed)
-      words += chain.length + 1
+      speeds.push(speed)
+      words = nextWords
     }
     if (!words) return new Map()
 
     const pointer = wasm.prepare_inputs(chains.length, words)
+    const speedPointer = wasm.speed_pointer()
+    if (!pointer || !speedPointer || wasm.memory.buffer.byteLength > wasmLimits.memory)
+      return fallback()
     const ids = new Uint32Array(wasm.memory.buffer, pointer, words)
-    new Float64Array(wasm.memory.buffer, wasm.speed_pointer(), speeds.length).set(speeds)
+    new Float64Array(wasm.memory.buffer, speedPointer, speeds.length).set(speeds)
     const groupIds = new Map<string, number>()
     let cursor = 0
     for (const chain of chains) {
@@ -74,6 +96,7 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
     }
 
     const output = wasm.aggregate(groupIds.size)
+    if (!output || wasm.memory.buffer.byteLength > wasmLimits.memory) return fallback()
     const totals = new Float64Array(wasm.memory.buffer, output, groupIds.size)
     const result = new Map<string, number>()
     for (const [name, id] of groupIds) result.set(name, totals[id])
