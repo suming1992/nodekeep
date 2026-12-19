@@ -59,13 +59,7 @@
 
 <script setup lang="ts">
 import { can } from '@/assembly/backend'
-import {
-  getIPv6ByName,
-  getTestUrl,
-  proxyLatencyTest,
-  proxyMap,
-  smartWeightsMap,
-} from '@/assembly/proxies'
+import { getIPv6ByName, getTestUrl, proxyLatencyTest, proxyMap } from '@/assembly/proxies'
 import {
   backendSessionSeq,
   captureUiSession,
@@ -81,11 +75,9 @@ import {
 import { checkTruncation } from '@/helper/tooltip'
 import { IPv6test, proxyCardSize, proxySortType, truncateProxyName } from '@/store/settings'
 import { computed, inject, nextTick, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
 import LatencyTag from './LatencyTag.vue'
 import ProxyIcon from './ProxyIcon.vue'
 
-const { t } = useI18n()
 const props = defineProps<{
   name: string
   active?: boolean
@@ -112,12 +104,10 @@ const typeFormatter = (type: string) => {
 const isSmallCard = computed(() => proxyCardSize.value === PROXY_CARD_SIZE.SMALL)
 const typeDescription = computed(() => {
   const type = typeFormatter(node.value.type)
-  const smartUsage = smartWeightsMap.value[props.groupName ?? '']?.[props.name]
-  const smartDesc = smartUsage ? t(smartUsage) : ''
   const isV6 = IPv6test.value && getIPv6ByName(node.value.name) ? 'IPv6' : ''
   const isUDP = node.value.udp ? (node.value.xudp ? 'xudp' : 'udp') : ''
 
-  return [type, isUDP, smartDesc, isV6].filter(Boolean).join(isSmallCard.value ? '/' : ' / ')
+  return [type, isUDP, isV6].filter(Boolean).join(isSmallCard.value ? '/' : ' / ')
 })
 
 const scrollNodeIntoView = inject(scrollNodeIntoViewKey, null)

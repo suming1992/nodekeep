@@ -14,6 +14,8 @@ NodeKeep is a modern web dashboard for **Mihomo** and **sing-box**, offering pro
 - **sing-box**: use either the **sing-box Clash API** or the **native gRPC-Web API** (sing-box 1.14+, `daemon.StartedService`).
 - The backend form also offers a `dae` backend type. Only static GitHub Release packages are published; there is **no hosted site, GitHub Pages deployment, or container image**.
 
+> **4.0.0-beta.1 development branch.** This branch connects through native sing-box gRPC-Web only. Use the [native sing-box configuration](#sing-box-native-grpc-web-api-sing-box-114), serve the Beta on its own path, and enter the native API address in Setup. When using a setup URL, specify type=singbox-grpc explicitly. The release links and multi-core examples below describe the stable series.
+
 ## Quick Start
 
 1. Download `dist.zip` from the direct link at the top of this page (or from [GitHub Releases](https://github.com/suming1992/nodekeep/releases/latest)), together with the matching `dist.zip.sha256` and `dist-build-info.txt`.

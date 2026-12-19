@@ -191,12 +191,9 @@ export const customBackgroundURL = useStorage('config/custom-background-image', 
 export const customCSS = useStorage('config/custom-css', '')
 export const dashboardTransparent = useStorage('config/dashboard-transparent', 90)
 export const autoUpgradeDashboard = useStorage('config/auto-upgrade', false)
-export const checkUpgradeCore = useStorage('config/check-upgrade-core', true)
-export const autoUpgradeCore = useStorage('config/auto-upgrade-core', false)
 export const swipeInPages = useStorage('config/swipe-in-pages', true)
 export const swipeInTabs = useStorage('config/swipe-in-tabs', false)
 export const disablePullToRefresh = useStorage('config/disable-pull-to-refresh', true)
-export const displayAllFeatures = useStorage('config/display-all-features', false)
 export const blurIntensity = useStorage('config/blur-intensity', 10)
 export const scrollAnimationEffect = useStorage('config/scroll-animation-effect', true)
 export const IPInfoAPI = useStorage<IP_INFO_API>('config/geoip-info-api', IP_INFO_API.IPSB)
@@ -252,19 +249,7 @@ const defaultOverviewCardOrder: { card: OVERVIEW_CARD; visible: boolean }[] = [
     visible: true,
   },
   {
-    card: OVERVIEW_CARD.ProviderTrafficOverview,
-    visible: true,
-  },
-  {
     card: OVERVIEW_CARD.ConnectionHistory,
-    visible: true,
-  },
-  {
-    card: OVERVIEW_CARD.RuleHitCountCard,
-    visible: true,
-  },
-  {
-    card: OVERVIEW_CARD.HonkStatsCard,
     visible: true,
   },
 ]
@@ -326,10 +311,6 @@ export const proxySearchMode = useStorage<PROXY_SEARCH_MODE>(
   'config/proxy-search-mode',
   PROXY_SEARCH_MODE.GROUP,
 )
-export const proxyProviderSearchMode = useStorage<PROXY_SEARCH_MODE>(
-  'config/proxy-provider-search-mode',
-  PROXY_SEARCH_MODE.GLOBAL,
-)
 export const proxySortType = useStorage<PROXY_SORT_TYPE>(
   'config/proxy-sort-type',
   PROXY_SORT_TYPE.DEFAULT,
@@ -366,8 +347,6 @@ export const iconReflectList = useStorage<
     uuid: string
   }[]
 >('config/icon-reflect-list', [])
-export const groupProxiesByProvider = useStorage('config/group-proxies-by-provider', false)
-export const useSmartGroupSort = useStorage('config/use-smart-group-sort', false)
 export const groupTestUrls = useStorage<
   {
     name: string

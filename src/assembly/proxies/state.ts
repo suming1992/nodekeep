@@ -2,14 +2,13 @@ import { can } from '@/assembly/backend'
 import { useStorage } from '@/composables/use-storage'
 import { NOT_CONNECTED, PROXY_TYPE, TEST_URL } from '@/constant'
 import { groupTestUrls, independentLatencyTest, speedtestUrl } from '@/store/settings'
-import type { Proxy, ProxyProvider } from '@/types'
+import type { Proxy } from '@/types'
 import { last } from 'lodash'
 import { computed, effectScope, ref, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue'
 
 export const proxyGroupList = ref<string[]>([])
 export const proxyMap = ref<Record<string, Proxy>>({})
 export const IPv6Map = useStorage<Record<string, boolean>>('cache/ipv6-map', {})
-export const proxyProviederList = ref<ProxyProvider[]>([])
 
 export type LatencyMap = Map<string, number>
 
@@ -28,8 +27,7 @@ export const getTestUrl = (groupName?: string) => {
     return groupTestUrl.url
   }
 
-  const proxyNode =
-    proxyMap.value[groupName] || proxyProviederList.value.find((p) => p.name === groupName)
+  const proxyNode = proxyMap.value[groupName]
 
   return proxyNode?.testUrl || speedtestUrlWithDefault.value
 }
@@ -170,30 +168,10 @@ export const getProxyGroupChains = (name: string) => {
   return result
 }
 
-export const hasSmartGroup = computed(() => {
-  return Object.values(proxyMap.value).some(
-    (proxy) => proxy.type.toLowerCase() === PROXY_TYPE.Smart,
-  )
-})
-
 const untestableProxyTypes = new Set([PROXY_TYPE.Reject, PROXY_TYPE.RejectDrop, PROXY_TYPE.Block])
 
 export const isLatencyTestable = (name: string) => {
   const type = proxyMap.value[name]?.type.toLowerCase() as PROXY_TYPE | undefined
 
   return !type || !untestableProxyTypes.has(type)
-}
-
-export const getProviderNameByProxy = (proxyName: string) => {
-  const hinted = proxyMap.value[proxyName]?.['provider-name']
-
-  if (hinted) {
-    return proxyProviederList.value.some((provider) => provider.name === hinted) ? hinted : ''
-  }
-
-  return (
-    proxyProviederList.value.find((provider) =>
-      provider.proxies.some((proxy) => proxy.name === proxyName),
-    )?.name ?? ''
-  )
 }

@@ -8,8 +8,7 @@ import { automaticDisconnection, iconReflectList, IPv6test } from '@/store/setti
 
 import type { Proxy } from '@/types'
 import { last } from 'lodash'
-import { initSmartWeights } from './smart'
-import { IPv6Map, proxyGroupList, proxyMap, proxyProviederList } from './state'
+import { IPv6Map, proxyGroupList, proxyMap } from './state'
 
 const getIPv6FromExtra = (proxy: Proxy) => {
   const ipv6History = proxy.extra?.[IPV6_TEST_URL]?.history
@@ -41,21 +40,9 @@ export const fetchProxies = async () => {
   applyProxiesPayload(payload)
 }
 
-const applyProxiesPayload = ({ proxies, providers }: ProxiesPayload) => {
+const applyProxiesPayload = ({ proxies }: ProxiesPayload) => {
   const sortIndex = proxies[GLOBAL]?.all ?? []
-  const allProviderProxies: Record<string, Proxy> = {}
-
-  for (const provider of providers) {
-    for (const proxy of provider.proxies ?? []) {
-      proxy['provider-name'] ||= provider.name
-      allProviderProxies[proxy.name] = proxy
-    }
-  }
-
-  proxyMap.value = {
-    ...allProviderProxies,
-    ...proxies,
-  }
+  proxyMap.value = proxies
   proxyGroupList.value = Object.values(proxies)
     .filter((proxy) => proxy.all?.length && proxy.name !== GLOBAL)
     .sort((prev, next) => {
@@ -75,10 +62,6 @@ const applyProxiesPayload = ({ proxies, providers }: ProxiesPayload) => {
     })
     .map((proxy) => proxy.name)
 
-  proxyProviederList.value = providers
-
-  let includesSmartGroup = false
-
   Object.entries(proxyMap.value).forEach(([name, proxy]) => {
     const iconReflect = iconReflectList.value.find((icon) => icon.name === name)
 
@@ -88,15 +71,7 @@ const applyProxiesPayload = ({ proxies, providers }: ProxiesPayload) => {
     if (IPv6test.value && getIPv6FromExtra(proxy)) {
       IPv6Map.value[name] = true
     }
-
-    if (proxy.type.toLowerCase() === PROXY_TYPE.Smart) {
-      includesSmartGroup = true
-    }
   })
-
-  if (includesSmartGroup) {
-    initSmartWeights()
-  }
 }
 
 const isAlreadySelected = (proxyGroup: Proxy | undefined, proxyName: string) =>
@@ -194,11 +169,3 @@ export const handlerProxySelect = async (proxyGroupName: string, proxyName: stri
     if (!(e instanceof ProxySelectNotConfirmedError) && alive()) fetchProxies().catch(() => {})
   }
 }
-
-export const updateProxyProvider = (name: string) => driver().proxies.updateProvider(name)
-
-export const proxyProviderHealthCheck = (name: string) => driver().proxies.healthCheckProvider(name)
-
-export const fetchSmartWeights = () => driver().proxies.fetchSmartWeights()
-
-export const flushSmartGroupWeights = () => driver().proxies.flushSmartWeights()

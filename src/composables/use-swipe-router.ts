@@ -1,14 +1,10 @@
-import { proxyProviederList } from '@/assembly/proxies'
-import { ruleProviderList } from '@/assembly/rules'
 import { useSettingsSection } from '@/composables/use-settings-section'
-import { CONNECTION_TAB_TYPE, PROXY_TAB_TYPE, ROUTE_NAME, RULE_TAB_TYPE } from '@/constant'
+import { CONNECTION_TAB_TYPE, ROUTE_NAME } from '@/constant'
 import { renderRoutes } from '@/helper'
 import { openDialogCount } from '@/helper/dialog'
 import { setPendingSwipeDirection } from '@/helper/page-transition'
 import { isMiddleScreen } from '@/helper/utils'
 import { connectionTabShow } from '@/store/connections'
-import { proxiesTabShow } from '@/store/proxies'
-import { rulesTabShow } from '@/store/rules'
 import { swipeInPages, swipeInTabs } from '@/store/settings'
 import { useEventListener } from '@vueuse/core'
 import { flatten } from 'lodash'
@@ -98,30 +94,12 @@ export const useSwipeRouter = () => {
     return flatten(
       renderRoutes.value.map((r): SwipeEntry[] => {
         if (swipeInTabs.value) {
-          if (r === ROUTE_NAME.proxies && proxyProviederList.value.length > 0) {
-            return Object.values(PROXY_TAB_TYPE).map((tab) => ({
-              routeName: r,
-              isActive: () => route.name === r && proxiesTabShow.value === tab,
-              activate: () => {
-                proxiesTabShow.value = tab
-                return router.push({ name: r })
-              },
-            }))
-          } else if (r === ROUTE_NAME.connections) {
+          if (r === ROUTE_NAME.connections) {
             return Object.values(CONNECTION_TAB_TYPE).map((tab) => ({
               routeName: r,
               isActive: () => route.name === r && connectionTabShow.value === tab,
               activate: () => {
                 connectionTabShow.value = tab
-                return router.push({ name: r })
-              },
-            }))
-          } else if (r === ROUTE_NAME.rules && ruleProviderList.value.length > 0) {
-            return Object.values(RULE_TAB_TYPE).map((tab) => ({
-              routeName: r,
-              isActive: () => route.name === r && rulesTabShow.value === tab,
-              activate: () => {
-                rulesTabShow.value = tab
                 return router.push({ name: r })
               },
             }))

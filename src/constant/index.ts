@@ -5,7 +5,6 @@ import {
   DocumentTextIcon,
   GlobeAltIcon,
   Squares2X2Icon,
-  SwatchIcon,
 } from '@heroicons/vue/24/outline'
 
 export const IS_APPLE_DEVICE = /Mac|iPod|iPhone|iPad/.test(navigator.platform)
@@ -132,17 +131,6 @@ export enum LIST_DISPLAY_STYLE {
   TABLE = 'table',
 }
 
-export enum RULE_TAB_TYPE {
-  RULES = 'rules',
-  PROVIDER = 'ruleProvider',
-  TRACE = 'daeRoutingTrace',
-}
-
-export enum PROXY_TAB_TYPE {
-  PROXIES = 'proxies',
-  PROVIDER = 'proxyProvider',
-}
-
 export enum SORT_TYPE {
   HOST = 'host',
   CHAINS = 'chains',
@@ -237,19 +225,11 @@ export enum LOG_LEVEL {
   Silent = 'silent',
 }
 
-export enum TUN_STACK {
-  gVisor = 'gVisor',
-  System = 'System',
-  Mixed = 'Mixed',
-  Mips = 'Mips',
-}
-
 export enum ROUTE_NAME {
   overview = 'overview',
   proxies = 'proxies',
   connections = 'connections',
   logs = 'logs',
-  rules = 'rules',
   settings = 'settings',
   setup = 'setup',
 }
@@ -258,7 +238,6 @@ export const ROUTE_ICON_MAP = {
   [ROUTE_NAME.overview]: Squares2X2Icon,
   [ROUTE_NAME.proxies]: GlobeAltIcon,
   [ROUTE_NAME.connections]: ArrowsRightLeftIcon,
-  [ROUTE_NAME.rules]: SwatchIcon,
   [ROUTE_NAME.logs]: DocumentTextIcon,
   [ROUTE_NAME.settings]: Cog6ToothIcon,
   [ROUTE_NAME.setup]: CubeTransparentIcon,
@@ -298,7 +277,6 @@ export enum PROXY_TYPE {
   Selector = 'selector',
   Fallback = 'fallback',
   URLTest = 'urltest',
-  Smart = 'smart',
   LoadBalance = 'loadbalance',
 }
 
@@ -404,33 +382,7 @@ export enum SETTINGS_MENU_KEY {
 export enum OVERVIEW_CARD {
   ChartsCard = 'ChartsCard',
   NetworkCard = 'NetworkCard',
-  ProviderTrafficOverview = 'ProviderTrafficOverview',
   TopologyCharts = 'TopologyCharts',
   EarthGlobeCard = 'EarthGlobeCard',
   ConnectionHistory = 'ConnectionHistory',
-  RuleHitCountCard = 'RuleHitCountCard',
-  HonkStatsCard = 'HonkStatsCard',
-}
-
-export enum MIHOMO {
-  Meta = 'meta',
-  Alpha = 'alpha',
-  Smart = 'smart',
-}
-
-export const MIHOMO_CHANNEL: Record<MIHOMO, { url: string; check_update_url: string }> = {
-  [MIHOMO.Meta]: {
-    url: 'https://github.com/metacubex/mihomo',
-    check_update_url: 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest',
-  },
-  [MIHOMO.Alpha]: {
-    url: 'https://github.com/metacubex/mihomo',
-    check_update_url:
-      'https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha',
-  },
-  [MIHOMO.Smart]: {
-    url: 'https://github.com/vernesong/mihomo',
-    check_update_url:
-      'https://api.github.com/repos/vernesong/mihomo/releases/tags/Prerelease-Alpha',
-  },
 }

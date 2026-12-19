@@ -81,7 +81,6 @@ import LanguageSelect from '@/components/settings/general/LanguageSelect.vue'
 import { useBackendReachability } from '@/composables/use-backend-reachability'
 import { BRAND } from '@/config/brand'
 import { ROUTE_NAME } from '@/constant'
-import { syncSettingsFromCore } from '@/helper/auto-import-settings'
 import { describeProbeFailure } from '@/helper/connectivity'
 import { showNotification } from '@/helper/notification'
 import { getBackendFromUrl, getBackendProbeUrl, getOriginBackend } from '@/helper/utils'
@@ -133,14 +132,6 @@ let detectController: AbortController | null = null
 const login = async (backend: SetupForm) => {
   addBackend(backend)
   await router.push({ name: ROUTE_NAME.proxies })
-
-  try {
-    await syncSettingsFromCore()
-  } catch (error) {
-    if (error !== 'unsupported') {
-      console.error('Failed to sync settings after login')
-    }
-  }
 }
 
 const handleSubmit = async (setupForm: SetupForm) => {

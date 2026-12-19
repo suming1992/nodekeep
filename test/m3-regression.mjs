@@ -1,5 +1,5 @@
 /*
- * M3 本地模拟回归：Mihomo / sing-box Clash API / 原生 gRPC-Web 三路测速、流量、
+ * M3 本地模拟回归：原生 sing-box gRPC-Web测速、流量、
  * 连接管理（关闭单连接）、日志、rules 可见性、断线重连去重与切换隔离。
  *
  * 入口：
@@ -31,7 +31,6 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createServer as createViteServer } from 'vite'
 import { connectBrowser, sleep, waitFor } from './lib/cdp.mjs'
-import { createClashConnections, createClashM3Mock } from './lib/clash-m3-mock.mjs'
 import { findFreePort } from './lib/ports.mjs'
 import {
   SERVICE_PATH,
@@ -50,7 +49,6 @@ import {
   encodeURLTestRequest,
 } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
-import { createMockDaeServer } from './mock-dae-server.mjs'
 
 const UPDATE_ENABLED = process.env.VITE_NODEKEEP_UPDATE === 'nodekeep'
 
@@ -70,10 +68,7 @@ const { values } = parseArgs({
 })
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const DIST_DIR =
-  (values['singbox-only'] || values['beta-storage-only']) && process.env.NODEKEEP_BETA_TEST_DIST
-    ? process.env.NODEKEEP_BETA_TEST_DIST
-    : join(REPO_ROOT, 'dist')
+const DIST_DIR = process.env.NODEKEEP_BETA_TEST_DIST ?? join(REPO_ROOT, 'dist')
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = packageJson.version
 const MOCK_ONLY = values['mock-only']
@@ -96,15 +91,6 @@ const section = (title) => console.log(`\n${title}`)
 const EXTERNAL_UPDATE_URLS = {
   'https://api.github.com/repos/suming1992/nodekeep/releases/latest': () => ({
     tag_name: `v${APP_VERSION}`,
-  }),
-  'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
-  }),
-  'https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
-  }),
-  'https://api.github.com/repos/vernesong/mihomo/releases/tags/Prerelease-Alpha': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
   }),
 }
 
@@ -813,66 +799,6 @@ const waitForValue = async (probe, options) => {
   return elapsed === null ? null : result
 }
 
-const openJsonWebSocket = (url, timeout = 5000) => {
-  const socket = new WebSocket(url)
-  const messages = []
-  const waiters = []
-  const notify = () => {
-    while (waiters.length && messages.length) waiters.shift()()
-  }
-
-  socket.onmessage = (event) => {
-    try {
-      messages.push(JSON.parse(String(event.data)))
-    } catch {
-      messages.push(event.data)
-    }
-    notify()
-  }
-
-  const opened = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('json websocket open timeout')), timeout)
-
-    socket.onopen = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    socket.onerror = () => {
-      clearTimeout(timer)
-      reject(new Error('json websocket connect failed'))
-    }
-  })
-
-  const waitMessage = async (count = 1, waitMs = timeout) => {
-    const started = Date.now()
-
-    while (messages.length < count) {
-      const remaining = waitMs - (Date.now() - started)
-      if (remaining <= 0) return null
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, remaining)
-        waiters.push(() => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
-    }
-    return messages[count - 1]
-  }
-
-  return {
-    socket,
-    messages,
-    opened,
-    waitMessage,
-    close: () => {
-      try {
-        socket.close()
-      } catch {}
-    },
-  }
-}
-
 const navigate = async (page, hash, waitMs = 250) => {
   await page.evaluate(`location.hash = ${JSON.stringify(hash)}`)
   await sleep(waitMs)
@@ -889,9 +815,8 @@ const waitForBodyExcludes = (page, text, timeout = 10000) =>
 
 // ---------- 场景 0：本地模拟协议自检（Node，含 --mock-only） ----------
 const runM3MockProtocolSelfCheck = async () => {
-  section('本地模拟协议自检：M3 URLTest / Status / Connections / Log / Clash API')
+  section('本地模拟协议自检：M3 URLTest / Status / Connections / Log')
   const mock = await createSingboxMockServer({ authToken: 'mock-secret' })
-  const clashMock = await createClashM3Mock({ version: { version: 'v1.19.0', meta: true } })
 
   try {
     const oldTime = mock.state.outbounds.find((item) => item.tag === 'Node-B').urlTestTime
@@ -998,7 +923,7 @@ const runM3MockProtocolSelfCheck = async () => {
     await connectionsWs.waitForMessage(3)
     const resetMessage = decodeConnectionEvents(connectionsWs.messages[2] ?? Buffer.alloc(0))
     const conn3 = {
-      ...createClashConnections()[0],
+      ...makeNativeConnections('new', 'new.example', 'Match')[0],
       id: 'conn-3',
       domain: 'new.example',
       destination: '10.9.9.9:443',
@@ -1081,41 +1006,8 @@ const runM3MockProtocolSelfCheck = async () => {
       `batch=${logBatch.messages.length} reset=${logReset.reset}`,
     )
     logsWs.close()
-
-    // Clash API 模拟自检
-    const versionRes = await fetch(`${clashMock.url}/version`)
-    const versionJson = await versionRes.json()
-    const rulesRes = await fetch(`${clashMock.url}/rules`)
-    const rulesJson = await rulesRes.json()
-    const delayRes = await fetch(
-      `${clashMock.url}/proxies/Node-A/delay?url=${encodeURIComponent('https://example.test')}&timeout=1500`,
-    )
-    const delayJson = await delayRes.json()
-    const clashWs = openJsonWebSocket(`${clashMock.wsUrl}/connections?token=mock-secret`)
-    await clashWs.opened
-    const initialSnapshot = await clashWs.waitMessage(1)
-    const deleteResponse = await fetch(`${clashMock.url}/connections/clash-conn-1`, {
-      method: 'DELETE',
-    })
-    const afterCloseSnapshot = await clashWs.waitMessage(2)
-    clashWs.close()
-    check(
-      'Clash M3 模拟：version/rules/delay/WS connections/DELETE 单连接',
-      versionJson.version === 'v1.19.0' &&
-        versionJson.meta === true &&
-        Array.isArray(rulesJson.rules) &&
-        rulesJson.rules.length === 2 &&
-        delayJson.delay === 123 &&
-        clashMock.state.delayRequests[0]?.query?.url === 'https://example.test' &&
-        clashMock.state.delayRequests[0]?.query?.timeout === '1500' &&
-        initialSnapshot.connections.length === 2 &&
-        deleteResponse.ok &&
-        afterCloseSnapshot.connections.length === 1 &&
-        clashMock.state.closeRequests[0]?.id === 'clash-conn-1',
-      `rules=${rulesJson.rules?.length} initial=${initialSnapshot.connections?.length} after=${afterCloseSnapshot.connections?.length}`,
-    )
   } finally {
-    await Promise.all([mock.close(), clashMock.close()])
+    await mock.close()
   }
 }
 
@@ -1259,7 +1151,7 @@ const streamBackend = (uuid, mock, type) => ({
   host: '127.0.0.1',
   port: String(mock.port),
   secondaryPath: '',
-  password: type === 'clash' ? 'clash-secret' : 'test-secret',
+  password: 'test-secret',
   label: uuid,
 })
 
@@ -1272,7 +1164,6 @@ const openStreamSpeedPage = ({ appUrl, browser }, backends) =>
       'setup/api-list': JSON.stringify(backends),
       'setup/active-uuid': backends[0].uuid,
       'config/auto-ip-check': 'false',
-      'config/check-upgrade-core': 'false',
       'config/connection-display-style': 'table',
       'config/two-columns': 'false',
     },
@@ -1968,131 +1859,6 @@ const runNativeStreamSpeeds = async (target) => {
   }
 }
 
-const runClashStreamSpeeds = async (target) => {
-  section('Clash 断流、重连首包、切换隔离及宕机')
-  const a = await createClashM3Mock()
-  const b = await createClashM3Mock()
-  let page
-  let bClosed = false
-  try {
-    b.state.connections[0].metadata.host = 'stream-b.example'
-    b.state.connections[0].rulePayload = 'stream-b.example'
-    page = await openStreamSpeedPage(target, [
-      streamBackend('Stream A', a, 'clash'),
-      streamBackend('Stream B', b, 'clash'),
-    ])
-    assert.notEqual(await waitForBodyIncludes(page, 'clash2.example'), null)
-    const [first, second] = a.state.connections
-    const gone = {
-      ...second,
-      id: 'clash-conn-gone',
-      metadata: { ...second.metadata, host: 'gone-stream.example' },
-      rulePayload: 'gone-stream.example',
-    }
-    const update = (download, others = []) =>
-      a.pushConnectionsSnapshot({ connections: [{ ...first, download }, ...others] })
-    const speed = (value, timeout) => waitConnectionSpeed(page, 'clash.example', value, timeout)
-    const historyCounts = () =>
-      page.evaluateJson(`import('/src/store/conn-history.ts').then((history) => {
-        document.dispatchEvent(new Event('visibilitychange'))
-        const rows = history.aggregatedDataMap.value.destination
-        return JSON.stringify(['clash2.example', 'gone-stream.example', 'clash.example']
-          .map(host => rows.find(row => row.key === host)?.count ?? 0))
-      })`)
-    update(first.download + 51200, [gone])
-    assert.equal(await speed('51.2 kB/s'), true)
-    await sleep(400)
-    check(
-      'Clash 健康静默保留连接和分组速率',
-      (await speed('51.2 kB/s')) && (await checkProxyGroupSpeed(page, 'ClashGroup', '51.2 kB/s')),
-    )
-
-    if (SOURCE_MODE) {
-      assert.notEqual(
-        await waitFor(async () => (await historyCounts())[0] === 1, { timeout: 4000 }),
-        null,
-      )
-    }
-    a.state.connections = [{ ...a.state.connections[0], download: first.download + 201200 }]
-    assert.equal(a.dropWs('connections'), 1)
-    check('Clash 连接流退避期保留连接行并归零', await speed('0 B/s', 750))
-    assert.notEqual(await waitFor(() => a.activeWsConnections('connections') === 1), null)
-    check(
-      'Clash 重连首包忽略断线累计并归零分组',
-      (await speed('0 B/s')) && (await checkProxyGroupSpeed(page, 'ClashGroup', '0 B/s')),
-    )
-    await selectConnectionTab(page, 'allConnections')
-    const historyVisible = await waitForBodyIncludes(page, 'gone-stream.example', 4000)
-    const previousRows = await connectionRows(page, 'clash2.example')
-    const goneRows = await connectionRows(page, 'gone-stream.example')
-    check(
-      'Clash 重连首包未新增或重复关闭历史',
-      historyVisible !== null && previousRows.length === 1 && goneRows.length === 1,
-      `prior=${previousRows.length} gone=${goneRows.length}`,
-    )
-    if (SOURCE_MODE) {
-      check(
-        'Clash 聚合历史仅记真实消失连接一次',
-        (await waitFor(async () => (await historyCounts()).join(',') === '1,1,0', {
-          timeout: 4000,
-        })) !== null,
-      )
-    }
-    await selectConnectionTab(page, 'activeConnections')
-    update(first.download + 201200 + 8888)
-    check('Clash 后续快照从首包基准正常差分', await speed('8.89 kB/s'))
-
-    await navigate(page, '#/overview')
-    a.pushTraffic({ down: 61200, up: 16000 })
-    assert.equal(await waitForSpeeds(page, '16', '61.2'), true)
-    assert.equal(a.dropWs('traffic'), 1)
-    check('Clash 流量流独立归零概览上下行', await waitForSpeeds(page, '0', '0'))
-    assert.notEqual(await waitFor(() => a.activeWsConnections('traffic') === 1), null)
-    a.pushTraffic({ down: 32000, up: 8000 })
-    check('Clash 流量流重连后恢复概览上下行', await waitForSpeeds(page, '8', '32'))
-    await navigate(page, '#/connections')
-    check('Clash 流量流关闭和恢复不覆盖健康连接速率', await speed('8.89 kB/s'))
-    await navigate(page, '#/proxies')
-    assert.equal(a.dropWs('connections'), 1)
-    await switchBackendViaUi(page, 'Stream A', 'Stream B')
-    await navigate(page, '#/connections')
-    assert.notEqual(await waitForBodyIncludes(page, 'stream-b.example'), null)
-    const oldConnectionAttempts = () =>
-      a.state.wsConnections.filter((socket) => socket.type === 'connections').length
-    const before = oldConnectionAttempts()
-    const [next] = b.state.connections
-    b.pushConnectionsSnapshot({ connections: [{ ...next, download: next.download + 40000 }] })
-    assert.equal(await waitConnectionSpeed(page, 'stream-b.example', '40 kB/s'), true)
-    await sleep(1100)
-    check(
-      'Clash 后端切换取消旧流重试且不覆盖新速率',
-      a.activeWsConnections('connections') === 0 &&
-        oldConnectionAttempts() === before &&
-        (await waitConnectionSpeed(page, 'stream-b.example', '40 kB/s')) &&
-        !(await bodyIncludes(page, 'clash.example')),
-      `old=${a.activeWsConnections('connections')} attempts=${before}->${oldConnectionAttempts()}`,
-    )
-    await navigate(page, '#/overview')
-    b.pushTraffic({ down: 61200, up: 16000 })
-    assert.equal(await waitForSpeeds(page, '16', '61.2'), true)
-    await b.close()
-    bClosed = true
-    await sleep(2500)
-    const overviewZero = await waitForSpeeds(page, '0', '0')
-    await navigate(page, '#/connections')
-    check(
-      'Clash 宕机持续重连期间连接、分组与概览均归零',
-      overviewZero &&
-        (await waitConnectionSpeed(page, 'stream-b.example', '0 B/s')) &&
-        (await checkProxyGroupSpeed(page, 'ClashGroup', '0 B/s')),
-    )
-  } finally {
-    await page?.close()
-    await a.close()
-    if (!bClosed) await b.close()
-  }
-}
-
 const checkNativeClosedLimit = async (page, mock) => {
   const fixture = Array.from({ length: 502 }, (_, index) => {
     const id = `cap-${String(index + 1).padStart(4, '0')}`
@@ -2217,16 +1983,6 @@ const readNativeLogs = (page) =>
     JSON.stringify(m.logs.value.map((item) => ({ type: item.type, payload: item.payload, seq: item.seq }))),
   )`)
 
-const readNativeRules = (page) =>
-  page.evaluateJson(`Promise.all([
-    import('/src/assembly/rules.ts'),
-    import('/src/assembly/backend.ts'),
-  ]).then(([rules, backend]) => JSON.stringify({
-    count: rules.rules.value.length,
-    canRulesPage: backend.can('rulesPage'),
-    clashRulesAvailable: backend.clashRulesAvailable?.value,
-  }))`)
-
 const readNativeBackendProbe = (page) =>
   page.evaluateJson(`import('/src/assembly/backend.ts').then((m) => JSON.stringify({
     core: m.core.value,
@@ -2277,8 +2033,6 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
         'setup/active-uuid': 'native-m3',
         'config/two-columns': 'false',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
         'config/connection-display-style': 'table',
         'config/log-level': 'info',
       },
@@ -2648,7 +2402,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
     })
     const afterResetState = SOURCE_MODE ? await readNativeOverview(page) : null
     const conn3 = {
-      ...createClashConnections()[0],
+      ...makeNativeConnections('new', 'new.example', 'Match')[0],
       id: 'conn-3',
       domain: 'after-reset.example',
       destination: '10.9.9.9:443',
@@ -2701,15 +2455,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       async () => (await page.evaluate('location.hash')).startsWith('#/proxies'),
       { timeout: 6000, interval: 120 },
     )
-    const rulesState = SOURCE_MODE ? await readNativeRules(page) : null
-    check(
-      '原生不提供全量规则页：/rules 重定向且无规则列表',
-      redirected !== null &&
-        (!SOURCE_MODE || (rulesState?.count === 0 && rulesState?.canRulesPage === false)),
-      SOURCE_MODE
-        ? `count=${rulesState?.count} canRulesPage=${rulesState?.canRulesPage}`
-        : `hash=${await page.evaluate('location.hash')}`,
-    )
+    check('原生规则页旧路径回到代理页', redirected !== null)
 
     // --- 原生日志：增量 + reset ---
     await navigate(page, '#/logs', 400)
@@ -2847,8 +2593,6 @@ const runNativeReconnectScenario = async ({ appUrl, browser }) => {
         ]),
         'setup/active-uuid': 'native-reconnect',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
         'config/connection-display-style': 'table',
         'config/log-level': 'info',
       },
@@ -3154,8 +2898,6 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
         'setup/active-uuid': 'm3-a',
         'config/two-columns': 'false',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
         'config/connection-display-style': 'table',
         'config/log-level': 'info',
       },
@@ -3355,715 +3097,6 @@ const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
   }
 }
 
-const readClashBackendState = (page) =>
-  page.evaluateJson(`Promise.all([
-    import('/src/assembly/backend.ts'),
-    import('/src/assembly/rules.ts'),
-  ]).then(([backend, rules]) => JSON.stringify({
-    core: backend.core.value,
-    rulesPage: backend.can('rulesPage'),
-    ruleToggle: backend.can('ruleToggle'),
-    ruleProviders: backend.can('ruleProviders'),
-    clashRulesAvailable: backend.clashRulesAvailable?.value,
-    rulesCount: rules.rules.value.length,
-  }))`)
-
-const readRulesUiStats = (page) =>
-  page.evaluateJson(`JSON.stringify({
-    toggles: document.querySelectorAll('input.toggle').length,
-    updateIcons: [...document.querySelectorAll('svg')].filter(
-      (el) => el.classList.contains('h-3.5') && el.classList.contains('opacity-60'),
-    ).length,
-    navRules: !!document.querySelector('[data-nav-key="rules"]'),
-    hash: location.hash,
-  })`)
-
-const navHas = (page, key) =>
-  page.evaluate(`!!document.querySelector('[data-nav-key=${JSON.stringify(key)}]')`)
-
-const runClashM3Scenario = async ({ appUrl, browser }) => {
-  section('两条 Clash 路径：Mihomo 与 sing-box Clash API 的测速/流量/连接/日志')
-  const variants = [
-    {
-      name: 'Mihomo Clash API',
-      version: { version: 'v1.19.0', meta: true },
-      groupName: 'MihomoGroup',
-    },
-    {
-      name: 'sing-box Clash API',
-      version: { version: 'sing-box 1.12.0' },
-      groupName: 'SingboxClashGroup',
-    },
-  ]
-
-  for (const variant of variants) {
-    const mock = await createClashM3Mock({
-      version: variant.version,
-      groupName: variant.groupName,
-      rulesStatus: 200,
-      delayValue: 123,
-    })
-    mock.state.connections[0].metadata.smartBlock = 'normal'
-    for (const connection of mock.state.connections) {
-      connection.chains[0] = variant.groupName
-    }
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/proxies',
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: `clash-m3-${variant.groupName}`,
-              type: 'clash',
-              protocol: 'http',
-              host: '127.0.0.1',
-              port: String(mock.port),
-              secondaryPath: '',
-              password: 'clash-secret',
-              label: variant.name,
-            },
-          ]),
-          'setup/active-uuid': `clash-m3-${variant.groupName}`,
-          'config/two-columns': 'false',
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-          'config/connection-display-style': 'table',
-          'config/log-level': 'info',
-        },
-      })
-
-      assert.notEqual(await waitGroupVisible(page, variant.groupName), null)
-      await waitFor(
-        () =>
-          mock.activeWsConnections('connections') === 1 &&
-          mock.activeWsConnections('traffic') === 1 &&
-          mock.activeWsConnections('memory') === 1 &&
-          mock.activeWsConnections('logs') === 1,
-        { timeout: 10000, interval: 150 },
-      )
-
-      // --- 测速 ---
-      assert.equal(await expandGroup(page, variant.groupName), true)
-      await waitFor(async () => (await activeNodeInGroup(page, variant.groupName)) === 'Node-A', {
-        timeout: 8000,
-        interval: 120,
-      })
-      const clickLatency = await page.evaluate(`(() => {
-        const root = document.querySelector('[data-group-name=${JSON.stringify(variant.groupName)}]')
-        const card = [...root.querySelectorAll('.proxies-scrollable-parent [data-index] > div')].find(
-          (el) => (el.innerText || '').split('\\n')[0].trim() === 'Node-B',
-        )
-        const tag = card?.querySelector('.latency-tag')
-        if (!tag) return 'missing-latency-tag'
-        tag.click()
-        return 'clicked-latency-tag'
-      })()`)
-      const delayRequested = await waitFor(
-        () =>
-          mock.state.delayRequests.some(
-            (item) => item.kind === 'proxy' && item.name === 'Node-B' && item.status === 200,
-          ),
-        { timeout: 6000, interval: 100 },
-      )
-      const delayRequest = mock.state.delayRequests.find(
-        (item) => item.kind === 'proxy' && item.name === 'Node-B',
-      )
-      const nodeB = mock.state.proxies['Node-B']
-      if (SOURCE_MODE) {
-        const proxyState = await waitForValue(
-          async () => {
-            const current = await page.evaluateJson(
-              `import('/src/assembly/proxies/state.ts').then((m) => JSON.stringify({
-                delay: m.proxyMap.value['Node-B']?.history?.at(-1)?.delay ?? 0,
-                delayA: m.proxyMap.value['Node-A']?.history?.at(-1)?.delay ?? 0,
-              }))`,
-            )
-            return current.delay === 123 ? current : null
-          },
-          { timeout: 8000, interval: 150 },
-        )
-        check(
-          `${variant.name}：节点测速请求正确并回读新延迟`,
-          clickLatency === 'clicked-latency-tag' &&
-            delayRequested !== null &&
-            delayRequest?.query?.url &&
-            delayRequest?.query?.timeout &&
-            nodeB?.history?.at(-1)?.delay === 123 &&
-            proxyState?.delay === 123 &&
-            proxyState?.delayA === 50,
-          `delay=${proxyState?.delay} timeout=${delayRequest?.query?.timeout}`,
-        )
-      } else {
-        const latencyText = await waitForValue(
-          async () => {
-            const text = await page.evaluate(`(() => {
-              const root = document.querySelector('[data-group-name=${JSON.stringify(variant.groupName)}]')
-              const card = [...root.querySelectorAll('.proxies-scrollable-parent [data-index] > div')].find(
-                (el) => (el.innerText || '').split('\\n')[0].trim() === 'Node-B',
-              )
-              return card?.querySelector('.latency-tag')?.innerText?.trim() ?? ''
-            })()`)
-            return text.includes('123') ? text : null
-          },
-          { timeout: 8000, interval: 150 },
-        )
-        check(
-          `${variant.name}：节点测速请求正确并更新 UI 延迟（dist 黑盒）`,
-          clickLatency === 'clicked-latency-tag' &&
-            delayRequested !== null &&
-            delayRequest?.query?.url &&
-            delayRequest?.query?.timeout &&
-            String(latencyText ?? '').includes('123'),
-          `latency=${latencyText}`,
-        )
-      }
-
-      // --- 流量/内存 ---
-      await navigate(page, '#/overview', 400)
-      mock.pushTraffic({ up: 1111, down: 2222, upTotal: 3333, downTotal: 4444 })
-      mock.pushMemory({ inuse: 555000 })
-      if (SOURCE_MODE) {
-        const overview = await waitForValue(
-          async () => {
-            const current = await readNativeOverview(page)
-            return current.downloadSpeed === 2222 &&
-              current.uploadSpeed === 1111 &&
-              current.downloadTotal === 4444 &&
-              current.uploadTotal === 3333 &&
-              current.memory === 555000
-              ? current
-              : null
-          },
-          { timeout: 8000, interval: 150 },
-        )
-        check(
-          `${variant.name}：/traffic 与 /memory 推送写入流量/内存`,
-          mock.state.pushCounts.traffic >= 1 &&
-            mock.state.pushCounts.memory >= 1 &&
-            mock.activeWsConnections('traffic') === 1 &&
-            mock.activeWsConnections('memory') === 1 &&
-            overview?.downloadSpeed === 2222 &&
-            overview?.uploadSpeed === 1111 &&
-            overview?.downloadTotal === 4444 &&
-            overview?.uploadTotal === 3333 &&
-            overview?.memory === 555000,
-          `speed=${overview?.downloadSpeed}/${overview?.uploadSpeed} memory=${overview?.memory}`,
-        )
-      } else {
-        await sleep(500)
-        check(
-          `${variant.name}：/traffic 与 /memory WS 已连接并推送（dist 黑盒）`,
-          mock.state.pushCounts.traffic >= 1 &&
-            mock.state.pushCounts.memory >= 1 &&
-            mock.activeWsConnections('traffic') === 1 &&
-            mock.activeWsConnections('memory') === 1,
-        )
-      }
-
-      check(
-        `${variant.name}：概览显示本次推送的上下行速度`,
-        await waitForSpeeds(page, '1.11', '2.22'),
-      )
-      // --- 连接：规则可见、关闭单连接 ---
-      await navigate(page, '#/connections', 400)
-      const ruleVisible = await waitForBodyIncludes(page, 'DomainSuffix: clash.example', 10000)
-      const otherVisible = await bodyIncludes(page, 'clash2.example')
-      check(
-        `${variant.name}：连接列表显示连接命中规则`,
-        ruleVisible !== null && otherVisible,
-        'rule=DomainSuffix: clash.example',
-      )
-      const actionCount = await page.evaluate(`[...document.querySelectorAll('tbody tr')]
-        .find(row => row.innerText.includes('clash.example'))?.querySelectorAll('button.btn-circle').length`)
-      check(
-        `${variant.name}：仅 Mihomo 对支持的连接显示额外的阻断操作`,
-        actionCount === (variant.version.meta ? 2 : 1),
-        `actions=${actionCount}`,
-      )
-      if (variant.version.meta) {
-        const [first, second] = mock.state.connections
-        mock.pushConnectionsSnapshot({
-          connections: [{ ...first, download: first.download + 4096 }, second],
-        })
-        const before = await waitConnectionSpeed(page, 'clash.example', '4.1 kB/s')
-        await toggleConnectionsPause(page)
-        mock.pushConnectionsSnapshot({
-          connections: [{ ...first, download: first.download + 5120 }],
-        })
-        await sleep(350)
-        const frozen = await bodyIncludes(page, 'clash2.example')
-        const frozenSpeed = await waitConnectionSpeed(page, 'clash.example', '4.1 kB/s')
-        const frozenGroup = await checkProxyGroupSpeed(page, variant.groupName, '4.1 kB/s')
-        const pushes = mock.state.pushCounts.connections
-        await toggleConnectionsPause(page)
-        const resumed = await waitConnectionSpeed(page, 'clash.example', '1.02 kB/s')
-        const removed = await waitForBodyExcludes(page, 'clash2.example', 4000)
-        const resumedGroup = await checkProxyGroupSpeed(page, variant.groupName, '1.02 kB/s')
-        await selectConnectionTab(page, 'allConnections')
-        const history = await waitForBodyIncludes(page, 'clash2.example', 4000)
-        check(
-          'Mihomo 暂停时保留原快照，静默恢复时采用相邻快照差值并补上消失连接的历史',
-          before &&
-            frozen &&
-            frozenSpeed &&
-            frozenGroup &&
-            resumed &&
-            resumedGroup &&
-            removed !== null &&
-            history !== null &&
-            (await connectionRows(page, 'clash2.example')).length === 1 &&
-            mock.state.pushCounts.connections === pushes,
-        )
-        await selectConnectionTab(page, 'activeConnections')
-        mock.pushConnectionsSnapshot({ connections: [mock.state.connections[0], second] })
-        await waitForBodyIncludes(page, 'clash2.example', 4000)
-      }
-      await checkCloseFailure(page, mock, 'clash.example', 'clash-conn-1')
-      const closeClick = await clickConnectionClose(page, 'clash.example')
-      const closeRequested = await waitFor(
-        () =>
-          mock.state.closeRequests.some(
-            (item) => item.id === 'clash-conn-1' && item.result === 'closed',
-          ),
-        { timeout: 6000, interval: 100 },
-      )
-      const targetGone = await waitForBodyExcludes(page, 'clash.example', 8000)
-      const otherStill = await waitForBodyIncludes(page, 'clash2.example', 8000)
-      const deleteRecord = mock.state.requests.find(
-        (item) =>
-          item.method === 'DELETE' &&
-          item.path === '/connections/clash-conn-1' &&
-          item.status === 200,
-      )
-      if (SOURCE_MODE) {
-        const connState = await readNativeOverview(page)
-        check(
-          `${variant.name}：关闭单连接发出 DELETE /connections/{id}，仅移除目标`,
-          closeClick !== 'missing-button' &&
-            closeClick !== 'missing-card-button' &&
-            closeRequested !== null &&
-            deleteRecord !== undefined &&
-            mock.state.connections.length === 1 &&
-            mock.state.connections[0]?.id === 'clash-conn-2' &&
-            targetGone !== null &&
-            otherStill !== null &&
-            connState.active.length === 1 &&
-            connState.active[0]?.id === 'clash-conn-2' &&
-            connState.closed.includes('clash-conn-1'),
-          `click=${closeClick} active=${connState.active.map((item) => item.id).join(',')}`,
-        )
-      } else {
-        check(
-          `${variant.name}：关闭单连接发出 DELETE /connections/{id}，仅移除目标（dist 黑盒）`,
-          closeClick !== 'missing-button' &&
-            closeClick !== 'missing-card-button' &&
-            closeRequested !== null &&
-            deleteRecord !== undefined &&
-            mock.state.connections.length === 1 &&
-            targetGone !== null &&
-            otherStill !== null,
-          `click=${closeClick}`,
-        )
-      }
-
-      // --- 日志 ---
-      await navigate(page, '#/logs', 400)
-      const logWs = mock.state.wsConnections.find((item) => item.type === 'logs' && item.open)
-      mock.pushLog({ type: 'info', payload: 'M3-CLASH-LOG-1' })
-      const logShown = await waitForBodyIncludes(page, 'M3-CLASH-LOG-1', 8000)
-      mock.pushLog({ type: 'error', payload: 'M3-CLASH-LOG-2' })
-      const log2Shown = await waitForBodyIncludes(page, 'M3-CLASH-LOG-2', 8000)
-      if (SOURCE_MODE) {
-        const logs = await waitForValue(
-          async () => {
-            const current = await readNativeLogs(page)
-            return current.length === 2 ? current : null
-          },
-          { timeout: 8000, interval: 150 },
-        )
-        check(
-          `${variant.name}：/logs WS 携带级别参数，日志增量显示`,
-          logWs?.query?.level === 'info' &&
-            mock.activeWsConnections('logs') === 1 &&
-            logShown !== null &&
-            log2Shown !== null &&
-            logs?.some((item) => item.payload === 'M3-CLASH-LOG-1') &&
-            logs?.some((item) => item.payload === 'M3-CLASH-LOG-2'),
-          `level=${logWs?.query?.level} count=${logs?.length}`,
-        )
-      } else {
-        check(
-          `${variant.name}：/logs WS 携带级别参数，日志增量显示（dist 黑盒）`,
-          logWs?.query?.level === 'info' &&
-            mock.activeWsConnections('logs') === 1 &&
-            logShown !== null &&
-            log2Shown !== null,
-          `level=${logWs?.query?.level}`,
-        )
-      }
-
-      const connectionsBefore = mock.state.wsConnections.length
-      assert.equal(mock.dropWs('logs'), 1)
-      const reopened = await waitFor(() => mock.activeWsConnections('logs') === 1, {
-        timeout: 6000,
-      })
-      assert.notEqual(reopened, null, 'Clash 日志流未重连')
-      mock.pushLog({ type: 'error', payload: 'M3-CLASH-LOG-2' })
-      mock.pushLog({ type: 'info', payload: 'M3-CLASH-LOG-3' })
-      const newLog = await waitForBodyIncludes(page, 'M3-CLASH-LOG-3', 5000)
-      const copies = await page.evaluate(
-        `document.body.innerText.split('M3-CLASH-LOG-2').length - 1`,
-      )
-      check(
-        `${variant.name}：日志断线仅重连一次，末帧回放不重复且后续可见`,
-        newLog !== null &&
-          copies === 1 &&
-          mock.state.wsConnections.length === connectionsBefore + 1 &&
-          mock.activeWsConnections('logs') === 1,
-      )
-      const external = await checkPage(page)
-      check(
-        `${variant.name}：外部请求受拦截${variant.version.meta === true ? '（仅模拟更新源）' : ''}`,
-        variant.version.meta === true
-          ? isAllowedFakeUpdateRequest(external)
-          : external.length === 0,
-        describeExternal(external),
-      )
-    } finally {
-      if (page) await page.close()
-      await mock.close()
-    }
-  }
-}
-
-const createRulesFixture = (groupName) => [
-  {
-    type: 'DOMAIN-SUFFIX',
-    payload: 'clash.example',
-    proxy: groupName,
-    size: -1,
-    uuid: 'rule-1',
-    extra: { hitCount: 3, missCount: 1 },
-  },
-  {
-    type: 'RuleSet',
-    payload: 'proxy-rules',
-    proxy: groupName,
-    size: 10,
-    uuid: 'rule-2',
-    extra: { hitCount: 1, missCount: 2 },
-  },
-]
-
-const createRuleProvidersFixture = () => ({
-  'proxy-rules': {
-    name: 'proxy-rules',
-    behavior: 'domain',
-    ruleCount: 10,
-    vehicleType: 'HTTP',
-    updatedAt: new Date().toISOString(),
-  },
-})
-
-const runRulesVisibilityScenario = async ({ appUrl, browser }) => {
-  section('rules 可见性：Mihomo 保留；sing-box Clash API 200 只读、404/405/501 隐藏')
-
-  // Mihomo：保留规则页与可编辑操作
-  {
-    const groupName = 'MihomoRulesGroup'
-    const mock = await createClashM3Mock({
-      version: { version: 'v1.19.0', meta: true },
-      groupName,
-      rulesStatus: 200,
-      rules: createRulesFixture(groupName),
-      ruleProviders: createRuleProvidersFixture(),
-    })
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/proxies',
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: 'mihomo-rules',
-              type: 'clash',
-              protocol: 'http',
-              host: '127.0.0.1',
-              port: String(mock.port),
-              secondaryPath: '',
-              password: '',
-              label: 'Mihomo Rules',
-            },
-          ]),
-          'setup/active-uuid': 'mihomo-rules',
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-        },
-      })
-
-      assert.notEqual(await waitGroupVisible(page, groupName), null)
-      await waitFor(
-        () =>
-          mock.state.requests.some(
-            (item) => item.method === 'GET' && item.path === '/rules' && item.status === 200,
-          ),
-        { timeout: 8000, interval: 100 },
-      )
-      if (!values.mobile) {
-        assert.notEqual(
-          await waitFor(() => navHas(page, 'rules'), { timeout: 5000, interval: 100 }),
-          null,
-        )
-      }
-      await navigate(page, '#/rules', 400)
-      const ruleText = await waitForBodyIncludes(page, 'clash.example', 10000)
-      const ruleSetText = await bodyIncludes(page, 'proxy-rules')
-      const stats = await waitForValue(
-        async () => {
-          const current = await readRulesUiStats(page)
-          return current.toggles > 0 ? current : null
-        },
-        { timeout: 8000, interval: 150 },
-      )
-      const backendState = SOURCE_MODE ? await readClashBackendState(page) : null
-      check(
-        'Mihomo：规则页可见且保留可编辑开关/规则提供者更新',
-        ruleText !== null &&
-          ruleSetText &&
-          stats?.hash.startsWith('#/rules') &&
-          stats?.toggles >= 2 &&
-          stats?.updateIcons >= 1 &&
-          (!SOURCE_MODE ||
-            (backendState?.rulesPage === true &&
-              backendState?.ruleToggle === true &&
-              backendState?.ruleProviders === true &&
-              backendState?.rulesCount === 2)),
-        `toggles=${stats?.toggles} updateIcons=${stats?.updateIcons}`,
-      )
-
-      await page.evaluate(`document.querySelector('input.toggle')?.click()`)
-      const toggleWritten = await waitFor(
-        () =>
-          mock.state.writes.some((item) => item.method === 'PUT' && item.path === '/rules/rule-1'),
-        { timeout: 6000, interval: 100 },
-      )
-      check(
-        'Mihomo：规则开关仍可写回后端（PUT /rules/{uuid}）',
-        toggleWritten !== null &&
-          mock.state.writes.some((item) => item.method === 'PUT' && item.path === '/rules/rule-1'),
-        `writes=${mock.state.writes.length}`,
-      )
-      const external = await checkPage(page)
-      check(
-        'Mihomo rules 场景外部请求受拦截（仅模拟更新源）',
-        isAllowedFakeUpdateRequest(external),
-        describeExternal(external),
-      )
-    } finally {
-      if (page) await page.close()
-      await mock.close()
-    }
-  }
-
-  // sing-box Clash API：/rules 200 可看只读
-  {
-    const groupName = 'SboxRulesGroup'
-    const mock = await createClashM3Mock({
-      version: { version: 'sing-box 1.12.0' },
-      groupName,
-      rulesStatus: 200,
-      rules: createRulesFixture(groupName),
-      ruleProviders: createRuleProvidersFixture(),
-    })
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/proxies',
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: 'sbox-rules-200',
-              type: 'clash',
-              protocol: 'http',
-              host: '127.0.0.1',
-              port: String(mock.port),
-              secondaryPath: '',
-              password: '',
-              label: 'Sbox Rules 200',
-            },
-          ]),
-          'setup/active-uuid': 'sbox-rules-200',
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-        },
-      })
-
-      assert.notEqual(await waitGroupVisible(page, groupName), null)
-      await waitFor(
-        () =>
-          mock.state.requests.some(
-            (item) => item.method === 'GET' && item.path === '/rules' && item.status === 200,
-          ),
-        { timeout: 8000, interval: 100 },
-      )
-      const navReady =
-        values.mobile ||
-        (await waitFor(() => navHas(page, 'rules'), { timeout: 8000, interval: 100 })) !== null
-      let backendState = null
-      if (SOURCE_MODE) {
-        backendState = await waitForValue(
-          async () => {
-            const current = await readClashBackendState(page)
-            return current.clashRulesAvailable && current.rulesPage && current.rulesCount === 2
-              ? current
-              : null
-          },
-          { timeout: 6000, interval: 100 },
-        )
-      }
-      await navigate(page, '#/rules', 400)
-      const ruleText = await waitForBodyIncludes(page, 'clash.example', 10000)
-      const ruleSetText = await bodyIncludes(page, 'proxy-rules')
-      const stats = await readRulesUiStats(page)
-      check(
-        'sing-box Clash API：/rules 成功可进入规则页，内容可见且只读（无开关/更新入口）',
-        navReady &&
-          ruleText !== null &&
-          ruleSetText &&
-          stats?.hash.startsWith('#/rules') &&
-          stats?.toggles === 0 &&
-          stats?.updateIcons === 0 &&
-          mock.state.writes.length === 0 &&
-          (!SOURCE_MODE ||
-            (backendState?.clashRulesAvailable === true &&
-              backendState?.rulesPage === true &&
-              backendState?.ruleToggle === false &&
-              backendState?.ruleProviders === false &&
-              backendState?.rulesCount === 2)),
-        SOURCE_MODE
-          ? `toggles=${stats?.toggles} updateIcons=${stats?.updateIcons} canToggle=${backendState?.ruleToggle} available=${backendState?.clashRulesAvailable}`
-          : `toggles=${stats?.toggles} updateIcons=${stats?.updateIcons} hash=${stats?.hash}`,
-      )
-      const external = await checkPage(page)
-      check(
-        'sing-box Clash API /rules 200 场景无外部网络请求',
-        external.length === 0,
-        describeExternal(external),
-      )
-    } finally {
-      if (page) await page.close()
-      await mock.close()
-    }
-  }
-
-  // sing-box Clash API：/rules 404 / 405 / 501 隐藏
-  for (const status of [404, 405, 501]) {
-    const groupName = `SboxRules${status}Group`
-    const mock = await createClashM3Mock({
-      version: { version: 'sing-box 1.12.0' },
-      groupName,
-      rulesStatus: status,
-      rules: createRulesFixture(groupName),
-      ruleProviders: createRuleProvidersFixture(),
-    })
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/proxies',
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: `sbox-rules-${status}`,
-              type: 'clash',
-              protocol: 'http',
-              host: '127.0.0.1',
-              port: String(mock.port),
-              secondaryPath: '',
-              password: '',
-              label: `Sbox Rules ${status}`,
-            },
-          ]),
-          'setup/active-uuid': `sbox-rules-${status}`,
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-        },
-      })
-
-      assert.notEqual(await waitGroupVisible(page, groupName), null)
-      const probed = await waitFor(
-        () =>
-          mock.state.requests.some(
-            (item) => item.method === 'GET' && item.path === '/rules' && item.status === status,
-          ),
-        { timeout: 8000, interval: 100 },
-      )
-      const navHidden = await waitFor(async () => (await navHas(page, 'rules')) === false, {
-        timeout: 8000,
-        interval: 120,
-      })
-      let backendState = null
-      if (SOURCE_MODE) {
-        backendState = await waitForValue(
-          async () => {
-            const current = await readClashBackendState(page)
-            return current.clashRulesAvailable === false && current.rulesPage === false
-              ? current
-              : null
-          },
-          { timeout: 6000, interval: 100 },
-        )
-      }
-      await navigate(page, '#/rules', 250)
-      const redirected = await waitFor(
-        async () => (await page.evaluate('location.hash')).startsWith('#/proxies'),
-        { timeout: 6000, interval: 120 },
-      )
-      const rulesVisible = await bodyIncludes(page, 'clash.example')
-      check(
-        `sing-box Clash API：/rules ${status} 隐藏规则页并重定向到代理页`,
-        probed !== null &&
-          navHidden !== null &&
-          redirected !== null &&
-          rulesVisible === false &&
-          (!SOURCE_MODE ||
-            (backendState?.clashRulesAvailable === false &&
-              backendState?.rulesPage === false &&
-              backendState?.rulesCount === 0)),
-        SOURCE_MODE
-          ? `available=${backendState?.clashRulesAvailable} rules=${backendState?.rulesCount} hash=${await page.evaluate('location.hash')}`
-          : `hash=${await page.evaluate('location.hash')}`,
-      )
-      const external = await checkPage(page)
-      check(
-        `sing-box Clash API：/rules ${status} 场景无外部网络请求`,
-        external.length === 0,
-        describeExternal(external),
-      )
-    } finally {
-      if (page) await page.close()
-      await mock.close()
-    }
-  }
-}
-
-// 仅使用公开 UI 发起测速。持续记录提示和显示过的数值，避免只在超时后采样漏掉短暂误报。
 const runUnconfirmedUrlTest = async (page, mock) => {
   assert.notEqual(await waitGroupVisible(page, 'Proxy'), null)
   assert.equal(await expandGroup(page, 'Proxy'), true)
@@ -4255,8 +3288,6 @@ const runNativeFailures = async ({ appUrl, browser }) => {
           'config/language': 'zh-CN',
           'config/speedtest-timeout': '5000',
           'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
           'config/log-level': 'info',
         },
       })
@@ -4273,22 +3304,8 @@ const runNativeFailures = async ({ appUrl, browser }) => {
 }
 
 const runUdpIdleScenario = async ({ appUrl, browser }) => {
-  section('UDP 空闲自动断开：累计快照、原生增量、重连及同名连接')
-  const ids = ['idle', 'up-only', 'down-only', 'tcp']
-  const clashBase = createClashConnections()[0]
+  section('UDP 空闲自动断开：原生增量与重连')
   const nativeBase = makeNativeConnections('idle', 'idle.example', 'Match')[0]
-  const clash = await createClashM3Mock({
-    connections: ids.map((id) => ({
-      ...clashBase,
-      id,
-      start: '2020-01-01T00:00:00Z',
-      metadata: {
-        ...clashBase.metadata,
-        network: id === 'tcp' ? 'tcp' : 'udp',
-        host: `${id}.example`,
-      },
-    })),
-  })
   const native = await createSingboxMockServer({
     connections: [
       { id: 'idle', destination: '192.0.2.10:8443', domain: '', protocol: 'quic' },
@@ -4308,29 +3325,18 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
   const tick = async (backend, traffic = {}, elapsed = 1000) => {
     const marker = `idle-tick-${++tickNumber}.example`
     await page.evaluate(`window.idleClock += ${elapsed}`)
-    if (backend === clash) {
-      clash.pushConnectionsSnapshot({
-        connections: clash.state.connections.map((row) => ({
-          ...row,
-          upload: row.upload + (traffic[row.id]?.up ?? 0),
-          download: row.download + (traffic[row.id]?.down ?? 0),
-          metadata: row.id === 'tcp' ? { ...row.metadata, host: marker } : row.metadata,
-        })),
-      })
-    } else {
-      native.pushConnectionEvents(
-        native.state.connections.map((row) =>
-          row.id === 'tcp'
-            ? { type: 1, id: row.id, connection: { ...row, domain: marker } }
-            : {
-                type: 1,
-                id: row.id,
-                uplinkDelta: traffic[row.id]?.up ?? 0,
-                downlinkDelta: traffic[row.id]?.down ?? 0,
-              },
-        ),
-      )
-    }
+    native.pushConnectionEvents(
+      native.state.connections.map((row) =>
+        row.id === 'tcp'
+          ? { type: 1, id: row.id, connection: { ...row, domain: marker } }
+          : {
+              type: 1,
+              id: row.id,
+              uplinkDelta: traffic[row.id]?.up ?? 0,
+              downlinkDelta: traffic[row.id]?.down ?? 0,
+            },
+      ),
+    )
     assert.ok(await waitForBodyIncludes(page, marker, 5000), marker)
   }
   const requested = (backend) => backend.state.closeRequests.map(({ id }) => id)
@@ -4350,7 +3356,6 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
       seedEntries: {
         'setup/api-list': JSON.stringify(
           [
-            { type: 'clash', uuid: 'idle-clash', port: String(clash.port), label: 'Idle Clash' },
             {
               type: 'singbox',
               uuid: 'idle-native',
@@ -4365,10 +3370,8 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
             password: '',
           })),
         ),
-        'setup/active-uuid': 'idle-clash',
+        'setup/active-uuid': 'idle-native',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
         'config/auto-disconnect-idle-udp-time': '0.05',
         'config/connection-display-style': 'table',
       },
@@ -4380,17 +3383,21 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
         .flatMap(row => [...row.cells].map(cell => cell.innerText.trim())))`)
       check(name, cells.includes(label), cells.join(' '))
     }
-    assert.ok(await waitForBodyIncludes(page, 'idle.example', 5000))
-    await checkNetworkLabel('Mihomo UDP/443 保持 Clash QUIC 展示', 'idle.example', 'HTTP | quic')
-    for (let i = 0; i < 4; i++) await tick(clash)
-    assertOnly(clash, [])
+    assert.ok(await waitForBodyIncludes(page, '192.0.2.10', 5000))
+    await checkNetworkLabel('原生 TCP/443 仍显示 TCP', 'tcp.example', 'mixed | tcp')
+    for (let i = 0; i < 4; i++) await tick(native)
+    assertOnly(native, [])
     check('开关默认关闭，历史连接达到测试阈值后仍保留', true)
 
-    await page.evaluate(`(() => {
-      const key = 'config/auto-disconnect-idle-udp'
-      localStorage.setItem(key, 'true')
-      dispatchEvent(new StorageEvent('storage', { key, newValue: 'true', storageArea: localStorage }))
-    })()`)
+    await navigate(page, '#/settings?section=generalSettings')
+    const idleToggle = 'document.querySelector("[id$=autoDisconnectIdleUDP] input")'
+    assert.notEqual(await waitFor(() => page.evaluate('!!' + idleToggle), { timeout: 5000 }), null)
+    await page.evaluate(idleToggle + '.click()')
+    assert.equal(
+      await page.evaluate("localStorage.getItem('nodekeep-beta/config/auto-disconnect-idle-udp')"),
+      'true',
+    )
+    await navigate(page, '#/connections')
 
     const exercise = async (backend, name) => {
       await tick(backend, { ...traffic, idle: { up: 1 } })
@@ -4405,45 +3412,11 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
       check(`${name}：单向上传及单向下载均持续保活；临界前恢复后重新计时，仅空闲 UDP 被关闭`, true)
     }
 
-    await exercise(clash, 'Clash')
-    await tick(clash)
-    await tick(clash)
-    assert.equal(clash.dropWs('connections'), 1)
-    await page.evaluate('window.idleClock += 3000')
-    assert.notEqual(
-      await waitFor(
-        () =>
-          clash.state.wsConnections.filter(({ type }) => type === 'connections').length === 2 &&
-          clash.activeWsConnections('connections') === 1,
-        { timeout: 5000 },
-      ),
-      null,
-    )
-    await tick(clash)
-    assertOnly(clash, ['idle'])
-    check('Clash 断流和初始快照回放不会沿用之前的空闲时间', true)
-    await tick(clash)
-    await tick(clash, { 'up-only': { up: -50 }, 'down-only': { down: -50 } })
-    assertOnly(clash, ['idle'])
-    await tick(clash, {}, 6000)
-    assertOnly(clash, ['idle'])
-    check('Clash 累计量下降以及长时间缺样时重新观察', true)
-
-    if (values.mobile) {
-      await page.evaluate("location.hash = '#/proxies'")
-      assert.ok(await waitForBodyIncludes(page, 'Idle Clash', 5000))
-    }
-    await switchBackendViaUi(page, 'Idle Clash', 'Idle Native')
-    await page.evaluate("location.hash = '#/connections'")
-    assert.notEqual(await waitForActiveSubscriptions(native, 'SubscribeConnections', 1), null)
-    assert.ok(await waitForBodyIncludes(page, '192.0.2.10', 5000))
     await checkNetworkLabel('原生 DNS UDP/53 带域名仍显示 UDP', 'dns.example', 'mixed | udp')
     await checkNetworkLabel('原生 UDP/443 缺少协议标记时仍显示 UDP', '192.0.2.44', 'mixed | udp')
     await checkNetworkLabel('原生 QUIC 由明确协议标记显示', '192.0.2.10', 'mixed | quic')
-    await checkNetworkLabel('原生 TCP/443 仍显示 TCP', 'tcp.example', 'mixed | tcp')
     await tick(native)
     assertOnly(native, [])
-    check('切换后端时，两边同名连接及历史累计量不会继承空闲观察', true)
 
     await exercise(native, '原生')
     check('带 QUIC 标记的原生连接仍按原始 UDP 执行空闲关闭', requested(native).includes('idle'))
@@ -4482,153 +3455,7 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
     )
   } finally {
     if (page) await page.close()
-    await Promise.all([clash.close(), native.close()])
-  }
-}
-
-const runDaeUdpIdleScenario = async ({ appUrl, browser }) => {
-  section('DAE UDP 空闲自动断开：轮询、计数完整性与关闭能力')
-
-  for (const canCloseConnections of [true, false]) {
-    let counter = 9007199254740992n
-    let sequence = 0
-    let errors = 0
-    let unavailable = false
-    let incomplete = false
-    let instance = 'dae-idle-1'
-    let observedAt = Date.now()
-    const mock = await createMockDaeServer({
-      port: 0,
-      connections: 2,
-      canCloseConnections,
-      connectionSnapshot: (snapshot) => {
-        if (unavailable) {
-          errors++
-          return null
-        }
-        const [tcp, udp] = snapshot.tcp
-        return {
-          ...snapshot,
-          instance_id: instance,
-          observed_at: new Date(observedAt).toISOString(),
-          truncated: incomplete,
-          tcp: [{ ...tcp, domain: `dae-idle-tick-${sequence}.example` }],
-          udp: [
-            {
-              ...udp,
-              id: 'dae-udp-idle',
-              started_at: '2020-01-01T00:00:00.000Z',
-              upload_bytes: String(counter),
-              download_bytes: '200',
-            },
-          ],
-          total_tcp: 1,
-          total_udp: 1,
-        }
-      },
-    })
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/connections',
-        idleClock: true,
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: 'dae-idle',
-              type: 'dae',
-              protocol: 'http',
-              host: mock.host,
-              port: String(mock.port),
-              secondaryPath: '',
-              password: '',
-              label: 'DAE Idle Test',
-            },
-          ]),
-          'setup/active-uuid': 'dae-idle',
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-          'config/auto-disconnect-idle-udp': 'true',
-          'config/auto-disconnect-idle-udp-time': '0.05',
-        },
-      })
-      const marker = () => `dae-idle-tick-${sequence}.example`
-      assert.ok(await waitForBodyIncludes(page, marker(), 10000))
-      const tick = async ({ increment = 0n, elapsed = 1000, fresh = true } = {}) => {
-        await page.evaluate(`window.idleClock += ${elapsed}`)
-        counter += increment
-        sequence++
-        if (fresh) observedAt += 1000
-        assert.ok(await waitForBodyIncludes(page, marker(), 5000), marker())
-      }
-      const closeRequests = mock.connectionCloseRequests
-
-      if (canCloseConnections) {
-        for (let i = 0; i < 4; i++) await tick({ increment: 1n })
-        assert.deepEqual(closeRequests, [])
-        check('DAE：旧 UDP 连接在超出 Number 安全整数后的真实单字节增量下持续保活', true)
-
-        await tick()
-        await tick()
-        unavailable = true
-        await page.evaluate('window.idleClock += 2000')
-        assert.notEqual(await waitFor(() => errors >= 2, { timeout: 5000 }), null)
-        assert.deepEqual(closeRequests, [])
-        unavailable = false
-        await tick({ elapsed: 0 })
-        assert.deepEqual(closeRequests, [])
-        check('DAE：轮询断流及恢复后首个快照均不会触发关闭', true)
-
-        await tick()
-        await tick()
-        await tick({ fresh: false })
-        assert.deepEqual(closeRequests, [])
-        await tick()
-        await tick()
-        await tick()
-        incomplete = true
-        await tick()
-        assert.deepEqual(closeRequests, [])
-        incomplete = false
-        await tick()
-        await tick()
-        await tick()
-        instance = 'dae-idle-2'
-        await tick()
-        assert.deepEqual(closeRequests, [])
-        await tick()
-        await tick()
-        await tick({ increment: -1n })
-        assert.deepEqual(closeRequests, [])
-        check('DAE：重复时间戳、截断快照、实例变化及计数回退均中断空闲观察', true)
-
-        await tick()
-        await tick()
-        assert.deepEqual(closeRequests, [])
-        await tick()
-        assert.notEqual(await waitFor(() => closeRequests.length > 0, { timeout: 5000 }), null)
-        await tick()
-        assert.deepEqual(closeRequests, ['dae-udp-idle'])
-        check('DAE：连续空闲到期只发送一条 UDP DELETE，TCP 不关闭', true)
-      } else {
-        for (let i = 0; i < 4; i++) await tick()
-        assert.deepEqual(closeRequests, [])
-        check('DAE：can_close 为 false 时不发送自动关闭请求', true)
-      }
-
-      const external = await checkPage(page)
-      check('DAE UDP 空闲场景无外部请求', external.length === 0, describeExternal(external))
-    } finally {
-      if (page) await page.close()
-      await new Promise((resolve) => {
-        mock.server.close(resolve)
-        mock.server.closeAllConnections()
-      })
-    }
+    await native.close()
   }
 }
 
@@ -4683,18 +3510,14 @@ if (MOCK_ONLY) {
       await runNativeFailures({ appUrl: app.url, browser })
     } else if (values['stream-speeds']) {
       await runNativeStreamSpeeds({ appUrl: app.url, browser })
-      await runClashStreamSpeeds({ appUrl: app.url, browser })
     } else {
       await runM3MockProtocolSelfCheck()
+      await checkLegacyBackendsInBeta({ appUrl: app.url, browser })
       await runNativeStreamSpeeds({ appUrl: app.url, browser })
-      await runClashStreamSpeeds({ appUrl: app.url, browser })
-      await runDaeUdpIdleScenario({ appUrl: app.url, browser })
-      await runUdpIdleScenario({ appUrl: app.url, browser })
+      if (!values.mobile) await runUdpIdleScenario({ appUrl: app.url, browser })
       await runNativeM3Scenario({ appUrl: app.url, browser })
       await runNativeReconnectScenario({ appUrl: app.url, browser })
       await runNativeSwitchIsolationScenario({ appUrl: app.url, browser })
-      await runClashM3Scenario({ appUrl: app.url, browser })
-      await runRulesVisibilityScenario({ appUrl: app.url, browser })
     }
   } finally {
     browser.close()

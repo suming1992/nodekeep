@@ -1,9 +1,6 @@
-import type { HonkStats } from '@/types'
-import { ref, shallowRef, watch } from 'vue'
-import { can } from './backend'
+import { ref, watch } from 'vue'
 import { activeConnections, downloadTotal, uploadTotal } from './connections'
 import { driver } from './driver'
-import { captureSession } from './session-guard'
 
 const trafficStream = () => driver().metrics.traffic()
 
@@ -41,36 +38,8 @@ export const uploadSpeedHistory = ref(makeInitValue())
 
 let cancel: (() => void) | undefined
 
-const toHistoryPoints = (samples: { at: number; value: number }[]): HistoryPoint[] =>
-  samples
-    .filter((sample) => Number.isFinite(sample.at))
-    .slice(-savedPoints)
-    .map((sample) => ({ name: sample.at, value: [sample.at, sample.value] as [number, number] }))
-
-const seedHistory = async () => {
-  const current = captureSession()
-  const history = driver().metrics.history
-
-  if (!history || !can('metricsHistory')) return
-
-  try {
-    const samples = await history()
-    if (!current()) return
-    const download = toHistoryPoints(samples.download)
-
-    if (!download.length) return
-
-    downloadSpeedHistory.value = download
-    uploadSpeedHistory.value = toHistoryPoints(samples.upload)
-    memoryHistory.value = toHistoryPoints(samples.memory)
-    connectionsHistory.value = toHistoryPoints(samples.connections)
-  } catch {}
-}
-
 export const initSatistic = () => {
   stopSatistic()
-
-  seedHistory()
 
   const { data: memoryWsData, close: memoryWsClose } = memoryStream()
   const unwatchMemory = watch(
@@ -153,40 +122,4 @@ export const stopSatistic = () => {
   uploadSpeedHistory.value = makeInitValue()
   memoryHistory.value = makeInitValue()
   connectionsHistory.value = makeInitValue()
-}
-
-export const honkStats = shallowRef<HonkStats>()
-
-const POLL_INTERVAL = 5000
-
-let timer: ReturnType<typeof setInterval> | undefined
-
-export const fetchHonkStats = async () => {
-  const current = captureSession()
-  if (!can('runtimeStats')) {
-    honkStats.value = undefined
-    return
-  }
-
-  try {
-    const stats = await driver().metrics.fetchRuntimeStats()
-    if (current()) honkStats.value = stats
-  } catch {
-    if (current()) honkStats.value = undefined
-  }
-}
-
-export const startHonkStats = () => {
-  if (timer) return
-
-  fetchHonkStats()
-  timer = setInterval(fetchHonkStats, POLL_INTERVAL)
-}
-
-export const stopHonkStats = () => {
-  if (timer) {
-    clearInterval(timer)
-    timer = undefined
-  }
-  honkStats.value = undefined
 }

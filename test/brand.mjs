@@ -84,7 +84,6 @@ const has = (file, literal) =>
   check(`LEGACY 字面量 ${JSON.stringify(literal)} 存在于 src/${file}`, () =>
     assert.ok(src(file).includes(literal), `${file} 中找不到 ${literal}`),
   )
-has('api/clash.ts', `\`${LEGACY.coreStoragePath}\``)
 has('helper/auto-import-settings.ts', `'${LEGACY.defaultSettingsUrl}'`)
 has('helper/utils.ts', `a.download = '${LEGACY.exportFileName}'`)
 has('helper/utils.ts', `key.startsWith('${LEGACY.settingsKeyPrefix}')`)

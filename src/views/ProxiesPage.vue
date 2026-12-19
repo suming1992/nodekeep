@@ -53,19 +53,16 @@
 </template>
 
 <script setup lang="ts">
-import { proxiesTabShow } from '@/store/proxies'
 import VirtualColumn from '@/components/common/VirtualColumn.vue'
 import ProxiesCtrl from '@/components/controls/ProxiesCtrl'
 import FolderManagerPanel from '@/components/proxies/folders/FolderManagerPanel.vue'
 import FolderTopBar from '@/components/proxies/folders/FolderTopBar.vue'
 import ProxyGroup from '@/components/proxies/ProxyGroup.vue'
 import ProxyGroupForMobile from '@/components/proxies/ProxyGroupForMobile.vue'
-import ProxyProvider from '@/components/proxies/ProxyProvider.vue'
 import ProxyGroupChainModal from '@/components/proxies/ProxyGroupChainModal.vue'
 import { isBackendSwitching } from '@/composables/use-backend-session'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { disableProxiesPageScroll, renderProxiesPageItems } from '@/helper/proxies'
-import { PROXY_TAB_TYPE } from '@/constant'
 import { isMiddleScreen } from '@/helper/utils'
 import { fetchProxies } from '@/assembly/proxies'
 import { disableProxiesPageTextSelect, twoColumnProxyGroup } from '@/store/settings'
@@ -92,11 +89,10 @@ type VirtualColumnRef = {
   correctScrollBy: (delta: number) => void
 }
 
-const scrollStatus = useSessionStorage<Record<PROXY_TAB_TYPE, SavedScrollPosition>>(
+const scrollStatus = useSessionStorage<{ proxies: SavedScrollPosition }>(
   'cache/proxies-scroll-status',
   {
-    [PROXY_TAB_TYPE.PROVIDER]: 0,
-    [PROXY_TAB_TYPE.PROXIES]: 0,
+    proxies: 0,
   },
 )
 const columnRefs = ref<VirtualColumnRef[]>([])
@@ -106,11 +102,9 @@ const handleScroll = () => {
   if (!proxiesRef.value) return
 
   if (!restoringScroll && !saveFrame) {
-    const tab = proxiesTabShow.value
-
     saveFrame = requestAnimationFrame(() => {
       saveFrame = 0
-      saveScrollPosition(tab)
+      saveScrollPosition()
     })
   }
   syncScrollMargin()
@@ -161,12 +155,12 @@ const findAnchorElement = (item?: string) => {
   return anchor
 }
 
-const saveScrollPosition = (tab = proxiesTabShow.value) => {
+const saveScrollPosition = () => {
   if (!proxiesRef.value || restoringScroll) return
 
   const anchor = findAnchorElement()
 
-  scrollStatus.value[tab] = anchor
+  scrollStatus.value.proxies = anchor
     ? {
         item: anchor.dataset.proxyPageItem!,
         offset: anchor.getBoundingClientRect().top - proxiesRef.value.getBoundingClientRect().top,
@@ -175,9 +169,9 @@ const saveScrollPosition = (tab = proxiesTabShow.value) => {
     : proxiesRef.value.scrollTop
 }
 
-const restoreScrollPosition = (tab = proxiesTabShow.value) => {
+const restoreScrollPosition = () => {
   const token = ++restoreToken
-  const saved = scrollStatus.value[tab]
+  const saved = scrollStatus.value.proxies
   const fallbackTop = Math.max(0, Number(typeof saved === 'number' ? saved : saved?.scrollTop) || 0)
   const startTime = performance.now()
   let stableFrames = 0
@@ -242,14 +236,6 @@ const restoreScrollPosition = (tab = proxiesTabShow.value) => {
   restoreFrame = requestAnimationFrame(restoreWhenReady)
 }
 
-watch(proxiesTabShow, (tab, previousTab) => {
-  cancelAnimationFrame(saveFrame)
-  saveFrame = 0
-  saveScrollPosition(previousTab)
-
-  nextTick(() => restoreScrollPosition(tab))
-})
-
 onMounted(() => {
   nextTick(() => {
     syncScrollMargin()
@@ -273,10 +259,6 @@ onBeforeUnmount(() => {
 })
 
 const cardType = computed(() => {
-  if (proxiesTabShow.value === PROXY_TAB_TYPE.PROVIDER) {
-    return 'provider' as const
-  }
-
   if (isMiddleScreen.value && displayTwoColumns.value) {
     return 'mobile' as const
   }
@@ -285,10 +267,6 @@ const cardType = computed(() => {
 })
 
 const renderComponent = computed(() => {
-  if (cardType.value === 'provider') {
-    return ProxyProvider
-  }
-
   if (cardType.value === 'mobile') {
     return ProxyGroupForMobile
   }
@@ -299,14 +277,9 @@ const renderComponent = computed(() => {
 const cardVariant = computed(() => `${cardType.value}:${displayTwoColumns.value ? 2 : 1}`)
 const estimatedCardHeight = computed(() => (cardType.value === 'mobile' ? 88 : 112))
 
-const foldersUiVisible = computed(
-  () => isProxyFolderModeActive.value && proxiesTabShow.value === PROXY_TAB_TYPE.PROXIES,
-)
+const foldersUiVisible = computed(() => isProxyFolderModeActive.value)
 
 const displayTwoColumns = computed(() => {
-  if (proxiesTabShow.value === PROXY_TAB_TYPE.PROVIDER && isMiddleScreen.value) {
-    return false
-  }
   return twoColumnProxyGroup.value && renderPageItems.value.length > 1
 })
 

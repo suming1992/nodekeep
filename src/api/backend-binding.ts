@@ -60,10 +60,3 @@ export const createStaleBackendError = (config?: InternalAxiosRequestConfig) =>
 
 export const isStaleBackendError = (error: unknown) =>
   axios.isCancel(error) && (error as CanceledError<unknown>).message === STALE_BACKEND_MESSAGE
-
-const OPTIONAL_ENDPOINT_STATUS = new Set([404, 405, 501])
-
-export const isOptionalEndpointMissing = (error: unknown) =>
-  axios.isAxiosError(error) &&
-  error.response !== undefined &&
-  OPTIONAL_ENDPOINT_STATUS.has(error.response.status)

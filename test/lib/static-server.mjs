@@ -1,7 +1,7 @@
 // 伺服 dist 的静态服务器。zashboard 走 hash 路由,所以任何未知路径都回 index.html 即可。
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { extname, join, normalize } from 'node:path'
+import { extname, join, normalize, resolve as resolvePath } from 'node:path'
 
 const MIME = {
   '.css': 'text/css',
@@ -20,14 +20,17 @@ const MIME = {
 }
 
 export const serveDirectory = (root, port = 0) => {
+  const directory = resolvePath(root)
   const server = createServer((req, res) => {
     const requested = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
     // 挡住 ../ 逃逸:normalize 之后必须还在 root 里
-    const candidate = normalize(join(root, requested, requested.endsWith('/') ? 'index.html' : ''))
+    const candidate = normalize(
+      join(directory, requested, requested.endsWith('/') ? 'index.html' : ''),
+    )
     const file =
-      candidate.startsWith(root) && existsSync(candidate) && statSync(candidate).isFile()
+      candidate.startsWith(directory) && existsSync(candidate) && statSync(candidate).isFile()
         ? candidate
-        : join(root, 'index.html')
+        : join(directory, 'index.html')
 
     if (!existsSync(file)) {
       res.writeHead(404).end()

@@ -1,13 +1,6 @@
-import { configs } from '@/assembly/config'
-import {
-  getProxyGroupChains,
-  proxyGroupList,
-  proxyMap,
-  proxyProviederList,
-} from '@/assembly/proxies'
-import { GLOBAL, PROXY_TAB_TYPE } from '@/constant'
+import { proxyGroupList, proxyMap } from '@/assembly/proxies'
+import { GLOBAL } from '@/constant'
 import { isHiddenGroup } from '@/helper'
-import { proxiesTabShow } from '@/store/proxies'
 import { groupsInActiveFolder, isProxyFolderModeActive } from '@/store/proxy-folders'
 import { displayGlobalByMode, manageHiddenGroup } from '@/store/settings'
 import { isEmpty } from 'lodash'
@@ -16,7 +9,6 @@ import {
   isProxyNodeSearchMode,
   matchProxySearchKeyword,
   proxyGroupContainsMatchingNode,
-  proxyProviderContainsMatchingNode,
   proxySearchKeyword,
 } from './proxy-search'
 
@@ -42,10 +34,6 @@ const getRenderProxyGroups = () => {
   }
 
   if (displayGlobalByMode.value) {
-    if (configs.value?.mode.toUpperCase() === GLOBAL) {
-      return filterProxyGroups(getProxyGroupChains(GLOBAL), false)
-    }
-
     return filterProxyGroups(proxyGroupList.value)
   }
 
@@ -53,31 +41,11 @@ const getRenderProxyGroups = () => {
   return filterProxyGroups([...proxyGroupList.value, ...globalGroups])
 }
 
-const getRenderProxyProviders = () => {
-  const names = proxyProviederList.value.map((provider) => provider.name)
-
-  if (!proxySearchKeyword.value) {
-    return names
-  }
-
-  const matches = isProxyNodeSearchMode.value
-    ? proxyProviderContainsMatchingNode
-    : (name: string) => matchProxySearchKeyword(name)
-
-  return names.filter(matches)
-}
-
 export const disableProxiesPageScroll = ref(false)
 
 export const renderProxyGroups = computed(getRenderProxyGroups)
 
-export const renderProxyProviders = computed(getRenderProxyProviders)
-
 export const renderProxiesPageItems = computed(() => {
-  if (proxiesTabShow.value === PROXY_TAB_TYPE.PROVIDER) {
-    return renderProxyProviders.value
-  }
-
   const groups = renderProxyGroups.value
   if (!isProxyFolderModeActive.value) return groups
   const filter = groupsInActiveFolder.value

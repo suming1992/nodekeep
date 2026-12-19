@@ -11,7 +11,6 @@ import HomePage from '@/views/HomePage.vue'
 import LogsPage from '@/views/LogsPage.vue'
 import OverviewPage from '@/views/OverviewPage.vue'
 import ProxiesPage from '@/views/ProxiesPage.vue'
-import RulesPage from '@/views/RulesPage.vue'
 import SettingsPage from '@/views/SettingsPage.vue'
 import SetupPage from '@/views/SetupPage.vue'
 import { useTitle } from '@vueuse/core'
@@ -38,11 +37,6 @@ const childrenRouter = [
     path: 'logs',
     name: ROUTE_NAME.logs,
     component: LogsPage,
-  },
-  {
-    path: 'rules',
-    name: ROUTE_NAME.rules,
-    component: RulesPage,
   },
   {
     path: 'settings',
@@ -83,8 +77,6 @@ const setTitleByName = (name: string | symbol | undefined) => {
 
 const isRouteAvailable = (name: string | symbol | undefined) => {
   switch (name) {
-    case ROUTE_NAME.rules:
-      return can('rulesPage')
     case ROUTE_NAME.connections:
       return can('connectionStream')
     case ROUTE_NAME.logs:

@@ -15,7 +15,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const src = (p) => readFileSync(join(repo, 'src', p), 'utf8').replace(/\r\n/g, '\n')
 const load = (p, tag = '') => import(pathToFileURL(join(repo, 'src', p)).href + tag)
-const BETA = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version === '4.0.0-beta.1'
 
 const {
   resolvePanelUpdateUrl,
@@ -330,13 +329,7 @@ await check('查询后能力被撤销 → 不提示', async () => {
 
 // ---------- 4) Mihomo 与 sing-box ----------
 section = '面板 /upgrade/ui 阻断'
-await check('Mihomo / Honk 显示全部：blocked + kernel-target-unverified', () =>
-  assert.deepEqual(resolveKernelUIUpgrade(true), {
-    mode: 'blocked',
-    reason: 'kernel-target-unverified',
-  }),
-)
-await check('sing-box / dae / 未知：unsupported + core-unsupported', () =>
+await check('sing-box：unsupported + core-unsupported', () =>
   assert.deepEqual(resolveKernelUIUpgrade(false), {
     mode: 'unsupported',
     reason: 'core-unsupported',
@@ -366,16 +359,6 @@ await check('源码：src 中无 /upgrade/ui 请求字面量', () => {
   )
   assert.deepEqual(hits, [])
 })
-await check('源码：upgradeUIAPI 不调用 axios，直接 rejectDashboardUpgrade', () => {
-  const api = src('api/clash.ts')
-  assert.match(
-    api,
-    /export const upgradeUIAPI = \(\): Promise<never> => rejectDashboardUpgrade\(\)/,
-  )
-})
-await check('源码：Clash 驱动 upgradeUI 只转到恒拒绝的 upgradeUIAPI', () =>
-  assert.match(src('assembly/driver/clash.ts'), /upgradeUI: \(\) => upgradeUIAPI\(\),/),
-)
 await check('源码：version.ts upgradeUI 恒拒绝，且 src 中无 system.upgradeUI() 调用', () => {
   assert.match(
     src('assembly/version.ts'),
@@ -393,22 +376,11 @@ await check('源码：checkUIUpdate 不调用 upgradeUI、不读旧 autoUpgradeD
   assert.doesNotMatch(body, /autoUpgradeDashboard\.value/)
   assert.doesNotMatch(v, /import \{[^}]*autoUpgradeDashboard[^}]*\} from '@\/store\/settings'/)
 })
-await check(
-  BETA
-    ? 'Beta 源码：能力表禁用面板升级与查询'
-    : '源码：Clash API 能力 dashboardUpgrade 恒 false；版本查询改用 dashboardUpdateCheck',
-  () => {
-    const b = src('assembly/backend.ts')
-    if (BETA) {
-      assert.doesNotMatch(b, /dashboardUpgrade:\s*true|dashboardUpdateCheck\s*:/)
-      assert.match(b, /return singboxCaps\[cap\] === true/)
-      return
-    }
-    assert.match(b, /\n\s+dashboardUpgrade: false,\n/)
-    assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
-    assert.equal(b.match(/dashboardUpgrade:/g)?.length, 1)
-  },
-)
+await check('原生能力表未启用面板更新请求', () => {
+  const backend = src('assembly/backend.ts')
+  assert.doesNotMatch(backend, /dashboardUpgrade:\s*true|dashboardUpdateCheck\s*:/)
+  assert.match(src('assembly/driver/index.ts'), /=> singboxDriver/)
+})
 await check(
   '源码：无后台定时检查（checkUIUpdate 只在 HomePage 启动时调用一次，无 setInterval）',
   () => {
@@ -434,32 +406,6 @@ await check('sing-box（能力不可用）+ 启用源：零请求、不提示', 
   assert.deepEqual(r, { reason: 'capability-unavailable', available: false })
   assert.equal(fetches, 0)
 })
-await check('源码：原生 sing-box 与 dae 能力表无 dashboardUpgrade / dashboardUpdateCheck', () => {
-  const b = src('assembly/backend.ts')
-  const caps = b.slice(b.indexOf('const daeCaps'), b.indexOf('const soft'))
-  assert.doesNotMatch(caps, /dashboardUp/)
-})
-await check(
-  BETA
-    ? 'Beta 源码：无 Clash 驱动或查询分支'
-    : '源码：Clash API 下面板版本查询仅 Mihomo / fork 覆盖，不含 sing-box',
-  () => {
-    const b = src('assembly/backend.ts')
-    if (BETA) {
-      assert.doesNotMatch(b, /clashCaps|mihomoOrForkCore/)
-      assert.doesNotMatch(src('assembly/driver/index.ts'), /clashDriver|daeDriver/)
-      return
-    }
-    assert.match(b, /const mihomoOrForkCore = mihomo \|\| isForkCoreOverride\.value/)
-    assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
-    assert.match(b, /const isNonMihomoCore = computed\(\n\s+\(\) => core\.value === Core\.Honk/)
-  },
-)
-await check('源码：sing-box / dae 驱动的 upgradeUI 为 unsupported', () => {
-  assert.match(src('assembly/driver/singbox.ts'), /upgradeUI: \(\) => unsupported\(/)
-  assert.match(src('assembly/driver/dae.ts'), /upgradeUI: \(\) => unsupported\(/)
-})
-
 // ---------- 5) 兼容：缓存按 url 隔离 ----------
 section = '缓存隔离'
 await check(
@@ -545,9 +491,7 @@ await check('panel-update-cache 库名 / store 名 / 旧 localStorage 键前缀�
     /const entryKey = \(url: string, version: string\): IDBValidKey => \[url, version\]/,
   )
 })
-await check('/storage/zashboard 与 zashboard-settings(.json) 与 config/ 前缀导入导出不变', () => {
-  const api = src('api/clash.ts')
-  assert.equal(api.match(/`\/storage\/zashboard`/g)?.length, 3)
+await check('zashboard-settings(.json) 与 config/ 前缀导入导出不变', () => {
   assert.match(src('helper/auto-import-settings.ts'), /'\.\/zashboard-settings\.json'/)
   const u = src('helper/utils.ts')
   assert.match(u, /a\.download = 'zashboard-settings'/)

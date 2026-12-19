@@ -1,4 +1,4 @@
-import { latencyMapOf, smartOrderMap, type LatencyMap } from '@/assembly/proxies'
+import { latencyMapOf, type LatencyMap } from '@/assembly/proxies'
 import { NOT_CONNECTED, PROXY_SORT_TYPE } from '@/constant'
 import { isProxyGroup } from '@/helper'
 import {
@@ -6,12 +6,7 @@ import {
   matchProxySearchKeyword,
   proxySearchKeyword,
 } from '@/helper/proxy-search'
-import {
-  hideUnavailableProxies,
-  proxyGroupFilterMap,
-  proxySortType,
-  useSmartGroupSort,
-} from '@/store/settings'
+import { hideUnavailableProxies, proxyGroupFilterMap, proxySortType } from '@/store/settings'
 import { computed, type ComputedRef } from 'vue'
 
 export function useRenderProxyList(proxies: ComputedRef<string[]>, groupName?: string) {
@@ -20,7 +15,7 @@ export function useRenderProxyList(proxies: ComputedRef<string[]>, groupName?: s
   const renderProxies = computed(() => {
     const filtered = filterProxies(proxies.value, groupName, latencyMap.value)
 
-    return sortProxies(filtered, groupName, latencyMap.value)
+    return sortProxies(filtered, latencyMap.value)
   })
 
   const proxiesCount = computed(() => {
@@ -65,11 +60,7 @@ const filterProxies = (
   return result
 }
 
-const sortProxies = (proxies: string[], groupName: string | undefined, latencyMap: LatencyMap) => {
-  if (groupName && useSmartGroupSort.value && smartOrderMap.value[groupName]) {
-    return sortBySmartOrder(proxies, smartOrderMap.value[groupName])
-  }
-
+const sortProxies = (proxies: string[], latencyMap: LatencyMap) => {
   if (proxySortType.value === PROXY_SORT_TYPE.DEFAULT) {
     return proxies
   }
@@ -82,14 +73,6 @@ const sortProxies = (proxies: string[], groupName: string | undefined, latencyMa
 
   const sortFunc = getSortFunc(proxySortType.value, latencyMap)
   return groups.concat(nodes.sort(sortFunc))
-}
-
-const sortBySmartOrder = (proxies: string[], orderMap: Record<string, number>) => {
-  return [...proxies].sort((a, b) => {
-    const ia = orderMap[a] ?? Number.MAX_SAFE_INTEGER
-    const ib = orderMap[b] ?? Number.MAX_SAFE_INTEGER
-    return ia - ib
-  })
 }
 
 const getSortFunc = (sortType: PROXY_SORT_TYPE, latencyMap: LatencyMap) => {

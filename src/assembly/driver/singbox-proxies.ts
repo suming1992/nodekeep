@@ -304,7 +304,6 @@ export const fetchSingboxProxies = async (): Promise<ProxiesPayload> => {
 
   return {
     proxies: buildSingboxProxies(state.groups ?? [], state.outbounds),
-    providers: [],
   }
 }
 

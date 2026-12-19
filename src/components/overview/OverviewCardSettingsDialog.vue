@@ -43,12 +43,9 @@ const isOpen = defineModel<boolean>({ required: true })
 const cardKeyToLabelMap: Record<string, string> = {
   ChartsCard: 'chartsCard',
   NetworkCard: 'networkCard',
-  ProviderTrafficOverview: 'providerTrafficOverview',
   TopologyCharts: 'topologyCharts',
   EarthGlobeCard: 'earthGlobeCard',
   ConnectionHistory: 'connectionHistory',
-  RuleHitCountCard: 'ruleHitCountCard',
-  HonkStatsCard: 'honkStatsCard',
 }
 
 const orderedCards = computed({

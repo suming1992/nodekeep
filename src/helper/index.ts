@@ -50,9 +50,6 @@ export const getConnectionRulePayload = (connection: Connection) =>
 export const getConnectionSourceIP = (connection: Connection) =>
   connectionAccessor().sourceIP(connection)
 
-export const getConnectionSmartBlock = (connection: Connection) =>
-  connectionAccessor().smartBlock(connection)
-
 export const getConnectionHostname = (connection: Connection) =>
   connectionAccessor().hostname(connection)
 
@@ -98,7 +95,6 @@ export const renderRoutes = computed(() =>
     if (r === ROUTE_NAME.setup) return false
     if (r === ROUTE_NAME.connections && !can('connectionStream')) return false
     if (r === ROUTE_NAME.logs && !can('logStream')) return false
-    if (r === ROUTE_NAME.rules && !can('rulesPage')) return false
     if (r === ROUTE_NAME.overview && (!splitOverviewPage.value || !can('trafficStream')))
       return false
     return true

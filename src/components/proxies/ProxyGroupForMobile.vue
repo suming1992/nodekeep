@@ -38,8 +38,7 @@
         :class="[PROXIES_PARENT_CLASS]"
         style="contain: layout style paint"
       >
-        <Component
-          :is="groupProxiesByProvider ? ProxiesByProvider : ProxiesContent"
+        <ProxiesContent
           :name="name"
           :now="proxyGroup.now"
           :render-proxies="renderProxies"
@@ -62,9 +61,7 @@ import { useBounceOnVisible } from '@/composables/use-bounce-on-visible'
 import { useRenderProxyList } from '@/composables/use-render-proxy-list'
 import { disableProxiesPageScroll } from '@/helper/proxies'
 import { PROXIES_PARENT_CLASS } from '@/helper/utils'
-import { groupProxiesByProvider } from '@/store/settings'
 import { computed, onBeforeUnmount, ref, watch, type CSSProperties } from 'vue'
-import ProxiesByProvider from './ProxiesByProvider.vue'
 import ProxiesContent from './ProxiesContent.vue'
 import ProxyGroupHeaderForMobile from './ProxyGroupHeaderForMobile.vue'
 

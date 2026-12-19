@@ -36,11 +36,6 @@ export const disconnectAll = (filter?: ConnectionsFilter) =>
     ? driver().connections.disconnectAll(filter)
     : Promise.reject(new Error('Connection close unavailable'))
 
-export const blockConnectionById = (id: string) =>
-  can('connectionBlock') && id
-    ? driver().connections.block(id)
-    : Promise.reject(new Error('Connection blocking unavailable'))
-
 let cancel: (() => void) | undefined
 
 export const initConnections = () => {

@@ -4,7 +4,7 @@ import {
   probeSingboxChannel,
 } from '@/api/singbox/client'
 import type { Connection as PbConnection } from '@/gen/daemon/started_service_pb'
-import type { Config, Connection } from '@/types'
+import type { Connection } from '@/types'
 import {
   closeAllSingboxConnections,
   closeSingboxConnection,
@@ -59,25 +59,6 @@ const fetchVersion = async () => {
 
   return { version, apiVersion: res.apiVersion }
 }
-
-const defaultConfig = (): Config => ({
-  port: 0,
-  'socks-port': 0,
-  'redir-port': 0,
-  'tproxy-port': 0,
-  'mixed-port': 0,
-  'allow-lan': false,
-  'bind-address': '',
-  mode: '',
-  'mode-list': [],
-  modes: [],
-  'log-level': '',
-  ipv6: false,
-  tun: {
-    enable: false,
-    stack: '',
-  },
-})
 
 const splitHostPort = (value: string): [string, string] => {
   if (!value) return ['', '']
@@ -164,7 +145,6 @@ const accessor: ConnectionAccessor = {
   sniffHost: (connection) => asPb(connection).domain ?? '',
   remoteAddress: (connection) => asPb(connection).destination ?? '',
   isDirect: (connection) => asPb(connection).outboundType === 'direct',
-  smartBlock: () => undefined,
 }
 
 export const singboxDriver: Driver = {
@@ -174,18 +154,11 @@ export const singboxDriver: Driver = {
   system: {
     probe: (backend, timeout, signal) => probeSingboxChannel(backend, timeout, signal),
     fetchVersion,
-    upgradeCore: () => unsupported('core upgrade'),
-    restartCore: () => unsupported('core restart'),
-    upgradeUI: () => unsupported('dashboard upgrade'),
-    getStorage: () => unsupported('settings storage'),
-    setStorage: () => unsupported('settings storage'),
-    deleteStorage: () => unsupported('settings storage'),
   },
 
   metrics: {
     traffic: subscribeSingboxTraffic,
     memory: subscribeSingboxMemory,
-    fetchRuntimeStats: () => unsupported('runtime stats'),
   },
 
   proxies: {
@@ -194,28 +167,10 @@ export const singboxDriver: Driver = {
     onChange: onProxiesChange,
     clearFixed: () => unsupported('fixed selection'),
     testNode: (name, _url, timeout) => testSingboxNode(name, timeout),
-    testProviderNode: () => unsupported('provider latency test'),
     testGroup: (group, _url, timeout) => testSingboxGroup(group, timeout),
-    updateProvider: () => unsupported('proxy providers'),
-    healthCheckProvider: () => unsupported('proxy providers'),
-    fetchSmartWeights: () => unsupported('smart weights'),
-    flushSmartWeights: () => unsupported('smart weights'),
-  },
-
-  rules: {
-    fetch: async () => ({ rules: [], providers: [] }),
-    updateProvider: () => unsupported('rule providers'),
-    toggleDisabled: () => unsupported('rule toggling'),
   },
 
   config: {
-    fetch: async () => defaultConfig(),
-    patch: () => unsupported('config patch'),
-    reload: () => unsupported('config reload'),
-    load: () => unsupported('config load'),
-    updateGeoData: () => unsupported('geo data update'),
-    flushFakeIP: () => unsupported('fake-ip flush'),
-    flushDNSCache: () => unsupported('DNS cache flush'),
     queryDNS: () => unsupported('DNS query'),
   },
 
@@ -228,6 +183,5 @@ export const singboxDriver: Driver = {
     subscribe: subscribeSingboxConnections,
     disconnect: closeSingboxConnection,
     disconnectAll: (filter) => closeAllSingboxConnections(accessor, filter),
-    block: () => unsupported('connection block'),
   },
 }

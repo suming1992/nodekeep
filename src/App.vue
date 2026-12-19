@@ -6,27 +6,16 @@ import { RouterView } from 'vue-router'
 import BackendConnectionError from './components/common/BackendConnectionError.vue'
 import BackendSwitchToast from './components/common/BackendSwitchToast.vue'
 import BackendManager from './components/settings/backend/BackendManager.vue'
-import UpdateConfigModal from './components/settings/backend/UpdateConfigModal.vue'
-import UpgradeCoreModal from './components/settings/backend/UpgradeCoreModal.vue'
 import { isPaused as connectionsPaused } from './assembly/connections'
 import { isPaused as logsPaused } from './assembly/logs'
 import { backendSessionSeq } from './composables/use-backend-session'
 import { useAppearanceVars } from './composables/use-appearance-vars'
 import { useOverscrollLock } from './composables/use-overscroll-lock'
 import { useThemeColor } from './composables/use-theme-color'
-import {
-  showUpdateConfigModal,
-  showUpgradeCoreModal,
-} from '@/helper/backend-actions'
 import ConfirmDialogHost from './components/common/ConfirmDialogHost.vue'
 import { useKeyboard } from './composables/use-keyboard'
 import { EMOJIS, FONTS } from './constant'
-import {
-  autoImportSettings,
-  autoSyncSettings,
-  importSettingsFromUrl,
-  syncSettingsFromCore,
-} from './helper/auto-import-settings'
+import { autoImportSettings, importSettingsFromUrl } from './helper/auto-import-settings'
 import { backgroundImage } from './helper/indexeddb'
 import { initNotification } from './helper/notification'
 import { getBackendFromUrl } from './helper/utils'
@@ -80,14 +69,11 @@ watch(
 const isSameBackend = (b1: Omit<Backend, 'uuid'>, b2: Omit<Backend, 'uuid'>) => {
   return (
     b1.type === b2.type &&
-    (b1.username || '') === (b2.username || '') &&
     b1.host === b2.host &&
     b1.port === b2.port &&
     b1.password === b2.password &&
     b1.protocol === b2.protocol &&
-    b1.secondaryPath === b2.secondaryPath &&
-    b1.disableUpgradeCore === b2.disableUpgradeCore &&
-    b1.disableTunMode === b2.disableTunMode
+    b1.secondaryPath === b2.secondaryPath
   )
 }
 
@@ -109,16 +95,6 @@ autoSwitchToURLBackendIfExists()
 onMounted(async () => {
   if (autoImportSettings.value) {
     await importSettingsFromUrl()
-  }
-
-  if (autoSyncSettings.value) {
-    try {
-      await syncSettingsFromCore()
-    } catch (e) {
-      if (e !== 'unsupported') {
-        console.error('Failed to auto-sync settings on app load')
-      }
-    }
   }
 })
 
@@ -154,8 +130,6 @@ useKeyboard()
     <BackendSwitchToast />
     <BackendConnectionError />
     <BackendManager />
-    <UpgradeCoreModal v-model="showUpgradeCoreModal" />
-    <UpdateConfigModal v-model="showUpdateConfigModal" />
     <ConfirmDialogHost />
     <div
       ref="toast"

@@ -1,5 +1,5 @@
 /*
- * M2 本地模拟回归：sing-box 原生 gRPC-Web / grpc-websockets 与两条 Clash 路径。
+ * M2 本地模拟回归：sing-box 原生 gRPC-Web / grpc-websockets。
  *
  * 入口：
  *   node test/m2-regression.mjs            # 直接由 Vite 加载真实源码（默认）
@@ -16,10 +16,8 @@ import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,8 +38,6 @@ import {
 } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
 
-const UPDATE_ENABLED = process.env.VITE_NODEKEEP_UPDATE === 'nodekeep'
-
 const { values } = parseArgs({
   options: {
     dist: { type: 'boolean', default: false },
@@ -52,7 +48,7 @@ const { values } = parseArgs({
 })
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const DIST_DIR = join(REPO_ROOT, 'dist')
+const DIST_DIR = process.env.NODEKEEP_BETA_TEST_DIST ?? join(REPO_ROOT, 'dist')
 const packageJson = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8'))
 const APP_VERSION = packageJson.version
 const MOCK_ONLY = values['mock-only']
@@ -65,187 +61,9 @@ const check = (name, ok, detail = '') => {
 }
 const section = (title) => console.log(`\n${title}`)
 
-const now = new Date().toISOString()
-
-// ---------- 本地 Clash 模拟服务（两条 Clash 路径） ----------
-const createClashFixture = (groupName = 'ClashGroup', initial = 'Node-A') => ({
-  proxies: {
-    GLOBAL: {
-      name: 'GLOBAL',
-      type: 'Selector',
-      now: groupName,
-      all: [groupName, 'Node-A', 'Node-B', 'DIRECT'],
-      history: [],
-      alive: true,
-    },
-    [groupName]: {
-      name: groupName,
-      type: 'Selector',
-      now: initial,
-      all: ['Node-A', 'Node-B', 'DIRECT'],
-      history: [{ time: now, delay: 80 }],
-      alive: true,
-      udp: true,
-      hidden: false,
-    },
-    'Node-A': {
-      name: 'Node-A',
-      type: 'Vmess',
-      history: [{ time: now, delay: 50 }],
-      alive: true,
-      udp: true,
-    },
-    'Node-B': {
-      name: 'Node-B',
-      type: 'Vmess',
-      history: [{ time: now, delay: 120 }],
-      alive: true,
-      udp: true,
-    },
-    DIRECT: { name: 'DIRECT', type: 'Direct', history: [], alive: true, udp: true },
-  },
-})
-
-const clashConfig = {
-  port: 7890,
-  'socks-port': 7891,
-  'mixed-port': 7890,
-  mode: 'rule',
-  'log-level': 'info',
-  'allow-lan': false,
-  tun: { enable: false, stack: 'gVisor' },
-  'mode-list': ['rule', 'global', 'direct'],
-}
-
-const readBody = (req) =>
-  new Promise((resolve) => {
-    let body = ''
-    req.on('data', (chunk) => {
-      body += chunk
-    })
-    req.on('end', () => {
-      try {
-        resolve(body ? JSON.parse(body) : {})
-      } catch {
-        resolve({})
-      }
-    })
-  })
-
-const createClashMock = async ({
-  version = { version: 'v1.19.0', meta: true },
-  groupName = 'ClashGroup',
-  initial = 'Node-A',
-} = {}) => {
-  const fixture = createClashFixture(groupName, initial)
-  const state = { requests: [], writes: [], proxies: fixture.proxies, sockets: new Set() }
-  const CORS = {
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': '*',
-    'access-control-allow-methods': '*',
-  }
-
-  const json = (res, body, status = 200) => {
-    res.writeHead(status, { 'content-type': 'application/json', ...CORS })
-    res.end(JSON.stringify(body))
-  }
-
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost')
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, CORS)
-      res.end()
-      return
-    }
-
-    const record = {
-      method: req.method,
-      path: url.pathname,
-      search: url.search,
-      authorization: req.headers.authorization || '',
-      body: null,
-    }
-
-    state.requests.push(record)
-
-    if (url.pathname === '/version') return json(res, version)
-    if (url.pathname === '/configs') return json(res, clashConfig)
-    if (url.pathname === '/proxies') return json(res, { proxies: state.proxies })
-    if (url.pathname === '/providers/proxies') return json(res, { providers: {} })
-    if (url.pathname === '/providers/rules') return json(res, { providers: {} })
-    if (url.pathname === '/rules') return json(res, { rules: [] })
-    if (url.pathname === '/storage/zashboard') return json(res, {})
-    if (url.pathname.startsWith(`${SERVICE_PATH}/`)) {
-      return json(res, {}, 404)
-    }
-
-    if (url.pathname.startsWith('/proxies/') && req.method === 'PUT') {
-      const group = decodeURIComponent(url.pathname.slice('/proxies/'.length))
-      const payload = await readBody(req)
-
-      record.body = payload
-      state.writes.push(record)
-
-      if (state.proxies[group] && typeof payload.name === 'string') {
-        state.proxies[group].now = payload.name
-      }
-      return json(res, {})
-    }
-
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const payload = await readBody(req)
-
-      record.body = payload
-      state.writes.push(record)
-    }
-    return json(res, {})
-  })
-
-  server.on('upgrade', (req, socket) => {
-    state.sockets.add(socket)
-    socket.on('close', () => state.sockets.delete(socket))
-    socket.on('error', () => state.sockets.delete(socket))
-    const accept = createHash('sha1')
-      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
-      .digest('base64')
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-    )
-  })
-
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = server.address().port
-
-  return {
-    port,
-    url: `http://127.0.0.1:${port}`,
-    state,
-    groupName,
-    close: () =>
-      new Promise((resolve) => {
-        for (const socket of state.sockets) socket.destroy()
-        state.sockets.clear()
-        server.closeAllConnections?.()
-        server.close(resolve)
-      }),
-  }
-}
-
-// ---------- 隔离浏览器与页面脚本（保持外部网络拦截） ----------
 const EXTERNAL_UPDATE_URLS = {
   'https://api.github.com/repos/suming1992/nodekeep/releases/latest': () => ({
     tag_name: `v${APP_VERSION}`,
-  }),
-  'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
-  }),
-  'https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
-  }),
-  'https://api.github.com/repos/vernesong/mihomo/releases/tags/Prerelease-Alpha': () => ({
-    assets: [{ name: 'mihomo-linux-amd64-v9.9.9' }],
   }),
 }
 
@@ -999,7 +817,6 @@ const runProbeScenarios = async ({ appUrl, browser }) => {
         hash: '#/setup',
         seedEntries: {
           'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
         },
       })
 
@@ -1062,7 +879,6 @@ const runProbeScenarios = async ({ appUrl, browser }) => {
         hash: `#/setup?hostname=127.0.0.1&port=${mock.port}&type=singbox-grpc&secret=wrong-secret`,
         seedEntries: {
           'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
         },
       })
       await waitFor(
@@ -1096,7 +912,6 @@ const runProbeScenarios = async ({ appUrl, browser }) => {
         hash: `#/setup?hostname=127.0.0.1&port=${mock.port}&type=singbox-grpc&secret=good-secret`,
         seedEntries: {
           'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
         },
       })
       await waitFor(
@@ -1131,7 +946,6 @@ const runProbeScenarios = async ({ appUrl, browser }) => {
           hash: `#/setup?hostname=127.0.0.1&port=${mock.port}&type=singbox-grpc&secret=wrong-secret`,
           seedEntries: {
             'config/auto-ip-check': 'false',
-            'config/check-upgrade-core': 'false',
           },
         })
       }
@@ -1191,8 +1005,6 @@ const runNativeSessionScenario = async ({ appUrl, browser }) => {
         ]),
         'setup/active-uuid': 'native-1',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
       },
     })
 
@@ -1536,8 +1348,6 @@ const runNativeSwitchScenario = async ({ appUrl, browser }) => {
         ]),
         'setup/active-uuid': 'a',
         'config/auto-ip-check': 'false',
-        'config/check-upgrade-core': 'false',
-        'config/auto-upgrade-core': 'false',
       },
     })
 
@@ -1630,153 +1440,6 @@ const runNativeSwitchScenario = async ({ appUrl, browser }) => {
   }
 }
 
-// ---------- 场景 5：两条 Clash 路径 PUT 与 GET 回读 ----------
-const runClashPathScenarios = async ({ appUrl, browser }) => {
-  section('两条 Clash 路径：PUT 切换与 GET 回读')
-
-  const variants = [
-    {
-      name: 'Mihomo Clash API',
-      version: { version: 'v1.19.0', meta: true },
-      groupName: 'MihomoGroup',
-    },
-    {
-      name: 'sing-box Clash API',
-      version: { version: 'sing-box 1.12.0' },
-      groupName: 'SingboxClashGroup',
-    },
-  ]
-
-  for (const variant of variants) {
-    const mock = await createClashMock({
-      version: variant.version,
-      groupName: variant.groupName,
-      initial: 'Node-A',
-    })
-    let page
-
-    try {
-      page = await openAppPage({
-        browser,
-        appUrl,
-        hash: '#/proxies',
-        seedEntries: {
-          'setup/api-list': JSON.stringify([
-            {
-              uuid: `clash-${variant.groupName}`,
-              type: 'clash',
-              protocol: 'http',
-              host: '127.0.0.1',
-              port: String(mock.port),
-              secondaryPath: '',
-              password: '',
-              label: variant.name,
-            },
-          ]),
-          'setup/active-uuid': `clash-${variant.groupName}`,
-          'config/auto-ip-check': 'false',
-          'config/check-upgrade-core': 'false',
-          'config/auto-upgrade-core': 'false',
-        },
-      })
-
-      assert.notEqual(
-        await waitGroupVisible(page, variant.groupName),
-        null,
-        `${variant.name} 组未渲染`,
-      )
-      assert.equal(await expandGroup(page, variant.groupName), true, `${variant.name} 组无法展开`)
-      await waitFor(async () => (await activeNodeInGroup(page, variant.groupName)) === 'Node-A', {
-        timeout: 8000,
-        interval: 120,
-      })
-
-      const click = await clickGroupNode(page, variant.groupName, 'Node-B')
-      const putRecorded = await waitFor(
-        () =>
-          mock.state.writes.some(
-            (item) =>
-              item.method === 'PUT' &&
-              item.path === `/proxies/${variant.groupName}` &&
-              item.body?.name === 'Node-B',
-          ),
-        { timeout: 5000, interval: 100 },
-      )
-      const uiUpdated = await waitFor(
-        async () => (await activeNodeInGroup(page, variant.groupName)) === 'Node-B',
-        { timeout: 8000, interval: 120 },
-      )
-
-      const putIndex = mock.state.requests.findIndex(
-        (item) => item.method === 'PUT' && item.path === `/proxies/${variant.groupName}`,
-      )
-      const getAfterPut = mock.state.requests
-        .slice(putIndex + 1)
-        .some((item) => item.method === 'GET' && item.path === '/proxies')
-
-      check(
-        `${variant.name}：PUT /proxies/{group} body.name 正确并 GET 回读 Node-B`,
-        click === 'clicked' &&
-          putRecorded !== null &&
-          uiUpdated !== null &&
-          getAfterPut &&
-          mock.state.proxies[variant.groupName]?.now === 'Node-B',
-        `click=${click} getAfterPut=${getAfterPut} mockNow=${mock.state.proxies[variant.groupName]?.now}`,
-      )
-
-      // 服务端状态改回 Node-A，刷新页面应通过 GET /proxies 回读为 Node-A
-      mock.state.proxies[variant.groupName].now = 'Node-A'
-      const requestsBeforeReload = mock.state.requests.length
-      const beforeReload = await checkPage(page)
-      check(
-        UPDATE_ENABLED
-          ? `${variant.name}：刷新前仅 Mihomo 可命中本地模拟的面板更新查询`
-          : `${variant.name}：禁查时刷新前面板更新查询严格为零`,
-        (UPDATE_ENABLED ? beforeReload.length <= 1 : beforeReload.length === 0) &&
-          beforeReload.every(
-            (item) =>
-              variant.version.meta === true &&
-              item.kind === 'fetch' &&
-              item.method === 'GET' &&
-              item.url === 'https://api.github.com/repos/suming1992/nodekeep/releases/latest',
-          ),
-        describeExternal(beforeReload),
-      )
-      await page.reload()
-      const reloadReady = await waitFor(
-        async () =>
-          await page.evaluate(
-            `location.origin === ${JSON.stringify(appUrl)} && !!document.querySelector('#app')?.children.length`,
-          ),
-        { timeout: 30000, interval: 100 },
-      )
-      assert.notEqual(reloadReady, null, `${variant.name} 刷新后应用未加载`)
-      assert.notEqual(await waitGroupVisible(page, variant.groupName), null)
-      assert.equal(await expandGroup(page, variant.groupName), true)
-      const readbackA = await waitFor(
-        async () => (await activeNodeInGroup(page, variant.groupName)) === 'Node-A',
-        { timeout: 10000, interval: 120 },
-      )
-      const getAfterReload = mock.state.requests
-        .slice(requestsBeforeReload)
-        .some((item) => item.method === 'GET' && item.path === '/proxies')
-
-      check(
-        `${variant.name}：服务端变更后刷新页面通过 GET 回读新状态`,
-        readbackA !== null && getAfterReload,
-        `getCount=${mock.state.requests.filter((item) => item.method === 'GET' && item.path === '/proxies').length}`,
-      )
-
-      const external = await checkPage(page)
-      check(`${variant.name}：无外部网络请求`, external.length === 0, describeExternal(external))
-    } finally {
-      if (page) await page.close()
-      await mock.close()
-    }
-  }
-}
-
-// ---------- 主流程 ----------
 if (MOCK_ONLY) {
   console.log('M2 回归来源: 模拟服务自检（--mock-only，不启动浏览器）')
   await runMockProtocolSelfCheck()
@@ -1802,7 +1465,6 @@ if (MOCK_ONLY) {
     await runProbeScenarios({ appUrl: app.url, browser })
     await runNativeSessionScenario({ appUrl: app.url, browser })
     await runNativeSwitchScenario({ appUrl: app.url, browser })
-    await runClashPathScenarios({ appUrl: app.url, browser })
   } finally {
     browser.close()
     await chrome.close()

@@ -202,8 +202,6 @@ const emptyForm = (): Omit<Backend, 'uuid'> => ({
   secondaryPath: '',
   password: '',
   label: '',
-  disableUpgradeCore: false,
-  disableTunMode: false,
 })
 
 const editForm = ref<Omit<Backend, 'uuid'> | null>(null)
@@ -241,10 +239,7 @@ watch(
       port: backend.port,
       secondaryPath: backend.secondaryPath,
       password: backend.password,
-      ...(backend.username ? { username: backend.username } : {}),
       label: backend.label || '',
-      disableUpgradeCore: backend.disableUpgradeCore || false,
-      disableTunMode: backend.disableTunMode || false,
     }
   },
   { immediate: true },

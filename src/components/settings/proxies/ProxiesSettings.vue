@@ -147,19 +147,6 @@
             v-model="truncateProxyName"
           />
         </SettingItem>
-        <SettingItem
-          :setting-key="k.displayGlobalByMode"
-          :when="can('modeSwitch')"
-        >
-          <div class="setting-item-label">
-            {{ $t('displayGlobalByMode') }}
-          </div>
-          <input
-            class="toggle"
-            type="checkbox"
-            v-model="displayGlobalByMode"
-          />
-        </SettingItem>
         <SettingItem :setting-key="k.proxyPreviewType">
           <div class="setting-item-label">
             {{ $t('proxyPreviewType') }}
@@ -229,7 +216,6 @@ import { FOLDER_MODE, PROXY_CARD_SIZE, PROXY_PREVIEW_TYPE, SPEEDTEST_MODE } from
 import { useTooltip } from '@/composables/use-tooltip'
 import { getMinCardWidth } from '@/helper/utils'
 import {
-  displayGlobalByMode,
   independentLatencyTest,
   IPv6test,
   lowLatency,
@@ -265,7 +251,6 @@ const isVisibleGroupTestUrls = useIsSettingVisible(k.groupTestUrls)
 const isVisibleTwoColumnProxyGroup = useIsSettingVisible(k.twoColumnProxyGroup)
 const isVisibleProxyFolderMode = useIsSettingVisible(k.proxyFolderMode)
 const isVisibleTruncateProxyName = useIsSettingVisible(k.truncateProxyName)
-const isVisibleDisplayGlobalByMode = useIsSettingVisible(k.displayGlobalByMode)
 const isVisibleProxyPreviewType = useIsSettingVisible(k.proxyPreviewType)
 const isVisibleProxyCardSize = useIsSettingVisible(k.proxyCardSize)
 const isVisibleProxyGroupIconSize = useIsSettingVisible(k.proxyGroupIconSize)
@@ -305,7 +290,6 @@ const hasVisibleProxyStyleItems = computed(() => {
     isVisibleTwoColumnProxyGroup.value ||
     isVisibleProxyFolderMode.value ||
     isVisibleTruncateProxyName.value ||
-    (can('modeSwitch') && isVisibleDisplayGlobalByMode.value) ||
     isVisibleProxyPreviewType.value ||
     isVisibleProxyCardSize.value
   )

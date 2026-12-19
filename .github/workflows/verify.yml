@@ -58,7 +58,6 @@ jobs:
           set -euo pipefail
           export CHROME_BIN="$(command -v google-chrome)"
           test -x "$CHROME_BIN"
-          node test/m1-regression.mjs --dist
           node test/m2-regression.mjs --dist
           node test/m2-regression.mjs --dist --mobile
           node test/m3-regression.mjs --dist

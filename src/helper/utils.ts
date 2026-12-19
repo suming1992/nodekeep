@@ -146,9 +146,6 @@ const getBackendFromQuery = (
   port,
   password: query.get('secret') || '',
   label: query.get('label') || '',
-  disableUpgradeCore:
-    query.get('disableUpgradeCore') === '1' || query.get('disableUpgradeCore') === 'core',
-  disableTunMode: query.get('disableTunMode') === '1' || query.get('disableTunMode') === 'tun',
 })
 
 export const getBackendFromUrl = () => {

@@ -1,9 +1,5 @@
 import { can } from '@/assembly/backend'
-import {
-  blockConnectionById,
-  disconnectById,
-  getConnectionDisplayValue,
-} from '@/assembly/connections'
+import { disconnectById, getConnectionDisplayValue } from '@/assembly/connections'
 import {
   backendSessionSeq,
   captureUiSession,
@@ -16,7 +12,7 @@ import {
   CONNECTIONS_TABLE_ACCESSOR_KEY,
   PROXY_CHAIN_DIRECTION,
 } from '@/constant'
-import { getConnectionChains, getConnectionSmartBlock } from '@/helper'
+import { getConnectionChains } from '@/helper'
 import { notifyRequestError } from '@/helper/request-error'
 import {
   connectionFilter,
@@ -32,7 +28,6 @@ import {
   ArrowRightCircleIcon,
   ArrowUpIcon,
   ArrowUpTrayIcon,
-  NoSymbolIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import { first, last } from 'lodash'
@@ -53,11 +48,9 @@ export default defineComponent<{
     const { t } = useI18n()
     const { handlerInfo } = useConnections()
     const isClosing = ref(false)
-    const isBlocking = ref(false)
 
     watch(backendSessionSeq, () => {
       isClosing.value = false
-      isBlocking.value = false
     })
 
     const handleDisconnect = async (id: string) => {
@@ -70,19 +63,6 @@ export default defineComponent<{
         if (isCurrentSession()) notifyRequestError(error)
       } finally {
         if (isCurrentSession()) isClosing.value = false
-      }
-    }
-
-    const handleBlock = async (id: string) => {
-      if (!id || isBackendSwitching.value || !can('connectionBlock') || isBlocking.value) return
-      const isCurrentSession = captureUiSession()
-      isBlocking.value = true
-      try {
-        await blockConnectionById(id)
-      } catch (error) {
-        if (isCurrentSession()) notifyRequestError(error)
-      } finally {
-        if (isCurrentSession()) isBlocking.value = false
       }
     }
 
@@ -241,26 +221,6 @@ export default defineComponent<{
             </button>
           )
 
-          if (can('connectionBlock') && getConnectionSmartBlock(conn) === 'normal') {
-            const degradeButton = (
-              <button
-                class="btn btn-circle btn-xs"
-                disabled={isBackendSwitching.value || isBlocking.value}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleBlock(conn.id)
-                }}
-              >
-                <NoSymbolIcon class="h-4 w-4" />
-              </button>
-            )
-            return (
-              <div class="flex gap-1">
-                {degradeButton}
-                {closeButton}
-              </div>
-            )
-          }
           return closeButton
         },
       }

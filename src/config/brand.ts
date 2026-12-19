@@ -47,8 +47,6 @@ export const LEGACY = {
   storageKeyPrefixes: ['config/', 'setup/', 'cache/'],
   // 导入导出与内核同步只认 config/ 前缀
   settingsKeyPrefix: 'config/',
-  // Mihomo/Clash 内核侧设置同步存储路径
-  coreStoragePath: '/storage/zashboard',
   // ui 目录下的默认设置文件，及其相对 URL
   settingsFile: 'zashboard-settings.json',
   defaultSettingsUrl: './zashboard-settings.json',

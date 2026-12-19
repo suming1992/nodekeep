@@ -22,8 +22,7 @@
         @latency-test="handlerLatencyTest"
       />
     </div>
-    <Component
-      :is="groupProxiesByProvider ? ProxiesByProvider : ProxiesContent"
+    <ProxiesContent
       :name="name"
       :now="proxyGroup.now"
       :render-proxies="renderProxies"
@@ -41,9 +40,7 @@ import {
 } from '@/composables/use-backend-session'
 import { useRenderProxyList } from '@/composables/use-render-proxy-list'
 import { isMiddleScreen } from '@/helper/utils'
-import { groupProxiesByProvider } from '@/store/settings'
 import { computed, ref, watch } from 'vue'
-import ProxiesByProvider from './ProxiesByProvider.vue'
 import ProxiesContent from './ProxiesContent.vue'
 import ProxyGroupHeader from './ProxyGroupHeader.vue'
 import ProxyGroupHeaderForMobile from './ProxyGroupHeaderForMobile.vue'

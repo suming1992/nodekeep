@@ -217,11 +217,7 @@
 
 <script setup lang="ts">
 import { can } from '@/assembly/backend'
-import {
-  blockConnectionById,
-  disconnectById,
-  getConnectionDisplayValue,
-} from '@/assembly/connections'
+import { disconnectById, getConnectionDisplayValue } from '@/assembly/connections'
 import {
   backendSessionSeq,
   captureUiSession,
@@ -239,7 +235,6 @@ import {
 import {
   getConnectionChains,
   getConnectionDownload,
-  getConnectionSmartBlock,
   getConnectionStart,
   getConnectionUpload,
 } from '@/helper'
@@ -271,7 +266,6 @@ import {
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
   MapPinIcon,
-  NoSymbolIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
 import {
@@ -338,11 +332,9 @@ const highlightedCell =
   }
 
 const closingIds = ref<string[]>([])
-const blockingIds = ref<string[]>([])
 
 watch(backendSessionSeq, () => {
   closingIds.value = []
-  blockingIds.value = []
 })
 
 const handleDisconnect = async (id: string) => {
@@ -361,22 +353,6 @@ const handleDisconnect = async (id: string) => {
   }
 }
 
-const handleBlock = async (id: string) => {
-  if (!id || isBackendSwitching.value || !can('connectionBlock') || blockingIds.value.includes(id))
-    return
-  const isCurrentSession = captureUiSession()
-  blockingIds.value = [...blockingIds.value, id]
-  try {
-    await blockConnectionById(id)
-  } catch (error) {
-    if (isCurrentSession()) notifyRequestError(error)
-  } finally {
-    if (isCurrentSession()) {
-      blockingIds.value = blockingIds.value.filter((item) => item !== id)
-    }
-  }
-}
-
 const columnDefinitions: ColumnDef<Connection>[] = [
   {
     header: () => t(CONNECTIONS_TABLE_ACCESSOR_KEY.Close),
@@ -389,7 +365,6 @@ const columnDefinitions: ColumnDef<Connection>[] = [
 
       const id = row.original.id
       const isClosing = closingIds.value.includes(id)
-      const isBlocking = blockingIds.value.includes(id)
 
       const closeButton = h(
         'button',
@@ -408,27 +383,6 @@ const columnDefinitions: ColumnDef<Connection>[] = [
           }),
         ],
       )
-
-      if (can('connectionBlock') && getConnectionSmartBlock(row.original) === 'normal') {
-        const degradeButton = h(
-          'button',
-          {
-            class: 'btn btn-xs btn-circle',
-            disabled: isBackendSwitching.value || isBlocking,
-            onClick: (e) => {
-              e.stopPropagation()
-              handleBlock(id)
-            },
-          },
-          [
-            h(NoSymbolIcon, {
-              class: 'h-4 w-4',
-            }),
-          ],
-        )
-
-        return h('div', { class: 'flex gap-1' }, [closeButton, degradeButton])
-      }
 
       return closeButton
     },

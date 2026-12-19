@@ -1,5 +1,4 @@
-import { isOptionalEndpointMissing } from '@/api/backend-binding'
-import { can, Core, core } from '@/assembly/backend'
+import { can } from '@/assembly/backend'
 import { driver } from '@/assembly/driver'
 import { captureSession } from '@/assembly/session-guard'
 import { IPV6_TEST_URL, NOT_CONNECTED, PROXY_TYPE, SPEEDTEST_MODE } from '@/constant'
@@ -12,9 +11,7 @@ import pLimit from 'p-limit'
 import { fetchProxies } from './actions'
 import {
   getHistoryByName,
-  getLatencyByName,
   getNowProxyNodeName,
-  getProviderNameByProxy,
   getTestUrl,
   IPv6Map,
   isLatencyTestable,
@@ -23,16 +20,6 @@ import {
   speedtestUrlWithDefault,
 } from './state'
 
-const testNodeLatency = (proxyName: string, url: string, timeout: number) => {
-  const providerName = getProviderNameByProxy(proxyName)
-
-  if (providerName) {
-    return driver().proxies.testProviderNode(providerName, proxyName, url, timeout)
-  }
-
-  return driver().proxies.testNode(proxyName, url, timeout)
-}
-
 const latencyTestForSingle = async (proxyName: string, url: string, timeout: number) => {
   const now = getNowProxyNodeName(proxyName)
 
@@ -40,13 +27,13 @@ const latencyTestForSingle = async (proxyName: string, url: string, timeout: num
     const current = captureSession()
     let reachable = false
     try {
-      reachable = (await testNodeLatency(now, IPV6_TEST_URL, 2000)) > NOT_CONNECTED
+      reachable = (await driver().proxies.testNode(now, IPV6_TEST_URL, 2000)) > NOT_CONNECTED
     } catch {}
     if (!current()) throw new Error('Latency test session ended')
     IPv6Map.value[now] = reachable
   }
 
-  return testNodeLatency(
+  return driver().proxies.testNode(
     independentLatencyTest.value && can('independentLatency') ? proxyName : now,
     url,
     timeout,
@@ -185,7 +172,7 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
   if (
     speedtestMode.value === SPEEDTEST_MODE.DASHBOARD &&
     can('nodeLatencyTest') &&
-    [PROXY_TYPE.Selector, PROXY_TYPE.LoadBalance, PROXY_TYPE.Smart].includes(
+    [PROXY_TYPE.Selector, PROXY_TYPE.LoadBalance].includes(
       proxyNode.type.toLowerCase() as PROXY_TYPE,
     )
   ) {
@@ -218,15 +205,11 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
       })
     }
   }
-  const native = driver().type === 'singbox'
   let results: Record<string, number>
   try {
     results = await driver().proxies.testGroup(proxyGroupName, url, timeout)
   } catch (e) {
     if (!current()) return
-    if (!native && core.value === Core.Singbox && isOptionalEndpointMissing(e)) {
-      return testLatencyOneByOneWithTip(proxyGroupName, all, url, proxyGroupName)
-    }
     notifyRequestError(e)
     await fetchProxies().catch(notifyRequestError)
     return
@@ -237,11 +220,7 @@ export const proxyGroupLatencyTest = async (proxyGroupName: string) => {
   if (!current()) return
   const total = all.length
   // The native stream can confirm only a subset. Old history is not evidence of a new result.
-  const testFailed = all.filter((name) =>
-    native
-      ? !(results[name] > NOT_CONNECTED)
-      : getLatencyByName(name, proxyGroupName) === NOT_CONNECTED,
-  ).length
+  const testFailed = all.filter((name) => !(results[name] > NOT_CONNECTED)).length
 
   showNotification({
     content: 'testFinishedResultTip',
