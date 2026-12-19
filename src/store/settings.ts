@@ -259,13 +259,17 @@ export const overviewCardOrder = useStorage<{ card: OVERVIEW_CARD; visible: bool
   defaultOverviewCardOrder,
 )
 
+const removedOverviewCards = new Set([
+  'ProviderTrafficOverview',
+  'RuleHitCountCard',
+  'HonkStatsCard',
+])
+const nextOrder = overviewCardOrder.value.filter(({ card }) => !removedOverviewCards.has(card))
 const allCardTypes = Object.values(OVERVIEW_CARD)
-const existingCardTypes = new Set(overviewCardOrder.value.map((item) => item.card))
+const existingCardTypes = new Set(nextOrder.map((item) => item.card))
 const missingCards = allCardTypes.filter((card) => !existingCardTypes.has(card))
 
-if (missingCards.length > 0) {
-  const nextOrder = [...overviewCardOrder.value]
-
+if (missingCards.length > 0 || nextOrder.length !== overviewCardOrder.value.length) {
   for (const card of missingCards) {
     const item = { card, visible: true }
 

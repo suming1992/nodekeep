@@ -5,18 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢您报告bug！在提交之前，请搜索[现有issues](https://github.com/Zephyruso/zashboard/issues)看看您的问题是否已经被报告过。
+        感谢您报告bug！在提交之前，请搜索[现有issues](https://github.com/suming1992/nodekeep/issues)看看您的问题是否已经被报告过。
 
         **如有可能，请尽量附上 bug 的录屏或截图**，这是我们理解并修复问题最快的方式。
 
-        另外请注意：“XX 版本是好的，这个版本坏了”这种描述并没有你相信的那么有用。缺少具体的复现步骤、截图或录屏，仅凭这句话我们无法复现，也无从排查。
-
   - type: input
-    id: zashboard-version
+    id: nodekeep-version
     attributes:
-      label: zashboard版本
-      description: 您使用的zashboard版本（例如：1.81.0 或 gh-pages commit hash）
-      placeholder: '例如：1.81.0'
+      label: NodeKeep 版本
+      description: 请复制设置中显示的 NodeKeep 版本或构建提交
     validations:
       required: true
 
@@ -30,11 +27,11 @@ body:
       required: true
 
   - type: input
-    id: zashboard-usage
+    id: nodekeep-usage
     attributes:
-      label: zashboard 使用方式
-      description: 您使用zashboard的方式 (e.g., mihomo cli, openwrt插件如Nikki, Docker)
-      placeholder: 'e.g., mihomo cli, openwrt插件如Nikki, Docker'
+      label: NodeKeep 使用方式
+      description: 请说明 NodeKeep 的托管方式和 sing-box 的运行方式
+      placeholder: '例如：静态网站托管，sing-box 作为系统服务运行'
     validations:
       required: true
 

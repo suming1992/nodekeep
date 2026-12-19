@@ -33,7 +33,7 @@ check('BRAND 取值（键集合严格一致）', () =>
     { ...BRAND },
     {
       name: 'NodeKeep',
-      tagline: 'Multi-Core Proxy Dashboard',
+      tagline: 'sing-box Dashboard',
       repo: 'suming1992/nodekeep',
     },
   ),

@@ -100,22 +100,6 @@ export const runPanelUpdateCheck = async ({
 }
 
 // ---------- 内核侧 UI 下载 ----------
-// 面板无从确认内核 external-ui-url，因此任何内核上都不发起 /upgrade/ui；只有理由码不同。
-export type KernelUIUpgradeMode = 'unsupported' | 'blocked'
-export type KernelUIUpgradeReason =
-  | 'core-unsupported' // 当前原生后端
-  | 'kernel-target-unverified' // 下载目标由内核 external-ui-url 决定，面板无法确认
-
-export interface KernelUIUpgradeStatus {
-  mode: KernelUIUpgradeMode
-  reason: KernelUIUpgradeReason
-}
-
-export const resolveKernelUIUpgrade = (kernelHasUIEndpoint: boolean): KernelUIUpgradeStatus =>
-  kernelHasUIEndpoint
-    ? { mode: 'blocked', reason: 'kernel-target-unverified' }
-    : { mode: 'unsupported', reason: 'core-unsupported' }
-
 export const DASHBOARD_UPGRADE_BLOCKED_MESSAGE =
   'Dashboard upgrade via /upgrade/ui is disabled: the kernel external-ui-url cannot be verified. Download dist.zip from the NodeKeep releases page manually.'
 

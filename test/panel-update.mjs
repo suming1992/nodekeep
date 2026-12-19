@@ -20,7 +20,6 @@ const {
   resolvePanelUpdateUrl,
   evaluatePanelRelease,
   runPanelUpdateCheck,
-  resolveKernelUIUpgrade,
   rejectDashboardUpgrade,
   DashboardUpgradeBlockedError,
 } = await load('helper/panel-update.ts')
@@ -327,14 +326,8 @@ await check('查询后能力被撤销 → 不提示', async () => {
   assert.equal(r.reason, 'capability-unavailable')
 })
 
-// ---------- 4) Mihomo 与 sing-box ----------
+// ---------- 4) 原生 sing-box ----------
 section = '面板 /upgrade/ui 阻断'
-await check('sing-box：unsupported + core-unsupported', () =>
-  assert.deepEqual(resolveKernelUIUpgrade(false), {
-    mode: 'unsupported',
-    reason: 'core-unsupported',
-  }),
-)
 await check('rejectDashboardUpgrade：立即拒绝、零 fetch、错误类型与理由码明确', async () => {
   resetFetch(() => ok({}))
   await assert.rejects(rejectDashboardUpgrade(), (e) => {

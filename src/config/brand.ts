@@ -7,7 +7,7 @@
 
 export const BRAND = {
   name: 'NodeKeep',
-  tagline: 'Multi-Core Proxy Dashboard',
+  tagline: 'sing-box Dashboard',
   repo: 'suming1992/nodekeep',
 } as const
 

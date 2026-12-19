@@ -89,8 +89,6 @@ function install({
     blocked: [],
     writes: [],
     loads,
-    rules: 0,
-    providers: 0,
   })
   addEventListener('error', (event) => audit.errors.push(event.message))
   addEventListener('unhandledrejection', (event) => audit.unhandled.push(String(event.reason)))
@@ -142,11 +140,7 @@ function install({
   }
   const open = XMLHttpRequest.prototype.open
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    const u = allow(method, url)
-    if (apis.includes(u.origin) && u.pathname === '/rules')
-      this.addEventListener('loadend', () => audit.rules++)
-    if (apis.includes(u.origin) && u.pathname === '/providers/rules')
-      this.addEventListener('loadend', () => audit.providers++)
+    allow(method, url)
     return open.call(this, method, url, ...rest)
   }
   window.WebSocket = class extends WebSocket {

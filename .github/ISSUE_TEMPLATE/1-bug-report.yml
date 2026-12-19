@@ -5,18 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! Before submitting, please search [existing issues](https://github.com/Zephyruso/zashboard/issues) to see if your problem has already been reported.
+        Thanks for reporting a bug! Before submitting, please search [existing issues](https://github.com/suming1992/nodekeep/issues) to see if your problem has already been reported.
 
         **If at all possible, please include a screen recording or screenshot of the bug** — it is by far the fastest way for us to understand and fix the problem.
 
-        Also note: "it worked in version XX, it's broken in this one" is not as useful as you might believe. Without concrete steps, a screenshot or a recording, that alone gives us nothing to reproduce or debug with.
-
   - type: input
-    id: zashboard-version
+    id: nodekeep-version
     attributes:
-      label: zashboard Version
-      description: The version of zashboard you are using (e.g., 1.81.0 or gh-pages commit hash)
-      placeholder: 'e.g., 1.81.0'
+      label: NodeKeep Version
+      description: Copy the NodeKeep version or build commit shown in Settings
     validations:
       required: true
 
@@ -30,11 +27,11 @@ body:
       required: true
 
   - type: input
-    id: zashboard-usage
+    id: nodekeep-usage
     attributes:
-      label: zashboard Usage
-      description: How you are using zashboard (e.g., mihomo cli, openwrt plugin like Nikki, Docker)
-      placeholder: 'e.g., mihomo cli, openwrt plugin like Nikki, Docker'
+      label: NodeKeep Usage
+      description: How you host NodeKeep and run sing-box
+      placeholder: 'e.g., static hosting with sing-box running as a system service'
     validations:
       required: true
 

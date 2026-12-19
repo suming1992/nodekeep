@@ -1,4 +1,4 @@
-// node test/cache-order.mjs [--panel-source <file>] [--cache-source <cache.ts>] [--v2-source <cache.ts>]
+// node test/cache-order.mjs [--panel-source <file>] [--v2-source <cache.ts>]
 // 面板更新缓存（IndexedDB）跨页顺序的纯函数级断言。Node 22.18+ 原生剥离 TS 类型，无额外依赖，不外联。
 // - 内存 IndexedDB 桩：多个“页面”共用同一个库，readwrite 事务按 FIFO 串行；请求在微任务里回调，
 //   回调结束且没有新请求时自动提交；可注入写失败、暂停回调、open 失败/blocked/挂起、versionchange。
@@ -19,14 +19,12 @@ import { parseArgs } from 'node:util'
 const { values: args } = parseArgs({
   options: {
     'panel-source': { type: 'string' },
-    'cache-source': { type: 'string' },
     'v2-source': { type: 'string' },
     'v3-source': { type: 'string' },
   },
 })
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const panelSource = resolve(args['panel-source'] ?? join(repo, 'src/helper/panel-update-cache.ts'))
-const cacheSource = resolve(args['cache-source'] ?? join(repo, 'src/helper/cache.ts'))
 const v2Source = args['v2-source'] && resolve(args['v2-source'])
 const v3Source = args['v3-source'] && resolve(args['v3-source'])
 // 固定测试夹具：与 commit a35833e 的 src/helper/cache.ts 原始文件逐字一致（来源与哈希见 test/fixtures/cache-a35833e.meta.json）。
@@ -37,7 +35,6 @@ writeFileSync(baselineSource, baselineText)
 
 const URL_ = 'https://updates.invalid/latest'
 const LEGACY_KEY = 'cache/' + URL_
-const BETA_KEY = 'nodekeep-beta/' + LEGACY_KEY
 const VERSION = '3.30.0'
 const HOUR = 3_600_000
 const CURRENT = { tag_name: 'v3.30.0' }
@@ -1054,62 +1051,6 @@ test('8e onversionchange：关闭连接，下次调用重新打开并正常命�
   assert.equal(fetches.length, before)
 })
 
-// ---------- 9. 内核路径 ----------
-const coreScenario = async (path, key) => {
-  reset()
-  const A = await openCorePage('A', path)
-  const B = await openCorePage('B', path)
-  const pA = A(URL_, '1.19.0')
-  await tick()
-  now += 3
-  const pB = B(URL_, '1.19.0')
-  await tick()
-  fetchOf('B').resolve(ok({ assets: [{ name: 'mihomo-1.19.1' }] }))
-  const rb = await pB
-  const afterB = globalThis.localStorage.getItem(key)
-  now += 3
-  fetchOf('A').resolve(ok({ assets: [{ name: 'mihomo-1.19.0' }] }))
-  const ra = await pA
-  now += 3
-  const hit = await A(URL_, '1.19.0')
-  return {
-    ra,
-    rb,
-    afterB,
-    final: globalThis.localStorage.getItem(key),
-    hit,
-    keys: [...globalThis.localStorage.map.keys()],
-    queries: fetches.length,
-  }
-}
-test('9a 内核路径：同一组乱序输入下返回值与最终缓存与基线逐项相同', async () => {
-  const base = await coreScenario(baselineSource, LEGACY_KEY)
-  const mine = await coreScenario(cacheSource, BETA_KEY)
-  assert.deepEqual(mine, { ...base, keys: [BETA_KEY] })
-  assert.equal(base.ra.assets[0].name, 'mihomo-1.19.0')
-})
-test('9b 内核更新缓存忽略正式版命中，刷新过期 Beta 缓存保留正式值', async () => {
-  const stable = legacy({ timestamp: now, version: VERSION, data: NEWER_B })
-  globalThis.localStorage.map.set(LEGACY_KEY, stable)
-  globalThis.localStorage.map.set(
-    BETA_KEY,
-    legacy({ timestamp: now - HOUR, version: VERSION, data: NEWER_A }),
-  )
-  const core = await openCorePage('A', cacheSource)
-  const result = core(URL_, VERSION)
-  await untilFetchOf('A')
-  fetchOf('A').resolve(ok(CURRENT))
-  assert.deepEqual(await result, CURRENT)
-  assert.equal(globalThis.localStorage.getItem(LEGACY_KEY), stable)
-  assert.deepEqual(
-    globalThis.localStorage.writes.map(({ op, k }) => [op, k]),
-    [
-      ['remove', BETA_KEY],
-      ['set', BETA_KEY],
-    ],
-  )
-})
-
 // ---------- 10. 命中与 TTL ----------
 test('10 命中零查询；TTL 过期后重新查询并写入', async () => {
   const A = await openPage('A')
@@ -1133,7 +1074,7 @@ test('10 命中零查询；TTL 过期后重新查询并写入', async () => {
 })
 
 // ---------- 运行 ----------
-console.log(`panel: ${panelSource}\ncache: ${cacheSource}`)
+console.log(`panel: ${panelSource}`)
 let failed = 0
 for (const { name, fn } of cases) {
   reset()

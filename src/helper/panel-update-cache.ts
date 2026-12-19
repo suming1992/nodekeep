@@ -1,6 +1,6 @@
 // 面板更新检查专用缓存（IndexedDB）。
 // 同源所有标签页共享同一份结果；互斥依赖 IndexedDB 对范围重叠的 readwrite 事务跨标签页串行执行，
-// 不依赖 Web Locks，http 部署同样适用。内核更新检查仍走 helper/cache.ts 的 fetchWithLocalCache。
+// 不依赖 Web Locks，http 部署同样适用。
 //
 // 事务 1：一次性迁移旧 localStorage 缓存 → 有效则命中 → 否则领票，并在写计数成功回调里同步发起 fetch，
 //         使实际请求入口顺序等于票号顺序。只有事务提交后票号才有效。
