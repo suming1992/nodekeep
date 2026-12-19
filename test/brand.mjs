@@ -27,14 +27,13 @@ const check = (name, fn) => {
   }
 }
 
-// deepEqual 严格比较键集合：BRAND 只能有这四个键，不得出现译名或别名字段
+// deepEqual 严格比较键集合：BRAND 只保留名称、标语和仓库。
 check('BRAND 取值（键集合严格一致）', () =>
   assert.deepEqual(
     { ...BRAND },
     {
       name: 'NodeKeep',
       tagline: 'Multi-Core Proxy Dashboard',
-      homepage: 'https://nodekeep.net',
       repo: 'suming1992/nodekeep',
     },
   ),
@@ -52,7 +51,7 @@ check('UPDATE 地址由 BRAND.repo 派生', () => {
 check('UPDATE 不含上游 zephyruso', () => assert.doesNotMatch(JSON.stringify(UPDATE), /zephyruso/i))
 check('BRAND 只含 ASCII 产品名，所有语言原样使用', () => {
   assert.equal(BRAND.name, 'NodeKeep')
-  assert.deepEqual(Object.keys(BRAND).sort(), ['homepage', 'name', 'repo', 'tagline'])
+  assert.deepEqual(Object.keys(BRAND).sort(), ['name', 'repo', 'tagline'])
   assert.match(JSON.stringify(BRAND), /^[\x20-\x7e]*$/)
 })
 check('brand.ts 源码无浏览器/Vue/store 依赖', () => {

@@ -5,7 +5,7 @@
 ## 1. 范围与当前约束
 
 - NodeKeep 3.32.0 是 zashboard 的重命名延续分支，保留 Mihomo（Clash API）与 sing-box（Clash API + 原生 gRPC-Web API）支持；`LICENSE` 中 Zephyruso 的 MIT 全文与 `public/THIRD_PARTY_NOTICES.md` 原样保留。
-- **远端仓库改名、DNS、域名、上线托管、打标、发布及触发远程工作流均需单独明确批准，本迁移准备不执行上述动作**；`nodekeep.net` 不被假定可用，也不作为当前下载或托管地址。
+- **远端仓库改名、DNS、域名、上线托管、打标、发布及触发远程工作流均需单独明确批准，本迁移准备不执行上述动作**。
 - 在仓库正式改名为 `suming1992/nodekeep` 且包名为 `nodekeep` 之前，手动发布工作流会拒绝执行（防止未改名误发）；旧仓库名与新发布链接的最终生效时间以获准的仓库改名为准。
 
 ## 2. 旧链接清单与迁移映射

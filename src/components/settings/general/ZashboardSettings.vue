@@ -34,18 +34,7 @@
             </span>
           </a>
         </div>
-        <div class="text-base-content/60 flex flex-wrap items-center gap-x-1.5 text-xs">
-          <span>{{ BRAND.tagline }}</span>
-          <span aria-hidden="true">·</span>
-          <a
-            :href="BRAND.homepage"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="hover:text-base-content underline-offset-2 transition-colors hover:underline"
-          >
-            {{ homepageHost }}
-          </a>
-        </div>
+        <div class="text-base-content/60 text-xs">{{ BRAND.tagline }}</div>
       </div>
     </div>
 
@@ -63,5 +52,4 @@ import StyleSettings from './StyleSettings.vue'
 const commitId = __COMMIT_ID__
 const brandIconUrl = `${import.meta.env.BASE_URL}icon.svg`
 const repoUrl = `https://github.com/${BRAND.repo}`
-const homepageHost = new URL(BRAND.homepage).host
 </script>

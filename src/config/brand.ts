@@ -8,7 +8,6 @@
 export const BRAND = {
   name: 'NodeKeep',
   tagline: 'Multi-Core Proxy Dashboard',
-  homepage: 'https://nodekeep.net',
   repo: 'suming1992/nodekeep',
 } as const
 
