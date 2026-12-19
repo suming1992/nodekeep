@@ -37,6 +37,7 @@ writeFileSync(baselineSource, baselineText)
 
 const URL_ = 'https://updates.invalid/latest'
 const LEGACY_KEY = 'cache/' + URL_
+const BETA_KEY = 'nodekeep-beta/' + LEGACY_KEY
 const VERSION = '3.30.0'
 const HOUR = 3_600_000
 const CURRENT = { tag_name: 'v3.30.0' }
@@ -211,7 +212,7 @@ class FakeIDB {
     this.pump()
   }
   open(name, version) {
-    assert.equal(name, 'zashboard-cache')
+    assert.ok(['zashboard-cache', 'nodekeep-beta/zashboard-cache'].includes(name))
     const req = new FakeRequest()
     const by = whoami()
     setTimeout(() => {
@@ -1054,7 +1055,7 @@ test('8e onversionchange：关闭连接，下次调用重新打开并正常命�
 })
 
 // ---------- 9. 内核路径 ----------
-const coreScenario = async (path) => {
+const coreScenario = async (path, key) => {
   reset()
   const A = await openCorePage('A', path)
   const B = await openCorePage('B', path)
@@ -1065,7 +1066,7 @@ const coreScenario = async (path) => {
   await tick()
   fetchOf('B').resolve(ok({ assets: [{ name: 'mihomo-1.19.1' }] }))
   const rb = await pB
-  const afterB = globalThis.localStorage.getItem(LEGACY_KEY)
+  const afterB = globalThis.localStorage.getItem(key)
   now += 3
   fetchOf('A').resolve(ok({ assets: [{ name: 'mihomo-1.19.0' }] }))
   const ra = await pA
@@ -1075,21 +1076,38 @@ const coreScenario = async (path) => {
     ra,
     rb,
     afterB,
-    final: globalThis.localStorage.getItem(LEGACY_KEY),
+    final: globalThis.localStorage.getItem(key),
     hit,
     keys: [...globalThis.localStorage.map.keys()],
     queries: fetches.length,
   }
 }
 test('9a 内核路径：同一组乱序输入下返回值与最终缓存与基线逐项相同', async () => {
-  const base = await coreScenario(baselineSource)
-  const mine = await coreScenario(cacheSource)
-  assert.deepEqual(mine, base)
+  const base = await coreScenario(baselineSource, LEGACY_KEY)
+  const mine = await coreScenario(cacheSource, BETA_KEY)
+  assert.deepEqual(mine, { ...base, keys: [BETA_KEY] })
   assert.equal(base.ra.assets[0].name, 'mihomo-1.19.0')
 })
-test('9b cache.ts 与基线 a35833e 逐字节相同（忽略 CRLF）', async () => {
-  const norm = (t) => t.replace(/\r\n/g, '\n')
-  assert.equal(norm(readFileSync(cacheSource, 'utf8')), norm(baselineText))
+test('9b 内核更新缓存忽略正式版命中，刷新过期 Beta 缓存保留正式值', async () => {
+  const stable = legacy({ timestamp: now, version: VERSION, data: NEWER_B })
+  globalThis.localStorage.map.set(LEGACY_KEY, stable)
+  globalThis.localStorage.map.set(
+    BETA_KEY,
+    legacy({ timestamp: now - HOUR, version: VERSION, data: NEWER_A }),
+  )
+  const core = await openCorePage('A', cacheSource)
+  const result = core(URL_, VERSION)
+  await untilFetchOf('A')
+  fetchOf('A').resolve(ok(CURRENT))
+  assert.deepEqual(await result, CURRENT)
+  assert.equal(globalThis.localStorage.getItem(LEGACY_KEY), stable)
+  assert.deepEqual(
+    globalThis.localStorage.writes.map(({ op, k }) => [op, k]),
+    [
+      ['remove', BETA_KEY],
+      ['set', BETA_KEY],
+    ],
+  )
 })
 
 // ---------- 10. 命中与 TTL ----------

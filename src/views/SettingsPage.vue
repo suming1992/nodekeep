@@ -264,6 +264,7 @@ import { visibleSectionKeys } from '@/helper/settings-section'
 import { SETTINGS_CATEGORIES, SETTINGS_MENU_LABELS } from '@/config/settings-items'
 import { SETTINGS_MENU_KEY } from '@/constant'
 import { getLabelFromBackend, isMiddleScreen, isPWA } from '@/helper/utils'
+import { unregisterBetaServiceWorker } from '@/helper/beta-service-worker'
 import { activeBackend, openBackendManager } from '@/store/setup'
 import {
   AdjustmentsHorizontalIcon,
@@ -421,9 +422,11 @@ const openSetting = async (category: SETTINGS_MENU_KEY, settingKey: string) => {
 }
 
 const refreshPages = async () => {
-  const registrations = await navigator.serviceWorker.getRegistrations()
-  for (const registration of registrations) registration.unregister()
-  window.location.reload()
+  try {
+    await unregisterBetaServiceWorker()
+  } finally {
+    window.location.reload()
+  }
 }
 
 watch(

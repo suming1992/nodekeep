@@ -39,8 +39,12 @@ export default defineConfig({
     vueJsx(),
     VitePWA({
       registerType: 'autoUpdate',
+      filename: 'nodekeep-beta-sw.js',
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'favicon-dark.svg'],
       workbox: {
+        cacheId: 'nodekeep-beta',
+        cleanupOutdatedCaches: false,
         // The globe is lazy-loaded, but its local textures and bundled attribution must
         // remain available after the first PWA install/update for offline cache reuse.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webp,jpg,md,wasm}'],

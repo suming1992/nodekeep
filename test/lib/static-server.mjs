@@ -12,6 +12,7 @@ const MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
   '.webmanifest': 'application/manifest+json',
   '.webp': 'image/webp',
   '.woff': 'font/woff',
@@ -28,6 +29,10 @@ export const serveDirectory = (root, port = 0) => {
         ? candidate
         : join(root, 'index.html')
 
+    if (!existsSync(file)) {
+      res.writeHead(404).end()
+      return
+    }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
     createReadStream(file).pipe(res)
   })

@@ -3,6 +3,7 @@ import { resolveClientHostname } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
 import * as ipaddr from 'ipaddr.js'
 import { reactive, ref } from 'vue'
+import { betaStorage } from './beta-storage'
 
 interface HostnameEntry {
   name: string | null
@@ -69,7 +70,7 @@ type PersistedCache = Record<string, HostnameEntry>
 
 function readPersistedCache(): PersistedCache {
   try {
-    const raw = localStorage.getItem(CACHE_KEY)
+    const raw = betaStorage.getItem(CACHE_KEY)
     if (!raw) return {}
 
     const parsed: unknown = JSON.parse(raw)
@@ -99,7 +100,7 @@ function writePersistedCache(cache: PersistedCache): void {
       .sort(([, a], [, b]) => a.ts - b.ts)
       .slice(-CACHE_CAP)
 
-    localStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)))
+    betaStorage.setItem(CACHE_KEY, JSON.stringify(Object.fromEntries(entries)))
   } catch {}
 }
 

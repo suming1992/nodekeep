@@ -24,7 +24,7 @@ const STORAGE_HEADROOM = 16 * 1024 * 1024
 const LOOKUP_CONCURRENCY = 16
 const CITY_CHUNK_CACHE_MAX = 64
 
-const LEGACY_DATABASE_NAME = 'zashboard-earth-geoip'
+const LEGACY_DATABASE_NAME = 'nodekeep-beta/zashboard-earth-geoip'
 const LEGACY_DATABASE_STORE = 'city-database'
 
 interface LegacyCachedDatabase {

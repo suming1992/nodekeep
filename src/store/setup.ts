@@ -1,5 +1,5 @@
 import { useStorage } from '@/composables/use-storage'
-import { inheritsStableSettings } from '@/helper/beta-storage'
+import { betaStorage, inheritsStableSettings } from '@/helper/beta-storage'
 import type { Backend } from '@/types'
 import { isEqual, omit } from 'lodash'
 import { v4 as uuid } from 'uuid'
@@ -45,6 +45,11 @@ if (activeUuid.value && !backendList.value.some((item) => item.uuid === activeUu
 export const activeBackend = computed(() =>
   backendList.value.find((backend) => backend.uuid === activeUuid.value),
 )
+
+export const persistBackendsForSettingsReset = () => {
+  betaStorage.setItem('setup/api-list', JSON.stringify(backendList.value))
+  betaStorage.setItem('setup/active-uuid', activeUuid.value)
+}
 
 export const setActiveBackend = (uuid: string) => {
   if (!uuid || backendList.value.some((item) => item.uuid === uuid)) activeUuid.value = uuid

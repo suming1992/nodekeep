@@ -3,10 +3,13 @@ const resetKey = `${prefix}reset`
 
 export const inheritsStableSettings = () => localStorage.getItem(resetKey) === null
 
+const getOwnItem = (key: string) => localStorage.getItem(prefix + key)
+
 export const betaStorage = {
+  getOwnItem,
   getItem(key: string) {
-    const value = localStorage.getItem(prefix + key)
-    if (value !== null || key.startsWith('setup/') || !inheritsStableSettings()) return value
+    const value = getOwnItem(key)
+    if (value !== null || !key.startsWith('config/') || !inheritsStableSettings()) return value
     return localStorage.getItem(key)
   },
   setItem(key: string, value: string) {

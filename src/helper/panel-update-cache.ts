@@ -11,7 +11,7 @@
 // 票号计数与迁移标记仍按 URL 存放，所有版本共用一个计数，跨版本的发起顺序依旧可信。
 // 三版遗留的纯 URL 字符串键条目不再读、写或删除。
 const CACHE_DURATION = 1000 * 60 * 60
-const DATABASE_NAME = 'zashboard-cache'
+const DATABASE_NAME = 'nodekeep-beta/zashboard-cache'
 const DATABASE_VERSION = 1
 const ENTRY_STORE = 'panel-update'
 const META_STORE = 'panel-update-meta'

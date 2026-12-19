@@ -89,12 +89,15 @@ has('helper/auto-import-settings.ts', `'${LEGACY.defaultSettingsUrl}'`)
 has('helper/utils.ts', `a.download = '${LEGACY.exportFileName}'`)
 has('helper/utils.ts', `key.startsWith('${LEGACY.settingsKeyPrefix}')`)
 has('helper/auto-import-settings.ts', `key.startsWith('${LEGACY.settingsKeyPrefix}')`)
-has('helper/panel-update-cache.ts', `const DATABASE_NAME = '${LEGACY.panelUpdateDatabase}'`)
+has(
+  'helper/panel-update-cache.ts',
+  `const DATABASE_NAME = 'nodekeep-beta/${LEGACY.panelUpdateDatabase}'`,
+)
 has('helper/panel-update-cache.ts', `const ENTRY_STORE = '${LEGACY.panelUpdateStore}'`)
 has('helper/panel-update-cache.ts', `const META_STORE = '${LEGACY.panelUpdateMetaStore}'`)
 has('helper/panel-update-cache.ts', `getItem('${LEGACY.legacyFetchCachePrefix}' + url)`)
-has('helper/geoip-chunk-store.ts', `'${LEGACY.indexedDBNames[1]}'`)
-has('components/overview/earth/geoip.worker.ts', `'${LEGACY.indexedDBNames[2]}'`)
+has('helper/geoip-chunk-store.ts', `'nodekeep-beta/${LEGACY.indexedDBNames[1]}'`)
+has('components/overview/earth/geoip.worker.ts', `'nodekeep-beta/${LEGACY.indexedDBNames[2]}'`)
 check('LEGACY.settingsFile 与 defaultSettingsUrl 一致', () =>
   assert.equal(LEGACY.defaultSettingsUrl, `./${LEGACY.settingsFile}`),
 )

@@ -538,7 +538,7 @@ await check('自有地址缓存中的非法条目（无 dist.zip）不会被判�
 section = '旧标识保持'
 await check('panel-update-cache 库名 / store 名 / 旧 localStorage 键前缀不变', () => {
   const c = src('helper/panel-update-cache.ts')
-  assert.match(c, /const DATABASE_NAME = 'zashboard-cache'/)
+  assert.match(c, /const DATABASE_NAME = 'nodekeep-beta\/zashboard-cache'/)
   assert.match(c, /const ENTRY_STORE = 'panel-update'/)
   assert.match(
     c,

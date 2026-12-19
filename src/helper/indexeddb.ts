@@ -2,6 +2,7 @@ import { useStorage } from '@/composables/use-storage'
 import { customBackgroundURL } from '@/store/settings'
 import dayjs from 'dayjs'
 import { computed, ref, watch } from 'vue'
+import { betaStorage, inheritsStableSettings } from './beta-storage'
 
 const useIndexedDB = (dbKey: string) => {
   const cacheMap = new Map<string, string>()
@@ -99,11 +100,41 @@ const useIndexedDB = (dbKey: string) => {
   }
 }
 
-const backgroundDB = useIndexedDB('base64')
+const backgroundDB = useIndexedDB('nodekeep-beta/base64')
 const backgroundImageKey = 'background-image'
 
+// An inherited local-image setting still points at the stable image.
+const readStableBackground = () =>
+  new Promise<string | undefined>((resolve) => {
+    const request = indexedDB.open('base64')
+    request.onupgradeneeded = () => request.transaction?.abort()
+    request.onerror = () => resolve(undefined)
+    request.onsuccess = () => {
+      const db = request.result
+      if (db.objectStoreNames.contains('base64')) {
+        const read = db
+          .transaction('base64', 'readonly')
+          .objectStore('base64')
+          .get(backgroundImageKey)
+        read.onsuccess = () => resolve(read.result?.value)
+        read.onerror = () => resolve(undefined)
+      } else {
+        resolve(undefined)
+      }
+      db.close()
+    }
+  })
+
 export const saveBase64ToIndexedDB = (val: string) => backgroundDB.put(backgroundImageKey, val)
-export const getBase64FromIndexedDB = () => backgroundDB.get(backgroundImageKey)
+export const getBase64FromIndexedDB = () => {
+  if (
+    inheritsStableSettings() &&
+    betaStorage.getOwnItem('config/custom-background-image') === null
+  ) {
+    return readStableBackground()
+  }
+  return backgroundDB.get(backgroundImageKey)
+}
 export const deleteBase64FromIndexedDB = () => backgroundDB.clear()
 export const LOCAL_IMAGE = 'local-image'
 
@@ -211,7 +242,7 @@ export enum ConnectionHistoryType {
   ProxyGroup = 'proxyGroup',
 }
 
-const connectionHistoryDB = useIndexedDB('connection-history')
+const connectionHistoryDB = useIndexedDB('nodekeep-beta/connection-history')
 
 export const saveConnectionHistoryToIndexedDB = async (
   uuid: string,

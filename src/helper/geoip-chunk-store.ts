@@ -1,6 +1,6 @@
 import type { MMDBByteSource } from '@/helper/mmdb'
 
-const DATABASE_NAME = 'zashboard-geoip'
+const DATABASE_NAME = 'nodekeep-beta/zashboard-geoip'
 const DATABASE_VERSION = 2
 const MANIFEST_STORE = 'manifests'
 const CHUNK_STORE = 'chunks'

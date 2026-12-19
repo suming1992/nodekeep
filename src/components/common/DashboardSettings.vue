@@ -227,6 +227,7 @@ import {
   resetSettings,
 } from '@/helper/utils'
 import { customBackgroundURL } from '@/store/settings'
+import { persistBackendsForSettingsReset } from '@/store/setup'
 import {
   ArrowDownTrayIcon,
   ArrowUpTrayIcon,
@@ -257,6 +258,7 @@ const { t } = useI18n()
 
 const handlerClickResetSettings = () => {
   if (!window.confirm(t('resetSettingsConfirm'))) return
+  persistBackendsForSettingsReset()
   dashboardSettingsDialogShow.value = false
   resetSettings()
 }

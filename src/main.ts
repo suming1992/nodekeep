@@ -6,6 +6,7 @@ import App from './App.vue'
 import { loadFonts } from './assets/load-fonts'
 import './assets/main.css'
 import { applyCustomCSS, applyCustomThemes, applyKsuTheme } from './helper'
+import { registerBetaServiceWorker } from './helper/beta-service-worker'
 import { i18n } from './i18n'
 import router from './router'
 
@@ -29,3 +30,9 @@ const app = createApp(App)
 app.use(router)
 app.use(i18n)
 app.mount('#app')
+
+if (import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    registerBetaServiceWorker().catch(console.warn)
+  })
+}

@@ -1,3 +1,5 @@
+import { betaStorage } from './beta-storage.ts'
+
 const CACHE_DURATION = 1000 * 60 * 60
 
 interface CacheEntry<T> {
@@ -8,7 +10,7 @@ interface CacheEntry<T> {
 
 export const fetchWithLocalCache = async <T>(url: string, version: string): Promise<T> => {
   const cacheKey = 'cache/' + url
-  const cacheRaw = localStorage.getItem(cacheKey)
+  const cacheRaw = betaStorage.getItem(cacheKey)
 
   if (cacheRaw) {
     try {
@@ -18,7 +20,7 @@ export const fetchWithLocalCache = async <T>(url: string, version: string): Prom
       if (now - cache.timestamp < CACHE_DURATION && cache.version === version) {
         return cache.data
       } else {
-        localStorage.removeItem(cacheKey)
+        betaStorage.removeItem(cacheKey)
       }
     } catch (e) {
       console.warn('Failed to parse cache for', url, e)
@@ -32,7 +34,7 @@ export const fetchWithLocalCache = async <T>(url: string, version: string): Prom
 
   const data: T = await response.json()
 
-  localStorage.setItem(
+  betaStorage.setItem(
     cacheKey,
     JSON.stringify({ timestamp: Date.now(), version, data } satisfies CacheEntry<T>),
   )
