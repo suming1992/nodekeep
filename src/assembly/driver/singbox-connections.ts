@@ -18,6 +18,7 @@ import {
   trackResource,
 } from './singbox-session'
 import type { ConnectionAccessor, ConnectionsFilter, ConnectionsPayload, Stream } from './types'
+import type { UdpIdleTracker } from './udp-idle'
 
 export const CONNECTIONS_EMIT_DELAY = 100
 const CLOSED_MEMORY = 2000
@@ -67,10 +68,13 @@ export const applyConnectionEvents = (
   state: ConnectionsReducerState,
   msg: ConnectionEvents,
   forceReset = false,
+  idle?: UdpIdleTracker,
 ) => {
-  if (msg.reset || forceReset) {
+  const reset = msg.reset || forceReset
+  if (reset) {
     state.conns = new Map()
     state.reset = true
+    idle?.reset()
   }
 
   for (const event of msg.events) {
@@ -82,37 +86,66 @@ export const applyConnectionEvents = (
       event.connection && event.connection.id !== id
         ? { ...event.connection, id }
         : event.connection
+    const previous = state.conns.get(id)
 
     switch (event.type) {
       case ConnectionEventType.CONNECTION_EVENT_NEW:
       case ConnectionEventType.CONNECTION_EVENT_UPDATE: {
         if (connection) {
           if (connection.closedAt > 0n) {
+            idle?.forget(id)
             markClosed(state, id, { ...connection })
           } else {
+            if (idle) {
+              const { createdAt, network, uplinkTotal, downlinkTotal } = connection
+              const baseline =
+                reset ||
+                event.type === ConnectionEventType.CONNECTION_EVENT_NEW ||
+                createdAt !== previous?.createdAt
+              if (network !== 'udp') {
+                idle.forget(id)
+              } else if (
+                baseline ||
+                uplinkTotal !== previous?.uplinkTotal ||
+                downlinkTotal !== previous.downlinkTotal
+              ) {
+                // Full records can be replayed. Equal totals do not attest to an idle interval.
+                idle.observe(id, createdAt, uplinkTotal, downlinkTotal, baseline)
+              }
+            }
             state.closedIds.delete(id)
             state.conns.set(id, { ...connection })
           }
           break
         }
 
-        const prev = state.conns.get(id)
+        const prev = previous
 
         if (!prev) break
         if (event.closedAt > 0n) {
+          idle?.forget(id)
           markClosed(state, id, { ...prev, closedAt: event.closedAt })
           break
         }
-        state.conns.set(id, {
+        const updated = {
           ...prev,
           uplink: event.uplinkDelta,
           downlink: event.downlinkDelta,
           uplinkTotal: prev.uplinkTotal + event.uplinkDelta,
           downlinkTotal: prev.downlinkTotal + event.downlinkDelta,
-        })
+        }
+        if (idle && prev.network === 'udp') {
+          if (event.uplinkDelta < 0n || event.downlinkDelta < 0n) {
+            idle.forget(id)
+          } else if (!reset && event.type === ConnectionEventType.CONNECTION_EVENT_UPDATE) {
+            idle.observe(id, prev.createdAt, updated.uplinkTotal, updated.downlinkTotal)
+          }
+        }
+        state.conns.set(id, updated)
         break
       }
       case ConnectionEventType.CONNECTION_EVENT_CLOSED: {
+        idle?.forget(id)
         const prev = state.conns.get(id)
         const final = connection
           ? { ...connection }
@@ -130,6 +163,7 @@ export const applyConnectionEvents = (
       }
     }
   }
+  idle?.check()
 }
 
 export const takeConnectionsPayload = (state: ConnectionsReducerState): ConnectionsPayload => {
@@ -145,7 +179,7 @@ export const takeConnectionsPayload = (state: ConnectionsReducerState): Connecti
   return payload
 }
 
-export const subscribeSingboxConnections = (): Stream<ConnectionsPayload> => {
+export const subscribeSingboxConnections = (idle?: UdpIdleTracker): Stream<ConnectionsPayload> => {
   const data = shallowRef<ConnectionsPayload | undefined>()
   const current = captureSingboxSession()
 
@@ -171,7 +205,7 @@ export const subscribeSingboxConnections = (): Stream<ConnectionsPayload> => {
     { interval: STATUS_INTERVAL },
     (msg, info) => {
       if (closed || !isSessionActive(current.session)) return
-      applyConnectionEvents(state, msg, info.first)
+      applyConnectionEvents(state, msg, info.first, idle?.enabled() ? idle : undefined)
       table.conns = state.conns
       timer ??= setTimeout(emit, CONNECTIONS_EMIT_DELAY)
     },

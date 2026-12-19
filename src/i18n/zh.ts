@@ -365,7 +365,7 @@ const zh: LANG_MESSAGE = {
   autoDisconnectIdleUDP: '自动断开空闲UDP',
   autoDisconnectIdleUDPTime: 'UDP空闲时间',
   autoDisconnectIdleUDPTip:
-    '启用后，打开 NodeKeep 时将关闭持续时间超过配置分钟数的 UDP 连接，这可能对某些无法正常自动断开的 UDP 连接带来帮助。(这是作者自己的私货，你大概率不需要打开它)',
+    '启用后，NodeKeep 会在观测到 UDP 连接连续无上下行流量达到设定时间时关闭该连接。',
   connectionTopology: '连接拓扑',
   applyConnectionFilter: '应用连接筛选',
   topologyPause: '暂停拓扑更新',

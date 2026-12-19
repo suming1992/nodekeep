@@ -15,6 +15,7 @@ import type {
   RuleProvider,
 } from '@/types'
 import type { ShallowRef } from 'vue'
+import type { UdpIdleTracker } from './udp-idle'
 
 export interface Stream<T> {
   data: ShallowRef<T | undefined>
@@ -166,7 +167,7 @@ export interface LogsDriver {
 
 export interface ConnectionsDriver {
   accessor: ConnectionAccessor
-  subscribe(): Stream<ConnectionsPayload>
+  subscribe(idle?: UdpIdleTracker): Stream<ConnectionsPayload>
   disconnect(id: string): Promise<void>
   disconnectAll(filter?: ConnectionsFilter): Promise<void>
   block(id: string): Promise<void>

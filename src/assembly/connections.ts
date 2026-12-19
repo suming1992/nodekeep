@@ -4,12 +4,11 @@ import { getIPLabelFromMap } from '@/helper/source-ip'
 import { fromNow, prettyBytesHelper } from '@/helper/utils'
 import { autoDisconnectIdleUDP, autoDisconnectIdleUDPTime } from '@/store/settings'
 import type { Connection } from '@/types'
-import { watchOnce } from '@vueuse/core'
-import dayjs from 'dayjs'
 import * as ipaddr from 'ipaddr.js'
 import { ref, shallowRef, watch } from 'vue'
 import { can } from './backend'
 import { driver, type ConnectionAccessor, type ConnectionsFilter } from './driver'
+import { createUdpIdleTracker } from './driver/udp-idle'
 import { captureSession } from './session-guard'
 
 export type ConnectionDisplayOptions = {
@@ -48,8 +47,14 @@ export const initConnections = () => {
   stopConnections()
 
   const accessor = connectionAccessor()
-  const source = driver().connections.subscribe()
   const isCurrent = captureSession()
+  const idle = createUdpIdleTracker(
+    () => isCurrent() && autoDisconnectIdleUDP.value && can('connectionsClose'),
+    () => autoDisconnectIdleUDPTime.value * 60_000,
+    disconnectById,
+  )
+  const unwatchIdle = watch(autoDisconnectIdleUDP, idle.reset, { flush: 'sync' })
+  const source = driver().connections.subscribe(idle)
   let previousMap = new Map<string, Connection>()
   let latestActive: Connection[] = []
   let latestClosed: Connection[] = []
@@ -125,24 +130,9 @@ export const initConnections = () => {
     if (batch.length > 0) closedBatch.value = batch
   })
 
-  let stopIdleWatcher: (() => void) | undefined
-  if (autoDisconnectIdleUDP.value && can('connectionsClose')) {
-    stopIdleWatcher = watchOnce(activeConnections, () => {
-      activeConnections.value
-        .filter((conn) => accessor.network(conn) !== 'tcp')
-        .forEach((conn) => {
-          const now = dayjs()
-          const start = dayjs(accessor.start(conn))
-
-          if (now.diff(start, 'minute') > autoDisconnectIdleUDPTime.value) {
-            disconnectById(conn.id).catch(() => {})
-          }
-        })
-    })
-  }
-
   cancel = () => {
-    stopIdleWatcher?.()
+    unwatchIdle()
+    idle.reset()
     unwatchPause()
     unwatch()
     source.close()

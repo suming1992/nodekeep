@@ -200,11 +200,16 @@ const OVERVIEW_CARD_ORDER_SEED = JSON.stringify(
   ].map((card) => ({ card, visible: card === 'ChartsCard' })),
 )
 
-const openAppPage = async ({ browser, appUrl, seedEntries, hash = '' }) => {
+const openAppPage = async ({ browser, appUrl, seedEntries, hash = '', idleClock = false }) => {
   const page = await browser.newPage(
     values.mobile ? { width: 390, height: 844, mobile: true } : { width: 1440, height: 980 },
   )
   await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
+  if (idleClock) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'window.idleClock = 0; performance.now = () => window.idleClock;',
+    })
+  }
   const allSeedEntries = {
     // 概览测试只验证流量/内存数据链路；隐藏与此无关的地球卡片，避免其后台
     // 原生 IP/地图数据库外呼（仍由网络拦截器兜底）。
@@ -3333,6 +3338,200 @@ const runNativeFailures = async ({ appUrl, browser }) => {
   }
 }
 
+const runUdpIdleScenario = async ({ appUrl, browser }) => {
+  section('UDP 空闲自动断开：累计快照、原生增量、重连及同名连接')
+  const ids = ['idle', 'up-only', 'down-only', 'tcp']
+  const clashBase = createClashConnections()[0]
+  const nativeBase = makeNativeConnections('idle', 'idle.example', 'Match')[0]
+  const clash = await createClashM3Mock({
+    connections: ids.map((id) => ({
+      ...clashBase,
+      id,
+      start: '2020-01-01T00:00:00Z',
+      metadata: {
+        ...clashBase.metadata,
+        network: id === 'tcp' ? 'tcp' : 'udp',
+        host: `${id}.example`,
+      },
+    })),
+  })
+  const native = await createSingboxMockServer({
+    connections: ids.map((id) => ({
+      ...nativeBase,
+      id,
+      domain: `${id}.example`,
+      createdAt: 1577836800,
+      network: id === 'tcp' ? 'tcp' : 'udp',
+    })),
+  })
+  let page
+  let tickNumber = 0
+  const tick = async (backend, traffic = {}, elapsed = 1000) => {
+    const marker = `idle-tick-${++tickNumber}.example`
+    await page.evaluate(`window.idleClock += ${elapsed}`)
+    if (backend === clash) {
+      clash.pushConnectionsSnapshot({
+        connections: clash.state.connections.map((row) => ({
+          ...row,
+          upload: row.upload + (traffic[row.id]?.up ?? 0),
+          download: row.download + (traffic[row.id]?.down ?? 0),
+          metadata: row.id === 'tcp' ? { ...row.metadata, host: marker } : row.metadata,
+        })),
+      })
+    } else {
+      native.pushConnectionEvents(
+        native.state.connections.map((row) =>
+          row.id === 'tcp'
+            ? { type: 1, id: row.id, connection: { ...row, domain: marker } }
+            : {
+                type: 1,
+                id: row.id,
+                uplinkDelta: traffic[row.id]?.up ?? 0,
+                downlinkDelta: traffic[row.id]?.down ?? 0,
+              },
+        ),
+      )
+    }
+    assert.ok(await waitForBodyIncludes(page, marker, 5000), marker)
+  }
+  const requested = (backend) => backend.state.closeRequests.map(({ id }) => id)
+  const assertOnly = (backend, expected) =>
+    assert.deepEqual(requested(backend).sort(), expected.sort())
+  const waitClosed = async (backend, id) => {
+    assert.notEqual(await waitFor(() => requested(backend).includes(id), { timeout: 5000 }), null)
+  }
+  const traffic = { 'up-only': { up: 42 }, 'down-only': { down: 73 } }
+
+  try {
+    page = await openAppPage({
+      browser,
+      appUrl,
+      hash: '#/connections',
+      idleClock: true,
+      seedEntries: {
+        'setup/api-list': JSON.stringify(
+          [
+            { type: 'clash', uuid: 'idle-clash', port: String(clash.port), label: 'Idle Clash' },
+            {
+              type: 'singbox',
+              uuid: 'idle-native',
+              port: String(native.port),
+              label: 'Idle Native',
+            },
+          ].map((backend) => ({
+            ...backend,
+            protocol: 'http',
+            host: '127.0.0.1',
+            secondaryPath: '',
+            password: '',
+          })),
+        ),
+        'setup/active-uuid': 'idle-clash',
+        'config/auto-ip-check': 'false',
+        'config/check-upgrade-core': 'false',
+        'config/auto-upgrade-core': 'false',
+        'config/auto-disconnect-idle-udp-time': '0.05',
+      },
+    })
+    assert.ok(await waitForBodyIncludes(page, 'idle.example', 5000))
+    for (let i = 0; i < 4; i++) await tick(clash)
+    assertOnly(clash, [])
+    check('开关默认关闭，历史连接达到测试阈值后仍保留', true)
+
+    await page.evaluate(`(() => {
+      const key = 'config/auto-disconnect-idle-udp'
+      localStorage.setItem(key, 'true')
+      dispatchEvent(new StorageEvent('storage', { key, newValue: 'true', storageArea: localStorage }))
+    })()`)
+
+    const exercise = async (backend, name) => {
+      await tick(backend, { ...traffic, idle: { up: 1 } })
+      await tick(backend, traffic)
+      await tick(backend, { ...traffic, idle: { down: 1 } })
+      await tick(backend, traffic)
+      await tick(backend, traffic)
+      assertOnly(backend, [])
+      await tick(backend, traffic)
+      await waitClosed(backend, 'idle')
+      assertOnly(backend, ['idle'])
+      check(`${name}：单向上传及单向下载均持续保活；临界前恢复后重新计时，仅空闲 UDP 被关闭`, true)
+    }
+
+    await exercise(clash, 'Clash')
+    await tick(clash)
+    await tick(clash)
+    assert.equal(clash.dropWs('connections'), 1)
+    await page.evaluate('window.idleClock += 3000')
+    assert.notEqual(
+      await waitFor(
+        () =>
+          clash.state.wsConnections.filter(({ type }) => type === 'connections').length === 2 &&
+          clash.activeWsConnections('connections') === 1,
+        { timeout: 5000 },
+      ),
+      null,
+    )
+    await tick(clash)
+    assertOnly(clash, ['idle'])
+    check('Clash 断流和初始快照回放不会沿用之前的空闲时间', true)
+    await tick(clash)
+    await tick(clash, { 'up-only': { up: -50 }, 'down-only': { down: -50 } })
+    assertOnly(clash, ['idle'])
+    await tick(clash, {}, 6000)
+    assertOnly(clash, ['idle'])
+    check('Clash 累计量下降以及长时间缺样时重新观察', true)
+
+    if (values.mobile) {
+      await page.evaluate("location.hash = '#/proxies'")
+      assert.ok(await waitForBodyIncludes(page, 'Idle Clash', 5000))
+    }
+    await switchBackendViaUi(page, 'Idle Clash', 'Idle Native')
+    await page.evaluate("location.hash = '#/connections'")
+    assert.notEqual(await waitForActiveSubscriptions(native, 'SubscribeConnections', 1), null)
+    await tick(native)
+    assertOnly(native, [])
+    check('切换后端时，两边同名连接及历史累计量不会继承空闲观察', true)
+
+    await exercise(native, '原生')
+    await tick(native)
+    await tick(native)
+    const opens = native.subscriptionTotal('SubscribeConnections')
+    assert.equal(native.dropSubscriptions('SubscribeConnections'), 1)
+    await page.evaluate('window.idleClock += 3000')
+    assert.notEqual(
+      await waitFor(
+        () =>
+          native.subscriptionTotal('SubscribeConnections') > opens &&
+          native.activeSubscriptions('SubscribeConnections') === 1,
+        { timeout: 5000 },
+      ),
+      null,
+    )
+    await tick(native)
+    assertOnly(native, ['idle'])
+    check('原生断流和重连全量回放不会沿用之前的空闲时间', true)
+    await tick(native)
+    native.pushConnectionEvents(
+      native.state.connections.map((connection) => ({ type: 0, id: connection.id, connection })),
+      { reset: true },
+    )
+    await tick(native)
+    assertOnly(native, ['idle'])
+    await tick(native, {}, 6000)
+    assertOnly(native, ['idle'])
+    check('原生 reset 以及长时间缺样时重新观察', true)
+    const external = await checkPage(page)
+    check(
+      'UDP 空闲场景外部请求受拦截（仅允许模拟更新源）',
+      isAllowedFakeUpdateRequest(external),
+      describeExternal(external),
+    )
+  } finally {
+    if (page) await page.close()
+    await Promise.all([clash.close(), native.close()])
+  }
+}
+
 // ---------- 主流程 ----------
 if (MOCK_ONLY && values['native-failures']) throw new Error('--native-failures 需要浏览器')
 if (MOCK_ONLY) {
@@ -3362,6 +3561,7 @@ if (MOCK_ONLY) {
       await runNativeFailures({ appUrl: app.url, browser })
     } else {
       await runM3MockProtocolSelfCheck()
+      await runUdpIdleScenario({ appUrl: app.url, browser })
       await runNativeM3Scenario({ appUrl: app.url, browser })
       await runNativeReconnectScenario({ appUrl: app.url, browser })
       await runNativeSwitchIsolationScenario({ appUrl: app.url, browser })

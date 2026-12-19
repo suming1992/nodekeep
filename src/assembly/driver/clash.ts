@@ -51,6 +51,7 @@ import type {
   Stream,
   TrafficSample,
 } from './types'
+import type { UdpIdleTracker } from './udp-idle'
 
 const done = (request: Promise<unknown>): Promise<void> => request.then(() => undefined)
 
@@ -126,12 +127,29 @@ const accessor: ConnectionAccessor = {
   smartBlock: (connection) => asClash(connection).metadata.smartBlock,
 }
 
-const subscribeConnections = (): Stream<ConnectionsPayload> => {
+const subscribeConnections = (idle?: UdpIdleTracker): Stream<ConnectionsPayload> => {
   const ws = createClashWebSocket<{
     connections: ClashConnectionRawMessage[]
     downloadTotal: number
     uploadTotal: number
-  }>('connections')
+  }>('connections', undefined, (raw, first) => {
+    if (!idle?.enabled()) return
+    if (first || !Array.isArray(raw?.connections)) idle.reset()
+    if (!Array.isArray(raw?.connections)) return
+
+    const ids = new Set<string>()
+    for (const connection of raw.connections) {
+      const { id, metadata, start, upload, download } = connection
+      if (metadata?.network !== 'udp' || ids.has(id)) {
+        idle.forget(id)
+      } else {
+        idle.observe(id, start, upload, download)
+      }
+      ids.add(id)
+    }
+    idle.retain(ids)
+    idle.check()
+  })
   const data = shallowRef<ConnectionsPayload>()
 
   const unwatch = watch(ws.data, (raw) => {

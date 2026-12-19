@@ -166,7 +166,11 @@ export const queryDNSAPI = (params: { name: string; type: string }) => {
   })
 }
 
-export const createClashWebSocket = <T>(url: string, searchParams?: Record<string, string>) => {
+export const createClashWebSocket = <T>(
+  url: string,
+  searchParams?: Record<string, string>,
+  onSnapshot?: (sample: T, first: boolean) => void,
+) => {
   const backend = activeBackend.value!
   const base = getUrlFromBackend(backend).replace(/^http/, 'ws').replace(/\/+$/, '')
   const resurl = new URL(`${base}/${url}`)
@@ -209,6 +213,8 @@ export const createClashWebSocket = <T>(url: string, searchParams?: Record<strin
       }
       delay = 1000
       if (url !== 'logs') {
+        onSnapshot?.(sample, first)
+        first = false
         publishSnapshot(sample)
         return
       }

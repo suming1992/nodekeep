@@ -376,7 +376,7 @@ const en = {
   autoDisconnectIdleUDP: 'Auto-disconnect idle UDP connections',
   autoDisconnectIdleUDPTime: 'UDP idle time',
   autoDisconnectIdleUDPTip:
-    "When enabled, opening NodeKeep will close UDP connections that have been idle longer than the configured time. This can help with UDP connections that don't disconnect automatically.",
+    'When enabled, NodeKeep closes UDP connections after observing no upload or download traffic for the configured time.',
   connectionTopology: 'Connection topology',
   applyConnectionFilter: 'Apply connection filters',
   topologyPause: 'Pause topology updates',
