@@ -64,12 +64,20 @@ export const initConnections = () => {
       const connection: Connection = { ...raw, downloadSpeed: 0, uploadSpeed: 0 }
       const previous = previousMap.get(connection.id)
 
-      connection.downloadSpeed = previous
-        ? Math.max(0, accessor.download(connection) - accessor.download(previous))
-        : 0
-      connection.uploadSpeed = previous
-        ? Math.max(0, accessor.upload(connection) - accessor.upload(previous))
-        : 0
+      const sample = accessor.sampledSpeed?.(connection)
+      if (sample) {
+        connection.downloadSpeed = Math.max(0, sample.download)
+        connection.uploadSpeed = Math.max(0, sample.upload)
+      } else if (previous) {
+        connection.downloadSpeed = Math.max(
+          0,
+          accessor.download(connection) - accessor.download(previous),
+        )
+        connection.uploadSpeed = Math.max(
+          0,
+          accessor.upload(connection) - accessor.upload(previous),
+        )
+      }
 
       currentMap.set(connection.id, connection)
     }

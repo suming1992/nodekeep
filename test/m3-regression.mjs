@@ -1402,6 +1402,32 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
           conn1?.downloadSpeed === 700,
         `totals=${conn1?.uplinkTotal}/${conn1?.downlinkTotal} speed=${conn1?.uploadSpeed}/${conn1?.downloadSpeed}`,
       )
+
+      // NEW/CLOSED can arrive between the one-second native traffic samples.
+      const groupSpeed = () =>
+        page.evaluateJson(`import('/src/helper/proxy-group-traffic.ts').then((m) =>
+          JSON.stringify(m.getDownloadSpeedByProxyGroup('Proxy')))`)
+      const transient = { ...mock.state.connections[1], id: 'short-lived' }
+      mock.pushConnectionNew(transient)
+      const appeared = await waitFor(
+        async () => (await readNativeOverview(page)).active.some((c) => c.id === transient.id),
+        { timeout: 4000 },
+      )
+      const afterNew = await groupSpeed()
+      mock.pushConnectionClosed(transient.id)
+      const closed = await waitFor(
+        async () => (await readNativeOverview(page)).closed.includes(transient.id),
+        { timeout: 4000 },
+      )
+      const afterClose = await groupSpeed()
+      check(
+        '原生分组下载速度不被其他连接的建立或关闭清零',
+        appeared !== null && closed !== null && afterNew === 700 && afterClose === 700,
+        `new=${afterNew} closed=${afterClose}`,
+      )
+      mock.pushConnectionDelta('conn-1', { downlinkDelta: 0, uplinkDelta: 0 })
+      const idle = await waitFor(async () => (await groupSpeed()) === 0, { timeout: 4000 })
+      check('原生分组在真实零流量采样后归零', idle !== null)
     } else {
       await sleep(400)
       check(

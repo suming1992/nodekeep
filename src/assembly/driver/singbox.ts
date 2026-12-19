@@ -24,6 +24,7 @@ import {
   closeAllSingboxResources,
   requireSingboxSession,
   RPC_TIMEOUT,
+  STATUS_INTERVAL,
   unsupported,
 } from './singbox-session'
 import {
@@ -109,12 +110,22 @@ const pbNetwork = (c: PbConnection) => {
 }
 
 const pbHostname = (c: PbConnection) => c.domain || splitHostPort(c.destination)[0]
+const sampleSeconds = Number(STATUS_INTERVAL) / 1e9
 
 const accessor: ConnectionAccessor = {
   chains: (connection) => {
     const c = asPb(connection)
 
     return c.chainList?.length ? c.chainList : [c.outbound].filter(Boolean)
+  },
+  // NEW/CLOSED events can arrive between traffic ticks. Only this connection's
+  // UPDATE replaces its last sample, including the explicit zero when idle.
+  sampledSpeed: (connection) => {
+    const c = asPb(connection)
+    return {
+      download: Number(c.downlink) / sampleSeconds,
+      upload: Number(c.uplink) / sampleSeconds,
+    }
   },
   download: (connection) => Number(asPb(connection).downlinkTotal ?? 0),
   upload: (connection) => Number(asPb(connection).uplinkTotal ?? 0),

@@ -75,6 +75,7 @@ export interface ConnectionsFilter {
 
 export interface ConnectionAccessor {
   chains(connection: Connection): string[]
+  sampledSpeed?(connection: Connection): { download: number; upload: number }
   download(connection: Connection): number
   upload(connection: Connection): number
   start(connection: Connection): string | number
