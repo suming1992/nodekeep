@@ -4,8 +4,8 @@
 // 覆盖：
 // 1) 更新源禁用：零请求、零 IndexedDB 打开、不提示；
 // 2) 启用时只查自有 Release：不可达 / 非 2xx / 非法 JSON / tag 不可解析 / 无 dist.zip / 不更新 → 不提示，绝不回退上游；
-// 3) 面板 /upgrade/ui：内核 external-ui-url 无法核实 → 能力、API 函数、驱动、调用入口四层一律拒绝，零写入；
-// 4) sing-box（Clash API 与原生 gRPC-Web）：能力不可用，零请求；
+// 3) 面板 /upgrade/ui：内核 external-ui-url 无法核实 → 拒绝升级，零请求、零写入；
+// 4) sing-box 原生 gRPC-Web（Beta 仅支持该内核路径）：能力不可用，零请求；
 // 5) 兼容：真实 panel-update-cache.ts 按 [url, version] 隔离，上游旧条目与旧 localStorage 缓存不会被误判为新版本。
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'

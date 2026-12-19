@@ -1,40 +1,40 @@
-# NodeKeep 3.32.5
+# NodeKeep 4.0.0-beta.1
 
-NodeKeep is the renamed continuation of this fork of zashboard by Zephyruso (MIT). It keeps both Mihomo (Clash API) and sing-box support, including sing-box Clash API backends and the native gRPC-Web API service.
+NodeKeep is the MIT-licensed continuation of this fork of zashboard by Zephyruso. **4.0.0-beta.1 is a GitHub Pre-release for trial use.** The stable, Latest release remains **NodeKeep v3.32.5**; this Beta does not replace the v3 series for existing users.
 
-## Download and use
+## Pre-release download and verification
 
-1. Download `dist.zip` from this repository's GitHub Releases.
-2. Verify `dist.zip` against `dist.zip.sha256` and the build metadata in `dist-build-info.txt` before use.
-3. Extract `dist.zip` and serve the extracted `dist/` directory over HTTP with a static web server; then open the served URL.
-4. Use the dashboard Setup form (or the backend manager's Add backend dialog) to enter the backend address and API secret. Do not pass real secrets in URLs or shared bookmarks.
+1. Download `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt` from the `v4.0.0-beta.1` GitHub Pre-release.
+2. Verify `dist.zip` against `dist.zip.sha256` (one line: `<64 lowercase hex characters>  dist.zip`) and check every field in `dist-build-info.txt` (`package_name=nodekeep`, `version=4.0.0-beta.1`, source commit, file count, license/notices/manifest/zip hashes).
+3. Extract `dist.zip` and serve the extracted `dist/` directory over HTTP with a static web server. Do not open it through `file://`. Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+.
+4. This Pre-release is published with `prerelease=true` and is not marked Latest. The `releases/latest` endpoint and `releases/latest/download/dist.zip` continue to point to the stable v3.32.5 release.
 
-For sing-box 1.14+, run an API service bound to loopback with a random secret and restrict `access_control_allow_origin` to the dashboard origin; then add a sing-box backend on the Setup form. For Mihomo / Clash API, configure the Clash API endpoint and secret and add the backend on the Setup form.
+## What's new in 4.0.0-beta.1
 
-## What's new in 3.32.5
+- **sing-box native gRPC-Web only:** the Beta supports the sing-box native gRPC-Web API (sing-box 1.14+, `daemon.StartedService`). Mihomo/Clash API, sing-box Clash API compatibility, DAE, and legacy multi-core drivers are removed. Old Clash/Mihomo/DAE backend entries are rejected and not used; configure a native sing-box gRPC-Web backend in Setup and specify `type=singbox-grpc` explicitly when using a setup URL. Never put secrets in URLs or bookmarks.
+- **Local Rust/WASM proxy-group download speed aggregation with TypeScript fallback:** proxy-group download speed totals are computed locally in the browser by a small bundled Rust-compiled WebAssembly module (`dist/assets/proxy-group-aggregation-*.wasm`). It performs no external requests, sends no telemetry, needs no cross-origin isolation headers, and works on static hosts without a special WASM MIME mapping. If the module is missing, blocked, fails validation/compilation, or receives inputs beyond its bounds (32,768 active connections, chain length 64, 262,144 chain entries, 16 MiB memory, non-finite/negative speeds), aggregation falls back to the equivalent TypeScript implementation and the UI continues to work.
+- **Trial isolation:** Beta settings use `nodekeep-beta/` prefixed local storage keys and Beta-scoped IndexedDB/cache names, and the Beta registers its own `nodekeep-beta-sw.js` Service Worker in its own directory scope. It only manages its own Service Worker and does not remove stable settings, stable IndexedDB stores, stable caches, or a stable Service Worker. Compatible native sing-box backend/settings entries may be inherited on first use on a shared origin; resetting Beta settings records `nodekeep-beta/reset` and stops inheritance without deleting stable keys.
 
-- **UDP idle detection**: idle UDP connection disconnection is now based on the last observed real traffic instead of only the connection creation time. This covers sing-box native gRPC, Clash/Mihomo, and DAE backends, including DAE auto-disconnect compatibility and updated localized hint text; active traffic, TCP connections, backend switches, and reconnects are not falsely disconnected.
-- **sing-box QUIC label**: the sing-box connection list now uses the protocol reported by the backend to mark UDP connections as QUIC only when that protocol is `quic`. UDP DNS on port 53 or UDP port 443 without QUIC protocol evidence is no longer mislabeled as QUIC; TCP port 443 and Clash/Mihomo behavior are unchanged.
-- **Stream speed reset**: when a sing-box connection stream ends, enters retry/backoff, or hits a fatal error, connection and proxy-group speeds are cleared instead of lingering; when the status stream ends, only the overview speed is cleared (an unavailable traffic flag alone does not mean the stream ended). Clash disconnects also clear old speeds without a reconnect first-packet spike; normal silence, unrelated connection events, and explicit zero updates do not clear speeds incorrectly; backend switches and reconnects avoid duplicate history entries.
-- Scope: candidate changes span 16 files (+1014/-96) covering the three fixes, a new UDP idle helper, DAE/sing-box/Clash adapters, four-language hint text (en/ru/zh/zh-tw), regression tests, and DAE mock-server support; this release also updates `package.json` to version 3.32.5 and these release notes. No other product, visual, or unrelated optimization changes are included; existing settings, backends, import/export formats, stored preferences, and legacy paths remain compatible.
+## Trial boundaries: same-origin subpath and independent origin
 
-## Verification and known limits
+- Serve the Beta on its own independent subpath (for example `https://example.test/beta/`) or on a completely separate origin. Do not overwrite the stable dashboard's files or deploy the Beta as an in-place upgrade over the stable path; keep the stable v3.32.5 package intact for rollback.
+- A same-origin subpath trial keeps Beta keys, IndexedDB/cache names, and Service Worker scope separate from the stable UI, but browser localStorage and IndexedDB are still shared at the origin level and are not a security boundary. Use an independent origin or browser profile if you need completely independent state.
+- Old Clash/Mihomo/DAE backends are rejected and not used. Old connection history is not migrated. A Beta background image that only exists in an unattributed old shared library may need to be re-uploaded. Beta's overview-card migration writes a Beta-specific order key, so returning to an older package later does not automatically restore a previous Beta card order.
+- On a shared origin, compatible native sing-box backend/settings entries may be inherited initially; stable keys, stable IndexedDB data, and the stable Service Worker remain intact after Beta use and reset.
 
-- Independent isolated verification reproduced the baseline issues (3/3 UDP idle, 5/5 QUIC label, 6/6 stream speed) and passed the patched controls: 31/31 UDP idle checks (including DAE compatibility and distribution end-to-end), 30/30 QUIC label checks (white-box and distribution end-to-end), and stream-speed probes 11/11 and 7/7; earlier controls were re-run with no regressions.
-- Existing checks passed: unit tests 524/524; type-check; production build; M1 source 48/48 and dist 50/50 (desktop only; reused for later increments); M2 source desktop/mobile 53/53 each and dist desktop/mobile 49/49 each (reused for later increments); final M3 source desktop/mobile 160/159 and dist desktop/mobile 153/152, with earlier increments at 123/122/117/116 and 129/128/123/122.
-- Known limits: verification used isolated loopback mocks and a headless browser, not physical devices, real routers, or real kernel network conditions; long-duration wall-clock timers and M1 mobile were not tested. Clash backlog frames can produce high instantaneous rates. If a UDP disconnect request succeeds but the backend does not remove the connection, and that situation is observed repeatedly, automatic retries stop; if the request is rejected, retries remain possible. QUIC labeling relies on the protocol string reported by sing-box (empty or non-matching values remain UDP). For stream health, an omitted zero update does not falsely clear speed; a status disconnect clears speeds without changing connection status.
+## Known limits
 
-## Updates and manual installation
+- Pre-release only: the Beta supports only sing-box native gRPC-Web. Mihomo/Clash API, DAE, legacy drivers, and multi-core compatibility are not available.
+- Automated verification used isolated local loopback mock servers and a headless browser; real devices, routers, real sing-box kernels, and all real network conditions were not tested. Automated desktop/mobile layout checks passed, but real mobile browser/device behavior was not tested.
+- Updates are manual: the Beta never auto-upgrades and never calls `/upgrade/ui` or performs kernel UI upgrades. Panel update queries/indicators are not enabled for the native gRPC-Web capability; check the Pre-release page manually and verify new assets before replacing files.
+- Proxy-group download speed aggregation is local to the browser. The WASM module has the input bounds above and falls back to TypeScript outside them; performance depends on the device and record count, and no performance guarantee is made for all devices.
+- The Beta is for trial use with a separate path or origin; it is not a drop-in replacement for the stable v3.32.5 multi-core release.
 
-- The official 3.32.5 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades. Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries.
-- To update, download the newer `dist.zip` from this repository's Releases, verify its checksum and build info, then replace or serve the extracted `dist/` (or point the core's `external-ui-url` at the verified release asset).
-- This fork does not publish a hosted site, GitHub Pages site, or container image; updates are manual.
+## Rollback
 
-## Migration and rollback
-
-- Migration notes and old-link mapping are in `docs/migration-plan.md` in the repository.
-- Keep the previous verified release files for rollback. To roll back a manual static deployment, serve the previous verified `dist/` again and verify it against that version's own checksum and manifest information (file counts and hashes are version-specific).
-- Do not retag or move an existing Release; if a defect is found after publishing, release a new patch version instead.
+- Keep the previous verified stable v3.32.5 files (or your saved stable package) for rollback. Verify any rollback package against that release's own checksum and build info; file counts and hashes are version-specific.
+- To roll back, stop serving the Beta path or remove its files, then serve the previous verified stable `dist/` again at the stable path or origin. Beta writes stay under Beta-prefixed keys and its own Service Worker scope, so stable settings and the stable Service Worker remain in place; remove the Beta static path and clear Beta site data as needed.
+- Do not retag or move an existing Release. v3.32.5 remains the Latest stable release and `releases/latest/download/dist.zip` continues to point to the stable package, not this Beta. If a defect is found, publish a new version instead of moving existing tags.
 
 ## License and attribution
 
