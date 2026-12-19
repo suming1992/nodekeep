@@ -9,6 +9,8 @@
  *   node test/m3-regression.mjs --mock-only # 只自检本地模拟服务协议（无需浏览器）
  *   node test/m3-regression.mjs --native-failures # 单独运行未确认测速及致命流回归
  *   node test/m3-regression.mjs --stream-speeds # 单独运行流速率生命周期回归
+ *   node test/m3-regression.mjs --singbox-only # Beta 原生 gRPC-Web、分组速率与 WASM 执行
+ *   node test/m3-regression.mjs --singbox-only --stream-speeds --wasm-load-failure # Beta 降级
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
  * 页面脚本层与 Chrome DNS 层双重拦截外部网络及 127.0.0.1:9090 默认端口，
@@ -21,7 +23,7 @@ import vueJsx from '@vitejs/plugin-vue-jsx'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -59,6 +61,9 @@ const { values } = parseArgs({
     'mock-only': { type: 'boolean', default: false },
     'native-failures': { type: 'boolean', default: false },
     'stream-speeds': { type: 'boolean', default: false },
+    'singbox-only': { type: 'boolean', default: false },
+    'wasm-load-failure': { type: 'boolean', default: false },
+    'static-subpath': { type: 'boolean', default: false },
   },
 })
 
@@ -204,10 +209,27 @@ const OVERVIEW_CARD_ORDER_SEED = JSON.stringify(
 )
 
 const openAppPage = async ({ browser, appUrl, seedEntries, hash = '', idleClock = false }) => {
+  const appOrigin = new URL(appUrl).origin
   const page = await browser.newPage(
     values.mobile ? { width: 390, height: 844, mobile: true } : { width: 1440, height: 980 },
   )
   await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
+  if (values['singbox-only']) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.aggregationCalls = 0;
+        const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+        WebAssembly.instantiate = async (...args) => {
+          if (${values['wasm-load-failure']}) throw new Error('Test WASM failure');
+          const result = await instantiate(...args);
+          const exports = result.instance?.exports;
+          if (!exports?.prepare_inputs) return result;
+          return { ...result, instance: { exports: { ...exports, aggregate(...input) {
+            window.aggregationCalls++;
+            return exports.aggregate(...input);
+          } } } };
+        };`,
+    })
+  }
   if (idleClock) {
     await page.call('Page.addScriptToEvaluateOnNewDocument', {
       source: 'window.idleClock = 0; performance.now = () => window.idleClock;',
@@ -220,7 +242,7 @@ const openAppPage = async ({ browser, appUrl, seedEntries, hash = '', idleClock 
     ...seedEntries,
   }
   const seedScript = await page.call('Page.addScriptToEvaluateOnNewDocument', {
-    source: seedSource(appUrl, allSeedEntries),
+    source: seedSource(appOrigin, allSeedEntries),
   })
 
   await page.goto(`${appUrl}/${hash}`)
@@ -229,7 +251,7 @@ const openAppPage = async ({ browser, appUrl, seedEntries, hash = '', idleClock 
     async () => {
       try {
         return await page.evaluate(
-          `location.origin === ${JSON.stringify(appUrl)} && !!document.querySelector('#app')?.children.length`,
+          `location.origin === ${JSON.stringify(appOrigin)} && !!document.querySelector('#app')?.children.length`,
         )
       } catch {
         return false
@@ -339,6 +361,18 @@ const startSourceApp = async () => {
 
 const startTargetApp = async () => {
   if (!SOURCE_MODE) {
+    if (values['static-subpath']) {
+      const root = await mkdtemp(join(tmpdir(), 'nodekeep-m3-static-'))
+      await cp(DIST_DIR, join(root, 'beta'), { recursive: true })
+      const served = await serveDirectory(root)
+      return {
+        url: `${served.url}/beta`,
+        close: async () => {
+          await served.close()
+          await rm(root, { recursive: true, force: true })
+        },
+      }
+    }
     const served = await serveDirectory(DIST_DIR)
     return { url: served.url, close: () => served.close() }
   }
@@ -1196,10 +1230,52 @@ const finishMockStream = (mock, method, code) => {
   sub.sendFrame(encodeTrailerFrame(code, ''))
 }
 
+const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
+  const legacy = await createSingboxMockServer({ authToken: 'test-secret' })
+  let page
+  try {
+    const endpoint = streamBackend('Legacy Clash', legacy, 'clash')
+    const records = [
+      {
+        ...endpoint,
+        password: 'test-secret',
+        singboxChannel: { host: endpoint.host, port: endpoint.port },
+      },
+      { ...endpoint, uuid: 'Legacy DAE', label: 'Legacy DAE', type: 'dae' },
+      { ...endpoint, uuid: 'Native Saved', label: 'Native Saved', type: 'singbox' },
+    ]
+    page = await openAppPage({
+      appUrl,
+      browser,
+      hash: '#/proxies',
+      seedEntries: {
+        'setup/api-list': JSON.stringify(records),
+        'setup/active-uuid': endpoint.uuid,
+      },
+    })
+    const setup = await waitFor(() => page.evaluate('location.hash.startsWith("#/setup")'), {
+      timeout: 5000,
+    })
+    const stored = await page.evaluateJson(`JSON.stringify({
+      backends: JSON.parse(localStorage.getItem('setup/api-list')),
+      active: localStorage.getItem('setup/active-uuid'),
+      requests: performance.getEntriesByType('resource')
+        .filter((entry) => new URL(entry.name).port === '${legacy.port}').length,
+    })`)
+    assert.deepEqual(stored.backends, records)
+    assert.equal(stored.active, endpoint.uuid)
+    check('Beta 不激活或探测旧后端，原端点与正式版选择保留', !!setup && stored.requests === 0)
+  } finally {
+    await page?.close()
+    await legacy.close()
+  }
+}
+
 const runNativeStreamSpeeds = async (target) => {
   section('原生连接与概览速率的流生命周期')
   for (const code of [7, 12, 16]) {
     const mock = await createSingboxMockServer({ authToken: 'test-secret' })
+    if (values['singbox-only']) mock.state.connections[0].chainList = ['Proxy', 'Node-A', 'Proxy']
     let replacement
     let page
     try {
@@ -1222,6 +1298,15 @@ const runNativeStreamSpeeds = async (target) => {
           (await waitConnectionSpeed(page, 'example.com', '51.2 kB/s')) &&
           (await checkProxyGroupSpeed(page, 'Proxy', '51.2 kB/s')),
       )
+      if (values['singbox-only']) {
+        const calls = await page.evaluate('window.aggregationCalls')
+        check(
+          values['wasm-load-failure']
+            ? 'WASM 加载失败时使用 TypeScript'
+            : '浏览器实际调用 Rust WASM 聚合',
+          values['wasm-load-failure'] ? calls === 0 : calls > 0,
+        )
+      }
 
       if (code === 7) {
         await toggleConnectionsPause(page)
@@ -3708,7 +3793,8 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
       },
     })
     const checkNetworkLabel = async (name, host, label) => {
-      const cells = await page.evaluateJson(`JSON.stringify([...document.querySelectorAll('tbody tr')]
+      const cells =
+        await page.evaluateJson(`JSON.stringify([...document.querySelectorAll('tbody tr')]
         .filter(row => row.innerText.includes(${JSON.stringify(host)}))
         .flatMap(row => [...row.cells].map(cell => cell.innerText.trim())))`)
       check(name, cells.includes(label), cells.join(' '))
@@ -3992,7 +4078,16 @@ if (MOCK_ONLY) {
     console.log(
       `M3 回归来源: ${SOURCE_MODE ? '真实源码 (Vite dev)' : 'dist 构建产物'}，视口: ${values.mobile ? '390×844' : '1440×980'}`,
     )
-    if (values['native-failures']) {
+    if (values['singbox-only']) {
+      const target = { appUrl: app.url, browser }
+      await checkLegacyBackendsInBeta(target)
+      await runNativeStreamSpeeds(target)
+      if (!values['stream-speeds']) {
+        await runNativeM3Scenario(target)
+        await runNativeReconnectScenario(target)
+        await runNativeSwitchIsolationScenario(target)
+      }
+    } else if (values['native-failures']) {
       await runNativeFailures({ appUrl: app.url, browser })
     } else if (values['stream-speeds']) {
       await runNativeStreamSpeeds({ appUrl: app.url, browser })

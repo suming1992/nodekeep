@@ -87,7 +87,7 @@ import { showNotification } from '@/helper/notification'
 import { getBackendFromUrl, getBackendProbeUrl, getOriginBackend } from '@/helper/utils'
 import router from '@/router'
 import { addBackend, backendList, openBackendManager } from '@/store/setup'
-import type { Backend, BackendType } from '@/types'
+import type { Backend } from '@/types'
 import { computed, ref, watch } from 'vue'
 
 type SetupForm = Omit<Backend, 'uuid'>
@@ -95,7 +95,7 @@ type SetupForm = Omit<Backend, 'uuid'>
 const brandIconUrl = `${import.meta.env.BASE_URL}icon.svg`
 
 const defaultForm: SetupForm = {
-  type: 'clash' as BackendType,
+  type: 'singbox',
   protocol: 'http',
   host: '127.0.0.1',
   port: '9090',

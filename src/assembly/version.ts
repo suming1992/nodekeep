@@ -1,6 +1,3 @@
-import DaeLogo from '@/assets/images/dae.jpg'
-import HonkLogo from '@/assets/images/honk.svg'
-import MetacubexLogo from '@/assets/images/metacubex.jpg'
 import SingboxLogo from '@/assets/images/sing-box.svg'
 import { UPDATE } from '@/config/brand'
 import { MIHOMO, MIHOMO_CHANNEL } from '@/constant'
@@ -19,7 +16,6 @@ import { activeBackend } from '@/store/setup'
 import type { Backend } from '@/types'
 import { computed, nextTick, ref } from 'vue'
 import { can, core, Core, resetCore } from './backend'
-import { fetchCapabilities, resetCapabilities } from './capabilities'
 import { driver, type VersionInfo } from './driver'
 import { captureSession } from './session-guard'
 
@@ -42,29 +38,10 @@ export type BackendProbe = {
 
 export const backendProbe = ref<BackendProbe | undefined>()
 
-const detectCore = (backend: Backend, name: string, meta?: boolean): Core => {
-  if (backend.type === 'dae') return Core.Dae
-  if (backend.type === 'singbox') return Core.Singbox
-  if (/\bsing[- ]?box\b/i.test(name)) return Core.Singbox
-  if (/\bhonk\b/i.test(name)) return Core.Honk
-  // Compatible servers also return plain version numbers. Require a positive signal.
-  if (meta === true || /\b(mihomo|clash\.meta)\b/i.test(name)) return Core.Mihomo
-  return Core.Unknown
-}
-
 export const coreBrand = computed(() => {
   switch (core.value) {
     case Core.Singbox:
       return { logo: SingboxLogo, url: 'https://github.com/SagerNet/sing-box' }
-    case Core.Honk:
-      return { logo: HonkLogo, url: 'https://github.com/Glassyiris/honk' }
-    case Core.Dae:
-      return { logo: DaeLogo, url: 'https://github.com/daeuniverse/dae' }
-    case Core.Mihomo:
-      return {
-        logo: MetacubexLogo,
-        url: MIHOMO_CHANNEL[mihomo.value?.[0] ?? MIHOMO.Meta].url,
-      }
     default:
       return { logo: '', url: '' }
   }
@@ -122,13 +99,8 @@ const probeBackendVersion = async (backend: Backend) => {
   if (!current()) return
 
   version.value = info.version
-  singboxApiVersion.value = backend.type === 'singbox' ? info.apiVersion : undefined
-  core.value = detectCore(backend, info.version, info.meta)
-
-  if (backend.type === 'dae') {
-    await fetchCapabilities()
-    if (!current()) return
-  }
+  singboxApiVersion.value = info.apiVersion
+  core.value = Core.Singbox
 
   backendProbe.value = {
     uuid: backend.uuid,
@@ -165,7 +137,6 @@ export const probeActiveBackend = () => {
   const backend = activeBackend.value
 
   resetCore()
-  resetCapabilities()
   version.value = ''
   singboxApiVersion.value = undefined
   isCoreUpdateAvailable.value = false

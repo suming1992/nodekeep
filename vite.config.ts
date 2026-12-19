@@ -43,7 +43,7 @@ export default defineConfig({
       workbox: {
         // The globe is lazy-loaded, but its local textures and bundled attribution must
         // remain available after the first PWA install/update for offline cache reuse.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webp,jpg,md}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,webp,jpg,md,wasm}'],
         // The main chunk sits at ~1.75 MiB — under Workbox's 2 MiB default, but not
         // by enough to rely on. Keep the ceiling raised so it can't silently fall out
         // of the precache (and stop working offline) the next time it grows a little.
@@ -52,7 +52,7 @@ export default defineConfig({
       manifest: {
         name: 'NodeKeep',
         short_name: 'NodeKeep',
-        description: 'Multi-Core Proxy Dashboard',
+        description: 'sing-box Proxy Dashboard',
         theme_color: '#11131A',
         background_color: '#11131A',
         icons: [

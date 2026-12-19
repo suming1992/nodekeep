@@ -4,7 +4,6 @@ import { watch } from 'vue'
 import { can } from './backend'
 import { configs, defaultConfig, fetchConfigs } from './config'
 import { initConnections, stopConnections } from './connections'
-import { fetchDaeRuntime } from './dae'
 import { driver, type Driver, type Subscription } from './driver'
 import { initLogs, stopLogs } from './logs'
 import { initSatistic, stopSatistic } from './overview'
@@ -88,7 +87,7 @@ export const startBackendSession = async () => {
   }
   proxyChanges = sessionDriver?.proxies.onChange?.(refreshProxies)
   refreshProxies()
-  if (activeBackend.value.type !== 'singbox' || can('modeSwitch'))
+  if (can('modeSwitch'))
     fetchConfigs().catch(reportFailure)
   fetchRules().catch(reportFailure)
   if (can('connectionStream')) initConnections()
@@ -96,9 +95,6 @@ export const startBackendSession = async () => {
   if (can('trafficStream')) initSatistic()
   initEvents()
 
-  if (activeBackend.value.type === 'dae') {
-    fetchDaeRuntime().catch(() => {})
-  }
 }
 
 // Match the driver's synchronous teardown even when A → B → A happens in one tick.

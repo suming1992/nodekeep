@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const repo = fileURLToPath(new URL('..', import.meta.url))
 const src = (p) => readFileSync(join(repo, 'src', p), 'utf8').replace(/\r\n/g, '\n')
 const load = (p, tag = '') => import(pathToFileURL(join(repo, 'src', p)).href + tag)
+const BETA = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version === '4.0.0-beta.1'
 
 const {
   resolvePanelUpdateUrl,
@@ -393,9 +394,16 @@ await check('源码：checkUIUpdate 不调用 upgradeUI、不读旧 autoUpgradeD
   assert.doesNotMatch(v, /import \{[^}]*autoUpgradeDashboard[^}]*\} from '@\/store\/settings'/)
 })
 await check(
-  '源码：Clash API 能力 dashboardUpgrade 恒 false；版本查询改用 dashboardUpdateCheck',
+  BETA
+    ? 'Beta 源码：能力表禁用面板升级与查询'
+    : '源码：Clash API 能力 dashboardUpgrade 恒 false；版本查询改用 dashboardUpdateCheck',
   () => {
     const b = src('assembly/backend.ts')
+    if (BETA) {
+      assert.doesNotMatch(b, /dashboardUpgrade:\s*true|dashboardUpdateCheck\s*:/)
+      assert.match(b, /return singboxCaps\[cap\] === true/)
+      return
+    }
     assert.match(b, /\n\s+dashboardUpgrade: false,\n/)
     assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
     assert.equal(b.match(/dashboardUpgrade:/g)?.length, 1)
@@ -431,12 +439,22 @@ await check('源码：原生 sing-box 与 dae 能力表无 dashboardUpgrade / da
   const caps = b.slice(b.indexOf('const daeCaps'), b.indexOf('const soft'))
   assert.doesNotMatch(caps, /dashboardUp/)
 })
-await check('源码：Clash API 下面板版本查询仅 Mihomo / fork 覆盖，不含 sing-box', () => {
-  const b = src('assembly/backend.ts')
-  assert.match(b, /const mihomoOrForkCore = mihomo \|\| isForkCoreOverride\.value/)
-  assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
-  assert.match(b, /const isNonMihomoCore = computed\(\n\s+\(\) => core\.value === Core\.Honk/)
-})
+await check(
+  BETA
+    ? 'Beta 源码：无 Clash 驱动或查询分支'
+    : '源码：Clash API 下面板版本查询仅 Mihomo / fork 覆盖，不含 sing-box',
+  () => {
+    const b = src('assembly/backend.ts')
+    if (BETA) {
+      assert.doesNotMatch(b, /clashCaps|mihomoOrForkCore/)
+      assert.doesNotMatch(src('assembly/driver/index.ts'), /clashDriver|daeDriver/)
+      return
+    }
+    assert.match(b, /const mihomoOrForkCore = mihomo \|\| isForkCoreOverride\.value/)
+    assert.match(b, /dashboardUpdateCheck: mihomoOrForkCore,/)
+    assert.match(b, /const isNonMihomoCore = computed\(\n\s+\(\) => core\.value === Core\.Honk/)
+  },
+)
 await check('源码：sing-box / dae 驱动的 upgradeUI 为 unsupported', () => {
   assert.match(src('assembly/driver/singbox.ts'), /upgradeUI: \(\) => unsupported\(/)
   assert.match(src('assembly/driver/dae.ts'), /upgradeUI: \(\) => unsupported\(/)

@@ -1,7 +1,7 @@
 {
   "name": "nodekeep",
-  "version": "3.32.5",
-  "description": "A Dashboard Using Clash API",
+  "version": "4.0.0-beta.1",
+  "description": "A Dashboard Using sing-box gRPC",
   "license": "MIT",
   "type": "module",
   "scripts": {

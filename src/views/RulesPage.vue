@@ -1,18 +1,5 @@
 <template>
   <div
-    v-if="isTrace"
-    class="relative size-full overflow-x-hidden"
-  >
-    <RulesCtrl />
-    <div
-      class="p-3"
-      :style="tracePadding"
-    >
-      <DaeRoutingPanel />
-    </div>
-  </div>
-  <div
-    v-else
     :class="
       isRuleTable
         ? 'relative flex size-full flex-col overflow-hidden'
@@ -61,7 +48,6 @@
       </div>
     </template>
     <VirtualScroller
-      v-else
       :data="renderRules"
       :size="44"
     >
@@ -85,7 +71,6 @@ import VirtualScroller from '@/components/common/VirtualScroller.vue'
 import RulesCtrl from '@/components/controls/RulesCtrl'
 import RuleCard from '@/components/rules/RuleCard.vue'
 import RuleProvider from '@/components/rules/RuleProvider.vue'
-import DaeRoutingPanel from '@/components/dae/DaeRoutingPanel.vue'
 import RulesTable from '@/components/rules/RulesTable.vue'
 import { backendSessionSeq, isBackendSwitching } from '@/composables/use-backend-session'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
@@ -107,7 +92,6 @@ watch(backendSessionSeq, () => {
   expandedRule.value = null
 })
 
-const isTrace = computed(() => rulesTabShow.value === RULE_TAB_TYPE.TRACE && can('routingTrace'))
 const isRuleTable = computed(() => ruleDisplayStyle.value === LIST_DISPLAY_STYLE.TABLE)
 const cardPadding = usePaddingForViews({
   offsetTop: 12,
@@ -117,7 +101,6 @@ const tablePadding = usePaddingForViews({
   offsetTop: 0,
   offsetBottom: 0,
 })
-const tracePadding = computed(() => cardPadding.padding.value)
 const padding = computed(() =>
   isRuleTable.value ? tablePadding.padding.value : cardPadding.padding.value,
 )

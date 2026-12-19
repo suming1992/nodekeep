@@ -47,7 +47,7 @@
                 <span class="flex min-w-0 items-center gap-1.5">
                   <span class="min-w-0 truncate text-sm">{{ getLabelFromBackend(element) }}</span>
                   <span class="badge badge-ghost badge-xs text-base-content/60 shrink-0">
-                    {{ backendTypeLabel(element.type) }}
+                    {{ backendTypeLabel() }}
                   </span>
                 </span>
                 <span
@@ -134,7 +134,6 @@
 </template>
 
 <script setup lang="ts">
-import { logoutDae } from '@/api/dae-auth'
 import { probeBackend } from '@/assembly/probe'
 import BackendStatusDot from '@/components/common/BackendStatusDot.vue'
 import DialogWrapper from '@/components/common/DialogWrapper.vue'
@@ -156,7 +155,7 @@ import {
   setActiveBackend,
   updateBackend,
 } from '@/store/setup'
-import type { Backend, BackendType } from '@/types'
+import type { Backend } from '@/types'
 import { ChevronUpDownIcon, PencilSquareIcon, PlusIcon, TrashIcon } from '@heroicons/vue/24/outline'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -165,16 +164,7 @@ import BackendForm from './BackendForm.vue'
 
 const { t } = useI18n()
 
-const backendTypeLabel = (type: BackendType) => {
-  switch (type) {
-    case 'singbox':
-      return t('singboxApi')
-    case 'dae':
-      return 'dae'
-    default:
-      return t('clashApi')
-  }
-}
+const backendTypeLabel = () => t('singboxApi')
 
 const isReady = ref(false)
 onMounted(() => {
@@ -205,7 +195,7 @@ const isListVisible = computed(() => view.value?.mode === 'list')
 const { stateOf } = useBackendListProbe(isListVisible)
 
 const emptyForm = (): Omit<Backend, 'uuid'> => ({
-  type: 'clash' as BackendType,
+  type: 'singbox',
   protocol: 'http',
   host: '127.0.0.1',
   port: '9090',
@@ -275,7 +265,6 @@ const switchTo = (uuid: string) => {
 const openEdit = (uuid: string) => openBackendManager({ mode: 'edit', uuid })
 
 const handleRemove = (backend: Backend) => {
-  logoutDae(backend)
   removeBackend(backend.uuid)
 }
 

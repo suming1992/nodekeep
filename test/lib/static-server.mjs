@@ -22,7 +22,7 @@ export const serveDirectory = (root, port = 0) => {
   const server = createServer((req, res) => {
     const requested = decodeURIComponent(new URL(req.url, 'http://localhost').pathname)
     // 挡住 ../ 逃逸:normalize 之后必须还在 root 里
-    const candidate = normalize(join(root, requested))
+    const candidate = normalize(join(root, requested, requested.endsWith('/') ? 'index.html' : ''))
     const file =
       candidate.startsWith(root) && existsSync(candidate) && statSync(candidate).isFile()
         ? candidate

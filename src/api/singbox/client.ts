@@ -27,6 +27,8 @@ const authInterceptor =
   }
 
 export const createSingboxClient = (backend: Endpoint): SingboxClient | null => {
+  if (backend.type !== 'singbox') return null
+
   const baseUrl = singboxBaseUrl(backend)
 
   if (!baseUrl) return null

@@ -12,42 +12,28 @@ type StoredBackend = Omit<Backend, 'type'> & {
 
 const savedBackends = useStorage<StoredBackend[]>('setup/api-list', [])
 
-// Migrate each entry independently. Older panels stored a second API inside a Clash entry.
-if (savedBackends.value.some((item) => !item.type || item.singboxChannel?.host)) {
-  savedBackends.value = savedBackends.value.flatMap((item): StoredBackend[] => {
-    const base = item.type ? item : { ...item, type: 'clash' }
-    const channel = item.singboxChannel
-    if (!channel?.host) return [base]
-    return [
-      omit(base, 'singboxChannel'),
-      {
-        type: 'singbox',
-        protocol: channel.protocol || 'http',
-        host: channel.host,
-        port: channel.port || '9090',
-        secondaryPath: '',
-        password: channel.secret || '',
-        uuid: uuid(),
-        label: base.label ? `${base.label} (sing-box)` : undefined,
-      },
-    ]
-  })
-}
-
-// Keep unsupported entries in storage, out of automatic probes and the Clash fallback.
-const hasDriver = (item: StoredBackend): item is Backend =>
-  item.type === 'clash' || item.type === 'singbox' || item.type === 'dae'
+// Retain legacy endpoints in storage for rollback.
+const hasDriver = (item: { type?: string }): item is Backend => item.type === 'singbox'
 
 export const backendList = computed<Backend[]>({
   get: () => savedBackends.value.filter(hasDriver),
   set: (list) => {
-    savedBackends.value = [...list, ...savedBackends.value.filter((item) => !hasDriver(item))]
+    savedBackends.value = [
+      ...list.filter(hasDriver),
+      ...savedBackends.value.filter((item) => !hasDriver(item)),
+    ]
   },
 })
 
-export const activeUuid = useStorage<string>('setup/active-uuid', '')
+const stableActiveUuid = useStorage<string>('setup/active-uuid', '')
+export const activeUuid = useStorage<string>(
+  'setup/rust-beta-active-uuid',
+  backendList.value.some((item) => item.uuid === stableActiveUuid.value)
+    ? stableActiveUuid.value
+    : '',
+)
 
-if (activeUuid.value && !savedBackends.value.some((item) => item.uuid === activeUuid.value)) {
+if (activeUuid.value && !backendList.value.some((item) => item.uuid === activeUuid.value)) {
   activeUuid.value = ''
 }
 export const activeBackend = computed(() =>
@@ -55,7 +41,7 @@ export const activeBackend = computed(() =>
 )
 
 export const setActiveBackend = (uuid: string) => {
-  activeUuid.value = uuid
+  if (!uuid || backendList.value.some((item) => item.uuid === uuid)) activeUuid.value = uuid
 }
 
 export type BackendManagerView =
@@ -91,6 +77,7 @@ export const switchActiveBackend = (direction: 1 | -1) => {
 }
 
 export const addBackend = (backend: Omit<Backend, 'uuid'>) => {
+  if (!hasDriver(backend)) throw new Error('Expected sing-box gRPC')
   const currentEnd = backendList.value.find((end) => {
     return isEqual(omit(end, 'uuid'), backend)
   })
@@ -111,7 +98,8 @@ export const addBackend = (backend: Omit<Backend, 'uuid'>) => {
 }
 
 export const updateBackend = (uuid: string, backend: Omit<Backend, 'uuid'>) => {
-  const index = savedBackends.value.findIndex((end) => end.uuid === uuid)
+  if (!hasDriver(backend)) throw new Error('Expected sing-box gRPC')
+  const index = savedBackends.value.findIndex((end) => end.uuid === uuid && hasDriver(end))
   if (index !== -1) {
     savedBackends.value[index] = {
       ...backend,
@@ -121,6 +109,7 @@ export const updateBackend = (uuid: string, backend: Omit<Backend, 'uuid'>) => {
 }
 
 export const removeBackend = (uuid: string) => {
+  if (!backendList.value.some((end) => end.uuid === uuid)) return
   const wasActive = activeUuid.value === uuid
 
   backendList.value = backendList.value.filter((end) => end.uuid !== uuid)
