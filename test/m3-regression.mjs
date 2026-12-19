@@ -205,11 +205,22 @@ const OVERVIEW_CARD_ORDER_SEED = JSON.stringify(
   ].map((card) => ({ card, visible: card === 'ChartsCard' })),
 )
 
-const openAppPage = async ({ browser, appUrl, seedEntries, hash = '', idleClock = false }) => {
+const openAppPage = async ({
+  browser,
+  appUrl,
+  seedEntries,
+  hash = '',
+  idleClock = false,
+  network,
+}) => {
   const appOrigin = new URL(appUrl).origin
-  const page = await browser.newPage(
-    values.mobile ? { width: 390, height: 844, mobile: true } : { width: 1440, height: 980 },
-  )
+  const viewport = values.mobile
+    ? { width: 390, height: 844, mobile: true }
+    : { width: 1440, height: 980 }
+  const page = await browser.newPage({ ...viewport, onEvent: network?.onEvent })
+  if (network) {
+    await page.call('Network.setBlockedURLs', { urls: ['*://127.0.0.1:9090/*'] })
+  }
   await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
   if (values['singbox-only']) {
     await page.call('Page.addScriptToEvaluateOnNewDocument', {
@@ -1177,7 +1188,57 @@ const finishMockStream = (mock, method, code) => {
   sub.sendFrame(encodeTrailerFrame(code, ''))
 }
 
+const setupReached = (setup) => setup !== null
+
+const observeLegacyNetwork = (mockPort) => {
+  const requests = new Set()
+  const subscriptions = new Set()
+  const pendingRequests = new Set()
+  const pendingSubscriptions = new Set()
+  const matchesBackend = (raw) => {
+    const { hostname, port } = new URL(raw)
+    return hostname === '127.0.0.1' && (port === String(mockPort) || port === '9090')
+  }
+  return {
+    onEvent(method, params) {
+      const { requestId } = params
+      if (method === 'Network.requestWillBeSent' && matchesBackend(params.request.url)) {
+        requests.add(requestId)
+        pendingRequests.add(requestId)
+      }
+      if (method === 'Network.webSocketCreated' && matchesBackend(params.url)) {
+        subscriptions.add(requestId)
+        pendingSubscriptions.add(requestId)
+      }
+      if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+        pendingRequests.delete(requestId)
+      }
+      if (method === 'Network.webSocketClosed') pendingSubscriptions.delete(requestId)
+    },
+    counts: () => ({
+      requests: requests.size,
+      subscriptions: subscriptions.size,
+      requestsInFlight: pendingRequests.size,
+      subscriptionsOpen: pendingSubscriptions.size,
+    }),
+  }
+}
+
+const legacyMockCounts = ({ state }) => ({
+  requests: state.requests.length,
+  webSockets: state.wsConnections.length,
+  subscriptions: state.subscriptions.size,
+  requestsInFlight: state.requests.filter(({ status }) => status === null).length,
+  webSocketsOpen: state.wsConnections.filter(({ status }) => status === 'open').length,
+  subscriptionsOpen: [...state.subscriptions.values()].filter(({ open }) => open).length,
+})
+
 const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
+  const timeout = await waitFor(() => false, { timeout: 0 })
+  assert.equal(setupReached(0), true, 'A successful setup poll can take zero milliseconds')
+  assert.equal(setupReached(timeout), false, 'A timed-out setup poll returns null')
+  console.log('  setup polling contract: 0ms=success, null=timeout')
+
   const legacy = await createSingboxMockServer({ authToken: 'test-secret' })
   let page
   try {
@@ -1201,13 +1262,16 @@ const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
           },
         ],
       ],
-      ['127.0.0.1:9090', [{ ...endpoint, port: '9090' }]],
+      ['默认端口', [{ ...endpoint, port: '9090' }]],
     ]
     for (const [label, records] of scenarios) {
       const raw = JSON.stringify(records, null, 2)
+      const network = observeLegacyNetwork(legacy.port)
+      const before = legacyMockCounts(legacy)
       page = await openAppPage({
         appUrl,
         browser,
+        network,
         hash: '#/proxies',
         seedEntries: {
           'setup/api-list': raw,
@@ -1217,7 +1281,8 @@ const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
       const setup = await waitFor(() => page.evaluate('location.hash.startsWith("#/setup")'), {
         timeout: 5000,
       })
-      await sleep(650)
+      const observationMs = 650
+      await sleep(observationMs)
       const stored = await page.evaluateJson(`JSON.stringify({
       backends: localStorage.getItem('setup/api-list'),
       active: localStorage.getItem('setup/active-uuid'),
@@ -1226,25 +1291,62 @@ const checkLegacyBackendsInBeta = async ({ appUrl, browser }) => {
       requests: performance.getEntriesByType('resource')
         .filter((entry) => new URL(entry.name).port === '${legacy.port}').length,
     })`)
-      assert.equal(stored.backends, raw)
-      assert.equal(stored.active, endpoint.uuid)
+      const cdp = network.counts()
+      const mock = Object.fromEntries(
+        Object.entries(legacyMockCounts(legacy)).map(([key, count]) => [key, count - before[key]]),
+      )
+      const storagePreserved = stored.backends === raw && stored.active === endpoint.uuid
       check(
         `Beta 旧配置 ${label} 零探测零登录`,
-        !!setup && stored.stayedOnSetup && stored.requests === 0 && stored.defaultAttempts === 0,
+        setupReached(setup) &&
+          stored.stayedOnSetup &&
+          stored.requests === 0 &&
+          stored.defaultAttempts === 0 &&
+          storagePreserved &&
+          [...Object.values(cdp), ...Object.values(mock)].every((count) => count === 0),
+        JSON.stringify({
+          setup,
+          stayedOnSetup: stored.stayedOnSetup,
+          requests: stored.requests,
+          defaultAttempts: stored.defaultAttempts,
+          storagePreserved,
+          observationMs,
+          cdp,
+          mock,
+        }),
       )
       await page.close()
       page = undefined
     }
+    const network = observeLegacyNetwork(legacy.port)
+    const before = legacyMockCounts(legacy)
     page = await openAppPage({
       appUrl,
       browser,
+      network,
       hash: `#/setup?type=singbox-grpc&hostname=127.0.0.1&port=${legacy.port}&secret=test-secret`,
       seedEntries: {
         'setup/api-list': JSON.stringify([endpoint]),
         'setup/active-uuid': endpoint.uuid,
       },
     })
-    check('旧配置存在时仍可用显式原生地址登录', await waitForNativeSubscriptions(legacy))
+    const loggedIn = await waitForNativeSubscriptions(legacy)
+    const cdp = network.counts()
+    const after = legacyMockCounts(legacy)
+    check(
+      '旧配置存在时仍可用显式原生地址登录',
+      loggedIn &&
+        cdp.requests > 0 &&
+        cdp.subscriptionsOpen > 0 &&
+        after.requests > before.requests &&
+        after.subscriptionsOpen > before.subscriptionsOpen,
+      JSON.stringify({
+        loggedIn,
+        cdp,
+        mockRequests: after.requests - before.requests,
+        mockSubscriptionsOpen: after.subscriptionsOpen - before.subscriptionsOpen,
+      }),
+    )
   } finally {
     await page?.close()
     await legacy.close()

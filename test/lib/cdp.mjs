@@ -19,9 +19,14 @@ export const connectBrowser = async (debuggingPort) => {
 
   let lastId = 0
   const pending = new Map()
+  const observers = new Map()
 
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
+    if (message.method) {
+      observers.get(message.sessionId)?.(message.method, message.params)
+      return
+    }
     const handlers = pending.get(message.id)
 
     if (!handlers) return
@@ -48,10 +53,12 @@ export const connectBrowser = async (debuggingPort) => {
     height = 900,
     mobile = false,
     cpuThrottling = 1,
+    onEvent,
   } = {}) => {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
     const call = (method, params) => send(method, params, sessionId)
+    if (onEvent) observers.set(sessionId, onEvent)
 
     await call('Page.enable')
     await call('Runtime.enable')
@@ -113,7 +120,13 @@ export const connectBrowser = async (debuggingPort) => {
 
         await writeFile(path, Buffer.from(data, 'base64'))
       },
-      close: () => send('Target.closeTarget', { targetId }),
+      async close() {
+        try {
+          return await send('Target.closeTarget', { targetId })
+        } finally {
+          observers.delete(sessionId)
+        }
+      },
     }
   }
 

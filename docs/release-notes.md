@@ -25,7 +25,7 @@ NodeKeep is the MIT-licensed continuation of this fork of zashboard by Zephyruso
 ## Known limits
 
 - Pre-release only: the Beta supports only sing-box native gRPC-Web. Mihomo/Clash API, DAE, legacy drivers, and multi-core compatibility are not available.
-- Automated verification used isolated local loopback mock servers and a headless browser; real devices, routers, real sing-box kernels, and all real network conditions were not tested. Automated desktop/mobile layout checks passed, but real mobile browser/device behavior was not tested.
+- The M2 regression suite passed in desktop and mobile viewports using isolated loopback mock servers and a headless browser. Real devices, routers, sing-box kernels, and real network conditions were outside that verification.
 - Updates are manual: the Beta never auto-upgrades and never calls `/upgrade/ui` or performs kernel UI upgrades. Panel update queries/indicators are not enabled for the native gRPC-Web capability; check the Pre-release page manually and verify new assets before replacing files.
 - Proxy-group download speed aggregation is local to the browser. The WASM module has the input bounds above and falls back to TypeScript outside them; performance depends on the device and record count, and no performance guarantee is made for all devices.
 - The Beta is for trial use with a separate path or origin; it is not a drop-in replacement for the stable v3.32.5 multi-core release.
@@ -33,7 +33,7 @@ NodeKeep is the MIT-licensed continuation of this fork of zashboard by Zephyruso
 ## Rollback
 
 - Keep the previous verified stable v3.32.5 files (or your saved stable package) for rollback. Verify any rollback package against that release's own checksum and build info; file counts and hashes are version-specific.
-- To roll back, stop serving the Beta path or remove its files, then serve the previous verified stable `dist/` again at the stable path or origin. Beta writes stay under Beta-prefixed keys and its own Service Worker scope, so stable settings and the stable Service Worker remain in place; remove the Beta static path and clear Beta site data as needed.
+- To roll back, stop serving the Beta path or remove its files, then serve the previous verified stable `dist/` again at the stable path or origin. Preserve browser localStorage and the stable Service Worker. Do not clear all site data on a shared origin, since that also removes stable data.
 - Do not retag or move an existing Release. v3.32.5 remains the Latest stable release and `releases/latest/download/dist.zip` continues to point to the stable package, not this Beta. If a defect is found, publish a new version instead of moving existing tags.
 
 ## License and attribution
