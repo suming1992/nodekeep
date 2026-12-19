@@ -9,7 +9,7 @@ type Observation = {
   closing: boolean
 }
 
-// Both feeds normally sample every second. A long gap breaks the observation.
+// Connection feeds normally sample every second. A long gap breaks the observation.
 const MAX_SAMPLE_GAP_MS = 5000
 
 const validCounter = (value: Counter) =>

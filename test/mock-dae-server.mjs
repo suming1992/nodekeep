@@ -257,9 +257,12 @@ export const createMockDaeServer = (options = {}) => {
     host = '127.0.0.1',
     token = '',
     auth = 'token',
+    canCloseConnections = true,
+    connectionSnapshot,
   } = options
 
   const fixture = buildFixture({ groups, nodes, connections, providers })
+  const connectionCloseRequests = []
   const startedAt = Date.now()
   let uploadTotal = 1024 * 1024 * 32
   let downloadTotal = 1024 * 1024 * 512
@@ -566,7 +569,7 @@ export const createMockDaeServer = (options = {}) => {
               global_requests_per_minute: 30,
             },
           },
-          connections: { available: true, can_close: true, max_bulk_close: 1000 },
+          connections: { available: true, can_close: canCloseConnections, max_bulk_close: 1000 },
           flows: {
             available: true,
             recording: 'auto',
@@ -987,7 +990,7 @@ export const createMockDaeServer = (options = {}) => {
         return
       }
 
-      json(res, {
+      const snapshot = {
         observed_at: new Date().toISOString(),
         instance_id: 'instance-mock',
         visibility: 'full',
@@ -1000,11 +1003,19 @@ export const createMockDaeServer = (options = {}) => {
         udp: [],
         total_tcp: fixture.connectionList.length,
         total_udp: 0,
-      })
+      }
+      const response = connectionSnapshot ? connectionSnapshot(snapshot) : snapshot
+      if (response) json(res, response)
+      else fail(res, 503, 'unavailable', 'Connection snapshot unavailable')
       return
     }
 
     if (/^\/api\/v1\/connections\/[^/]+$/.test(path) && req.method === 'DELETE') {
+      connectionCloseRequests.push(decodeURIComponent(path.split('/').at(-1)))
+      if (!canCloseConnections) {
+        fail(res, 403, 'forbidden', 'Connection close unavailable')
+        return
+      }
       res.writeHead(204, CORS)
       res.end()
       return
@@ -1772,7 +1783,9 @@ export const createMockDaeServer = (options = {}) => {
   })
 
   return new Promise((resolve) => {
-    server.listen(port, host, () => resolve({ server, port, host, fixture }))
+    server.listen(port, host, () =>
+      resolve({ server, port: server.address().port, host, fixture, connectionCloseRequests }),
+    )
   })
 }
 

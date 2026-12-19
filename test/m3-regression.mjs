@@ -46,6 +46,7 @@ import {
   encodeURLTestRequest,
 } from './lib/singbox-mock.mjs'
 import { serveDirectory } from './lib/static-server.mjs'
+import { createMockDaeServer } from './mock-dae-server.mjs'
 
 const UPDATE_ENABLED = process.env.VITE_NODEKEEP_UPDATE === 'nodekeep'
 
@@ -3532,6 +3533,152 @@ const runUdpIdleScenario = async ({ appUrl, browser }) => {
   }
 }
 
+const runDaeUdpIdleScenario = async ({ appUrl, browser }) => {
+  section('DAE UDP 空闲自动断开：轮询、计数完整性与关闭能力')
+
+  for (const canCloseConnections of [true, false]) {
+    let counter = 9007199254740992n
+    let sequence = 0
+    let errors = 0
+    let unavailable = false
+    let incomplete = false
+    let instance = 'dae-idle-1'
+    let observedAt = Date.now()
+    const mock = await createMockDaeServer({
+      port: 0,
+      connections: 2,
+      canCloseConnections,
+      connectionSnapshot: (snapshot) => {
+        if (unavailable) {
+          errors++
+          return null
+        }
+        const [tcp, udp] = snapshot.tcp
+        return {
+          ...snapshot,
+          instance_id: instance,
+          observed_at: new Date(observedAt).toISOString(),
+          truncated: incomplete,
+          tcp: [{ ...tcp, domain: `dae-idle-tick-${sequence}.example` }],
+          udp: [
+            {
+              ...udp,
+              id: 'dae-udp-idle',
+              started_at: '2020-01-01T00:00:00.000Z',
+              upload_bytes: String(counter),
+              download_bytes: '200',
+            },
+          ],
+          total_tcp: 1,
+          total_udp: 1,
+        }
+      },
+    })
+    let page
+
+    try {
+      page = await openAppPage({
+        browser,
+        appUrl,
+        hash: '#/connections',
+        idleClock: true,
+        seedEntries: {
+          'setup/api-list': JSON.stringify([
+            {
+              uuid: 'dae-idle',
+              type: 'dae',
+              protocol: 'http',
+              host: mock.host,
+              port: String(mock.port),
+              secondaryPath: '',
+              password: '',
+              label: 'DAE Idle Test',
+            },
+          ]),
+          'setup/active-uuid': 'dae-idle',
+          'config/auto-ip-check': 'false',
+          'config/check-upgrade-core': 'false',
+          'config/auto-upgrade-core': 'false',
+          'config/auto-disconnect-idle-udp': 'true',
+          'config/auto-disconnect-idle-udp-time': '0.05',
+        },
+      })
+      const marker = () => `dae-idle-tick-${sequence}.example`
+      assert.ok(await waitForBodyIncludes(page, marker(), 10000))
+      const tick = async ({ increment = 0n, elapsed = 1000, fresh = true } = {}) => {
+        await page.evaluate(`window.idleClock += ${elapsed}`)
+        counter += increment
+        sequence++
+        if (fresh) observedAt += 1000
+        assert.ok(await waitForBodyIncludes(page, marker(), 5000), marker())
+      }
+      const closeRequests = mock.connectionCloseRequests
+
+      if (canCloseConnections) {
+        for (let i = 0; i < 4; i++) await tick({ increment: 1n })
+        assert.deepEqual(closeRequests, [])
+        check('DAE：旧 UDP 连接在超出 Number 安全整数后的真实单字节增量下持续保活', true)
+
+        await tick()
+        await tick()
+        unavailable = true
+        await page.evaluate('window.idleClock += 2000')
+        assert.notEqual(await waitFor(() => errors >= 2, { timeout: 5000 }), null)
+        assert.deepEqual(closeRequests, [])
+        unavailable = false
+        await tick({ elapsed: 0 })
+        assert.deepEqual(closeRequests, [])
+        check('DAE：轮询断流及恢复后首个快照均不会触发关闭', true)
+
+        await tick()
+        await tick()
+        await tick({ fresh: false })
+        assert.deepEqual(closeRequests, [])
+        await tick()
+        await tick()
+        await tick()
+        incomplete = true
+        await tick()
+        assert.deepEqual(closeRequests, [])
+        incomplete = false
+        await tick()
+        await tick()
+        await tick()
+        instance = 'dae-idle-2'
+        await tick()
+        assert.deepEqual(closeRequests, [])
+        await tick()
+        await tick()
+        await tick({ increment: -1n })
+        assert.deepEqual(closeRequests, [])
+        check('DAE：重复时间戳、截断快照、实例变化及计数回退均中断空闲观察', true)
+
+        await tick()
+        await tick()
+        assert.deepEqual(closeRequests, [])
+        await tick()
+        assert.notEqual(await waitFor(() => closeRequests.length > 0, { timeout: 5000 }), null)
+        await tick()
+        assert.deepEqual(closeRequests, ['dae-udp-idle'])
+        check('DAE：连续空闲到期只发送一条 UDP DELETE，TCP 不关闭', true)
+      } else {
+        for (let i = 0; i < 4; i++) await tick()
+        assert.deepEqual(closeRequests, [])
+        check('DAE：can_close 为 false 时不发送自动关闭请求', true)
+      }
+
+      const external = await checkPage(page)
+      check('DAE UDP 空闲场景无外部请求', external.length === 0, describeExternal(external))
+    } finally {
+      if (page) await page.close()
+      await new Promise((resolve) => {
+        mock.server.close(resolve)
+        mock.server.closeAllConnections()
+      })
+    }
+  }
+}
+
 // ---------- 主流程 ----------
 if (MOCK_ONLY && values['native-failures']) throw new Error('--native-failures 需要浏览器')
 if (MOCK_ONLY) {
@@ -3561,6 +3708,7 @@ if (MOCK_ONLY) {
       await runNativeFailures({ appUrl: app.url, browser })
     } else {
       await runM3MockProtocolSelfCheck()
+      await runDaeUdpIdleScenario({ appUrl: app.url, browser })
       await runUdpIdleScenario({ appUrl: app.url, browser })
       await runNativeM3Scenario({ appUrl: app.url, browser })
       await runNativeReconnectScenario({ appUrl: app.url, browser })

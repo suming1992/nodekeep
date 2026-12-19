@@ -31,6 +31,7 @@ import { showNotification } from '@/helper/notification'
 import type {
   Connection,
   DaeConnection,
+  DaeConnectionList,
   DaeConnectionRawMessage,
   DaeDnsQueryResult,
   DaeFlowSummary,
@@ -61,6 +62,7 @@ import type {
   Stream,
   TrafficSample,
 } from './types'
+import type { UdpIdleTracker } from './udp-idle'
 
 const unsupported = (feature: string) => Promise.reject(new Error(`dae: ${feature} unsupported`))
 
@@ -470,7 +472,11 @@ const accessor: ConnectionAccessor = {
 
 const POLL_INTERVAL = 1000
 
-const poll = <T>(request: () => Promise<T>, interval = POLL_INTERVAL): Stream<T> => {
+const poll = <T>(
+  request: () => Promise<T>,
+  interval = POLL_INTERVAL,
+  onError?: () => void,
+): Stream<T> => {
   const data = shallowRef<T>()
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -480,7 +486,9 @@ const poll = <T>(request: () => Promise<T>, interval = POLL_INTERVAL): Stream<T>
       const next = await request()
 
       if (!stopped) data.value = next
-    } catch {}
+    } catch {
+      if (!stopped) onError?.()
+    }
 
     if (!stopped) timer = setTimeout(tick, interval)
   }
@@ -594,43 +602,113 @@ const fetchTerminalFlows = async (live: Set<string>) => {
   }
 }
 
-const subscribeConnections = (): Stream<ConnectionsPayload> => {
+const connectionCounter = (value: unknown) => {
+  if (typeof value !== 'string' || !/^\d{1,20}$/.test(value)) return
+
+  const counter = BigInt(value)
+  if (counter <= 0xffff_ffff_ffff_ffffn) return counter
+}
+
+const trackIdleConnections = (idle: UdpIdleTracker) => {
+  let instance: string | undefined
+  let lastObservedAt = -Infinity
+
+  return (snapshot: DaeConnectionList) => {
+    if (snapshot.instance_id !== instance) {
+      instance = snapshot.instance_id
+      lastObservedAt = -Infinity
+      idle.reset()
+    }
+
+    const observedAt = Date.parse(snapshot.observed_at)
+    if (!instance || !Number.isFinite(observedAt) || observedAt <= lastObservedAt) {
+      idle.reset()
+      return
+    }
+    lastObservedAt = observedAt
+
+    if (
+      snapshot.visibility !== 'full' ||
+      snapshot.truncated !== false ||
+      !Array.isArray(snapshot.tcp) ||
+      !Array.isArray(snapshot.udp) ||
+      snapshot.total_tcp !== snapshot.tcp.length ||
+      snapshot.total_udp !== snapshot.udp.length
+    ) {
+      idle.reset()
+      return
+    }
+
+    const tcpIds = new Set(snapshot.tcp.map(({ id }) => id))
+    const ids = new Set<string>()
+    for (const row of snapshot.udp) {
+      const { id, started_at: start, upload_bytes: upload, download_bytes: download } = row
+      const up = connectionCounter(upload)
+      const down = connectionCounter(download)
+      if (
+        ids.has(id) ||
+        tcpIds.has(id) ||
+        !start ||
+        !Number.isFinite(Date.parse(start)) ||
+        up === undefined ||
+        down === undefined
+      ) {
+        idle.forget(id)
+      } else {
+        idle.observe(id, JSON.stringify([start, row.flow_id]), up, down)
+      }
+      ids.add(id)
+    }
+    idle.retain(ids)
+    idle.check()
+  }
+}
+
+const subscribeConnections = (idle?: UdpIdleTracker): Stream<ConnectionsPayload> => {
   const release = acquireRuntime()
-  const stream = poll<ConnectionsPayload>(async () => {
-    const connections = await fetchDaeConnectionsAPI({ limit: CONNECTIONS_LIMIT })
+  const observeIdle = idle && trackIdleConnections(idle)
+  let stopped = false
+  const stream = poll<ConnectionsPayload>(
+    async () => {
+      const connections = await fetchDaeConnectionsAPI({ limit: CONNECTIONS_LIMIT })
 
-    if (connections.truncated && !session.truncatedNotified) {
-      session.truncatedNotified = true
-      showNotification({
-        content: 'daeConnectionsTruncated',
-        params: {
-          limit: String(CONNECTIONS_LIMIT),
-          total: String(connections.total_tcp + connections.total_udp),
-        },
-        type: 'alert-warning',
-      })
-    }
-    if (!connections.truncated) {
-      session.truncatedNotified = false
-    }
+      if (connections.truncated && !session.truncatedNotified) {
+        session.truncatedNotified = true
+        showNotification({
+          content: 'daeConnectionsTruncated',
+          params: {
+            limit: String(CONNECTIONS_LIMIT),
+            total: String(connections.total_tcp + connections.total_udp),
+          },
+          type: 'alert-warning',
+        })
+      }
+      if (!connections.truncated) {
+        session.truncatedNotified = false
+      }
 
-    const active = [
-      ...connections.tcp.map((item) => toRawConnection(item, 'tcp')),
-      ...connections.udp.map((item) => toRawConnection(item, 'udp')),
-    ]
-    const traffic = runtimeSample.value?.traffic
+      const active = [
+        ...connections.tcp.map((item) => toRawConnection(item, 'tcp')),
+        ...connections.udp.map((item) => toRawConnection(item, 'udp')),
+      ]
+      if (!stopped && idle?.enabled()) observeIdle?.(connections)
+      const traffic = runtimeSample.value?.traffic
 
-    return {
-      connections: active,
-      closed: await fetchTerminalFlows(new Set(active.map((item) => item.id))),
-      downloadTotal: traffic ? toNumber(traffic.bytes.download) : undefined,
-      uploadTotal: traffic ? toNumber(traffic.bytes.upload) : undefined,
-    }
-  })
+      return {
+        connections: active,
+        closed: await fetchTerminalFlows(new Set(active.map((item) => item.id))),
+        downloadTotal: traffic ? toNumber(traffic.bytes.download) : undefined,
+        uploadTotal: traffic ? toNumber(traffic.bytes.upload) : undefined,
+      }
+    },
+    POLL_INTERVAL,
+    idle?.reset,
+  )
 
   return {
     data: stream.data,
     close: () => {
+      stopped = true
       stream.close()
       release()
     },
