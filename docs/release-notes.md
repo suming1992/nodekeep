@@ -1,4 +1,4 @@
-# NodeKeep 3.32.3
+# NodeKeep 3.32.4
 
 NodeKeep is the renamed continuation of this fork of zashboard by Zephyruso (MIT). It keeps both Mihomo (Clash API) and sing-box support, including sing-box Clash API backends and the native gRPC-Web API service.
 
@@ -11,21 +11,21 @@ NodeKeep is the renamed continuation of this fork of zashboard by Zephyruso (MIT
 
 For sing-box 1.14+, run an API service bound to loopback with a random secret and restrict `access_control_allow_origin` to the dashboard origin; then add a sing-box backend on the Setup form. For Mihomo / Clash API, configure the Clash API endpoint and secret and add the backend on the Setup form.
 
-## What's new in 3.32.3
+## What's new in 3.32.4
 
-- Fixed sing-box native gRPC connection speed display: each connection's download and upload speeds are now calculated directly from its latest sampled downlink/uplink values for the 1-second status interval (negative values clamped to 0), instead of comparing adjacent snapshots of the whole connections list. Unrelated connection creation, closure, reset, or group-switch events no longer clear active connection or proxy-group speeds; true zero-traffic samples, connection close, reset, and group or backend switches clear speeds correctly. The Mihomo/Clash path keeps its existing delta-based behavior.
-- Scope is limited to `src/assembly/connections.ts`, `src/assembly/driver/singbox.ts`, `src/assembly/driver/types.ts`, and `test/m3-regression.mjs` (+52/-6), plus `package.json` version 3.32.3 and these release notes. Existing settings, backends, import/export formats, stored preferences, and legacy paths remain compatible; the existing own-Releases update mechanism is unchanged.
-- No other product, visual, data, or performance changes are included.
+- Fixed connection data synchronization when pausing and resuming the connection list: while paused, the displayed active connection list, history view, and speeds stay frozen while incoming updates are buffered; resuming now reconciles the views immediately with the latest state even when no new event arrives.
+- Native sing-box gRPC zero-speed updates received during pause clear the displayed speeds on resume; connections closed during pause move from the active list into history without missing or duplicate entries. Clash/Mihomo paused frames merge and resume with the adjacent-snapshot speed calculation and backfill connections that disappeared during pause. Batches over 500 closed connections truncate to the latest 500 without duplicates, and reset or backend/driver switches clear paused cached state so stale events do not leak into the new view.
+- Scope is limited to `src/assembly/connections.ts` (+25/-8) and `test/m3-regression.mjs` (+197/-3), plus `package.json` version 3.32.4 and these release notes. No other product, visual, UDP/QUIC classification, or speed-algorithm changes are included. Existing settings, backends, import/export formats, stored preferences, and legacy paths remain compatible.
 
 ## Verification and known limits
 
-- Independent isolated functional verification passed 14/14 scenarios, covering unrelated connection creation/closure during sustained download, true zero-traffic samples, close/reset/reconnect, group and backend switches, multi-connection aggregation, Clash regression, negative deltas, empty lists, duplicate IDs, and out-of-order timestamps; the baseline reproduced the unintended speed reset before the fix.
-- Existing checks passed: unit tests 524/524 (brand, panel-update, version-compare, cache-order); type-check; production build; M3 source regression desktop 94/94 and mobile 93/93; M3 dist regression desktop 89/89 and mobile 88/88.
-- Known limits: verification used isolated loopback mock services and a headless browser, not physical devices or real sing-box/Mihomo kernels. If the server omits an explicit zero-delta UPDATE during idle after a burst, the connection's last sampled rate persists until an explicit zero UPDATE, CLOSED, or reset; multiple updates for the same connection inside one 100ms batch use the last sample (normal 1-second subscription avoids this).
+- Independent isolated verification reproduced the baseline issue in 3/3 cases and passed 8/8 patched control scenarios, covering native gRPC zero-speed and CLOSED reconciliation, repeated pause/resume cycles, multi-batch closures without misses or duplicates, over-500 closed batches truncated to the latest 500, reset during pause, Clash/Mihomo paused-frame merge and adjacent-snapshot speed, and same-ID and cross-driver backend switches with zero stale leakage.
+- Existing checks passed: unit tests 524/524; type-check; production build; M1 source 48/48 and dist 50/50 (desktop run only); M2 source desktop/mobile 53/53 each and dist desktop/mobile 49/49 each; M3 source desktop 98/98 and mobile 97/97, dist desktop 93/93 and mobile 92/92.
+- Known limits: M1 was run without the mobile option; verification used isolated loopback mocks and a headless browser, not physical devices, routers, or real sing-box/Mihomo kernels; manual pixel-level visual comparison and separate `m3-compat`/`--native-failures` runs were not performed. During pause, the closed-connections persistence batch is recorded immediately while the history tab UI stays frozen; the top download/upload totals still update during pause (existing semantics; only list, history view, and group speeds are frozen).
 
 ## Updates and manual installation
 
-- The official 3.32.3 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades. Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries.
+- The official 3.32.4 release build enables a query-only panel update indicator limited to this repository's latest GitHub Release metadata (never upstream zashboard releases). It shows an indicator only when a confirmed newer stable release provides a `dist.zip` asset; it never performs automatic upgrades and never triggers kernel UI upgrades. Source builds without `VITE_NODEKEEP_UPDATE=nodekeep` keep panel update checks disabled and send no panel update/release queries.
 - To update, download the newer `dist.zip` from this repository's Releases, verify its checksum and build info, then replace or serve the extracted `dist/` (or point the core's `external-ui-url` at the verified release asset).
 - This fork does not publish a hosted site, GitHub Pages site, or container image; updates are manual.
 
