@@ -1154,6 +1154,113 @@ const waitConnectionSpeed = async (page, host, speed) =>
 const selectConnectionTab = (page, tab) =>
   page.evaluate(`document.querySelector('[data-value="${tab}"]').click()`)
 
+const checkNativeClosedLimit = async (page, mock) => {
+  const fixture = Array.from({ length: 502 }, (_, index) => {
+    const id = `cap-${String(index + 1).padStart(4, '0')}`
+    return { ...mock.state.connections[0], id, domain: `${id}.test` }
+  })
+  const active = fixture.slice(0, 501)
+  const closedAt = Math.floor(Date.now() / 1000)
+  const closeEvent = (connection) => ({
+    type: 2,
+    id: connection.id,
+    connection: { ...connection, closedAt },
+    closedAt,
+  })
+  const count = () =>
+    page.evaluate(`document.querySelector('button[role="tab"][aria-selected="true"] .nav-item-count')
+      ?.textContent.trim()`)
+  const historyIds = () =>
+    page.evaluateJson(`import('/src/assembly/connections.ts').then((m) => JSON.stringify({
+      history: m.closedConnections.value.map((item) => item.id),
+      batch: m.closedBatch.value.map((item) => item.id),
+    }))`)
+
+  await navigate(page, '#/connections')
+  await selectConnectionTab(page, 'activeConnections')
+  mock.pushConnectionEvents(
+    active.map((connection) => ({ type: 0, connection })),
+    { reset: true },
+  )
+  assert.notEqual(await waitFor(async () => (await count()) === '501'), null)
+  await toggleConnectionsPause(page)
+  const reversed = active.toReversed().map(closeEvent)
+  mock.pushConnectionEvents(reversed)
+  if (SOURCE_MODE) {
+    assert.notEqual(await waitFor(async () => (await historyIds()).batch.length === 501), null)
+  } else {
+    await sleep(350)
+  }
+  const frozen = (await count()) === '501'
+  const pushes = mock.state.pushCounts.SubscribeConnections
+  await toggleConnectionsPause(page)
+  const idleResume = await waitFor(async () => (await count()) === '0')
+  const stillIdle = mock.state.pushCounts.SubscribeConnections === pushes
+  await selectConnectionTab(page, 'allConnections')
+  const cap = await waitFor(async () => (await count()) === '500')
+  await page.evaluate(`(() => {
+    const input = document.querySelector('input[placeholder$="| Regex"]')
+    input.value = 'cap-(0001|0500|0501|0502)'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await waitFor(async () => (await count()) === '2 / 500')
+  const firstRows = (await connectionRows(page, 'cap-')).join('\n')
+  const first = SOURCE_MODE ? await historyIds() : null
+  const expected = reversed.slice(1).map(({ id }) => id)
+  check(
+    '原生暂停期间 501 条逆序关闭：静默恢复保留最新 500，淘汰最早关闭的 501',
+    frozen &&
+      idleResume !== null &&
+      stillIdle &&
+      cap !== null &&
+      firstRows.includes('cap-0001.test') &&
+      firstRows.includes('cap-0500.test') &&
+      !firstRows.includes('cap-0501.test') &&
+      (!first ||
+        (first.history.join() === expected.join() &&
+          first.batch.join() === reversed.map(({ id }) => id).join())),
+    `visible=${firstRows.match(/cap-\d{4}\.test/g)?.join(',')} history=${first?.history[0]}/${first?.history.at(-1)}`,
+  )
+
+  const next = fixture[501]
+  mock.pushConnectionEvents([
+    { type: 0, connection: next },
+    closeEvent(next),
+    reversed[0],
+    reversed.at(-1),
+  ])
+  const nextVisible = await waitForBodyIncludes(page, next.domain, 4000)
+  const nextRows = (await connectionRows(page, 'cap-')).join('\n')
+  const after = SOURCE_MODE ? await historyIds() : null
+  check(
+    '恢复后跨批追加并重发关闭：保留新关闭与 1，淘汰 500，历史保持 500 条',
+    nextVisible !== null &&
+      nextRows.includes('cap-0001.test') &&
+      !nextRows.includes('cap-0500.test') &&
+      !nextRows.includes('cap-0501.test') &&
+      (await count()) === '2 / 500' &&
+      (!after ||
+        (after.history.join() === [...expected.slice(1), next.id].join() &&
+          after.batch.join() === next.id)),
+  )
+  if (SOURCE_MODE) {
+    const aggregate = await waitForValue(
+      async () => {
+        const entries = await page.evaluateJson(`import('/src/store/conn-history.ts').then((m) =>
+        JSON.stringify(m.aggregatedDataMap.value.destination.filter((item) => item.key.startsWith('cap-'))))`)
+        return entries.length === fixture.length ? entries : null
+      },
+      { timeout: 8000, interval: 200 },
+    )
+    const counts = new Map(aggregate?.map(({ key, count }) => [key, count]))
+    check(
+      '聚合接收 502 条关闭（包括历史已淘汰项），每个连接恰好一次',
+      fixture.every(({ domain }) => counts.get(domain) === 1),
+      `destinations=${counts.size}`,
+    )
+  }
+}
+
 const checkProxyGroupSpeed = async (page, group, speed) => {
   await navigate(page, '#/proxies')
   const found = await waitFor(
@@ -1767,6 +1874,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       )
     }
 
+    await checkNativeClosedLimit(page, mock)
     const external = await checkPage(page)
     check('原生 M3 场景无外部网络请求', external.length === 0, describeExternal(external))
   } finally {

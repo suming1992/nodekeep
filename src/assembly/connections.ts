@@ -104,8 +104,14 @@ export const initConnections = () => {
     latestActive = Array.from(currentMap.values())
     const retained = latestClosed.filter((connection) => !currentMap.has(connection.id))
     const known = new Set(retained.map((connection) => connection.id))
-    for (const raw of payload.closed ?? []) {
-      closed.set(raw.id, { ...raw, downloadSpeed: 0, uploadSpeed: 0 })
+    if (payload.closed?.length) {
+      const reportedIds = new Set<string>()
+      for (const raw of payload.closed) {
+        // Replace snapshot order with the position of the first explicit closure.
+        if (!reportedIds.has(raw.id)) closed.delete(raw.id)
+        reportedIds.add(raw.id)
+        closed.set(raw.id, { ...raw, downloadSpeed: 0, uploadSpeed: 0 })
+      }
     }
     const batch = Array.from(closed.values()).filter(
       (connection) => !known.has(connection.id) && !currentMap.has(connection.id),
