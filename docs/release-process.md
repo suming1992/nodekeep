@@ -19,9 +19,14 @@
 - 打包产物（artifact 名 **`nodekeep-dist-<checkout HEAD SHA>`**）：
   - `dist.zip`：顶层 `dist/`，包含 `dist/LICENSE`（Zephyruso MIT 全文原样）与 `dist/THIRD_PARTY_NOTICES.md`。
   - `dist.zip.sha256`：必须**恰好一行** `<64位小写hex>  dist.zip`。
-  - `dist-build-info.txt`：键集合严格固定为 `package_name`、`checkout_head`、`short_sha`、`event_sha`、`pr_head`、`ref`、`event_name`、`version`、`dist_file_count`、`license_sha256`、`third_party_notices_sha256`、`dist_manifest_sha256`、`dist_zip_sha256`、`distributable`、`distribution_note`（无额外/重复键）。`dist_manifest_sha256` 为 `dist/` 下所有文件按相对路径升序的 `<rel>\t<bytes>\t<sha256>\n` 串的 SHA-256。
-- `distributable=true` **仅在 `push` 到 `refs/heads/main` 时**产生；PR/手动运行产物标记不可分发，仅用于验证。
-- artifact 保留 30 天；人工批准发布必须引用该成功 main push run 的精确 attempt 与 artifact ID。
+  - `dist-build-info.txt`：标准键集合为 `package_name`、`checkout_head`、`short_sha`、`event_sha`、`pr_head`、`ref`、`event_name`、`version`、`dist_file_count`、`license_sha256`、`third_party_notices_sha256`、`dist_manifest_sha256`、`dist_zip_sha256`、`distributable`、`distribution_note`。仅下述 Beta 制品额外包含 `distribution_channel`，各键不得重复。`dist_manifest_sha256` 为 `dist/` 下所有文件按相对路径升序的 `<rel>\t<bytes>\t<sha256>\n` 串的 SHA-256。
+- 正式发布的制品仍只来自 `push` 到 `refs/heads/main` 的成功运行，使用上述固定键集合并标记 `distributable=true`。artifact 保留 30 天，正式发布必须引用该成功运行的精确 attempt 与 artifact ID。除下述 Beta 例外，其他运行沿用原有分发判定。
+
+### rust-beta 预发布制品
+
+- 仅当手动触发 `verify.yml`（`workflow_dispatch`）、ref 精确为 `refs/heads/rust-beta`，且显式填写可选字符串 `prerelease_version` 时才判断 Beta 资格。输入必须是 `X.Y.Z-beta.N`，四段均为无多余前导零的十进制整数，并与该次检出提交的 `package.json` 版本逐字匹配（例如 `4.0.0-beta.1`）。目标分支的手动运行留空时仍不可分发，非空但格式非法或版本不匹配时打包步骤失败。push、PR（包括来源分支同名的 PR）及其他 ref 的手动运行均不取得 Beta 资格。
+- 合格制品的 `dist-build-info.txt` 标记 `distributable=true`，额外写入 `distribution_channel=prerelease`，并写入 `distribution_note=prerelease_only: rust-beta manual verify; must publish with prerelease=true and make_latest=false`。
+- Beta 仅可用 `prerelease=true` 和 `make_latest=false` 发布。禁止使用 `release.yml` 或其强制设置 Latest 的正式发布脚本 `scripts/nk-release.mjs` 发布 Beta。独立审查仍须核验成功运行与绑定制品，由项目总监放行。正式发布继续执行 §3 的全部规则。
 
 ## 3. 人工批准发布（release.yml）
 
