@@ -128,11 +128,12 @@ const accessor: ConnectionAccessor = {
 }
 
 const subscribeConnections = (idle?: UdpIdleTracker): Stream<ConnectionsPayload> => {
-  const ws = createClashWebSocket<{
+  type Snapshot = {
     connections: ClashConnectionRawMessage[]
     downloadTotal: number
     uploadTotal: number
-  }>('connections', undefined, (raw, first) => {
+  }
+  const observeIdle = (raw: Snapshot, first: boolean) => {
     if (!idle?.enabled()) return
     if (first || !Array.isArray(raw?.connections)) idle.reset()
     if (!Array.isArray(raw?.connections)) return
@@ -149,17 +150,26 @@ const subscribeConnections = (idle?: UdpIdleTracker): Stream<ConnectionsPayload>
     }
     idle.retain(ids)
     idle.check()
-  })
+  }
+  const ws = createClashWebSocket<Snapshot>('connections', undefined, observeIdle, () => undefined)
   const data = shallowRef<ConnectionsPayload>()
+  let resetSpeed = false
 
   const unwatch = watch(ws.data, (raw) => {
+    if (raw === undefined) {
+      resetSpeed = true
+      if (data.value) data.value = { connections: data.value.connections, resetSpeed }
+      return
+    }
     if (!raw) return
 
     data.value = {
       connections: raw.connections ?? [],
       downloadTotal: raw.downloadTotal,
       uploadTotal: raw.uploadTotal,
+      resetSpeed,
     }
+    resetSpeed = false
   })
 
   return {
@@ -186,7 +196,8 @@ export const clashDriver: Driver = {
   },
 
   metrics: {
-    traffic: () => createClashWebSocket<TrafficSample>('traffic'),
+    traffic: () =>
+      createClashWebSocket<TrafficSample>('traffic', undefined, undefined, () => ({ down: 0, up: 0 })),
     memory: () => createClashWebSocket<MemorySample>('memory'),
     fetchRuntimeStats: async () => (await fetchHonkStatsAPI()).data,
   },

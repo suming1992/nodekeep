@@ -209,6 +209,15 @@ export const subscribeSingboxConnections = (idle?: UdpIdleTracker): Stream<Conne
       table.conns = state.conns
       timer ??= setTimeout(emit, CONNECTIONS_EMIT_DELAY)
     },
+    undefined,
+    () => {
+      if (closed || !isSessionActive(current.session)) return
+      clearTimeout(timer)
+      for (const [id, connection] of state.conns) {
+        state.conns.set(id, { ...connection, downlink: 0n, uplink: 0n })
+      }
+      emit()
+    },
   )
 
   const close = () => {

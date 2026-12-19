@@ -39,6 +39,7 @@ export interface RulesPayload {
 
 export interface ConnectionsPayload {
   reset?: boolean
+  resetSpeed?: boolean
   connections: ConnectionRawMessage[]
   closed?: ConnectionRawMessage[]
   downloadTotal?: number

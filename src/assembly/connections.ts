@@ -90,7 +90,7 @@ export const initConnections = () => {
       if (sample) {
         connection.downloadSpeed = Math.max(0, sample.download)
         connection.uploadSpeed = Math.max(0, sample.upload)
-      } else if (previous) {
+      } else if (previous && !payload.resetSpeed) {
         connection.downloadSpeed = Math.max(
           0,
           accessor.download(connection) - accessor.download(previous),

@@ -170,6 +170,7 @@ export const createClashWebSocket = <T>(
   url: string,
   searchParams?: Record<string, string>,
   onSnapshot?: (sample: T, first: boolean) => void,
+  disconnectedSample?: () => T | undefined,
 ) => {
   const backend = activeBackend.value!
   const base = getUrlFromBackend(backend).replace(/^http/, 'ws').replace(/\/+$/, '')
@@ -229,6 +230,7 @@ export const createClashWebSocket = <T>(
       if (stopped || socket !== ws) return
       publishSnapshot.cancel()
       socket = undefined
+      if (!first && disconnectedSample) data.value = disconnectedSample()
       retry = setTimeout(connect, delay)
       delay = Math.min(delay * 2, 15000)
     }

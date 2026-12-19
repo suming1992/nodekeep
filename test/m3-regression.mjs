@@ -8,6 +8,7 @@
  *   node test/m3-regression.mjs --dist     # 01 构建 dist 后对构建产物运行
  *   node test/m3-regression.mjs --mock-only # 只自检本地模拟服务协议（无需浏览器）
  *   node test/m3-regression.mjs --native-failures # 单独运行未确认测速及致命流回归
+ *   node test/m3-regression.mjs --stream-speeds # 单独运行流速率生命周期回归
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
  * 页面脚本层与 Chrome DNS 层双重拦截外部网络及 127.0.0.1:9090 默认端口，
@@ -57,6 +58,7 @@ const { values } = parseArgs({
     headful: { type: 'boolean', default: false },
     'mock-only': { type: 'boolean', default: false },
     'native-failures': { type: 'boolean', default: false },
+    'stream-speeds': { type: 'boolean', default: false },
   },
 })
 
@@ -1145,7 +1147,7 @@ const connectionRows = (page, host) =>
     .filter(row => row.innerText.includes(${JSON.stringify(host)}))
     .map(row => row.innerText))`)
 
-const waitConnectionSpeed = async (page, host, speed) =>
+const waitConnectionSpeed = async (page, host, speed, timeout = 4000) =>
   (await waitFor(
     () =>
       page.evaluate(`(() => {
@@ -1154,11 +1156,276 @@ const waitConnectionSpeed = async (page, host, speed) =>
       return [...(row?.cells ?? [])].find(cell => cell.textContent.trim().endsWith('/s'))
         ?.textContent.trim() === ${JSON.stringify(speed)}
     })()`),
-    { timeout: 4000 },
+    { timeout },
   )) !== null
 
 const selectConnectionTab = (page, tab) =>
   page.evaluate(`document.querySelector('[data-value="${tab}"]').click()`)
+
+const streamBackend = (uuid, mock, type) => ({
+  uuid,
+  type,
+  protocol: 'http',
+  host: '127.0.0.1',
+  port: String(mock.port),
+  secondaryPath: '',
+  password: type === 'clash' ? 'clash-secret' : 'test-secret',
+  label: uuid,
+})
+
+const openStreamSpeedPage = ({ appUrl, browser }, backends) =>
+  openAppPage({
+    appUrl,
+    browser,
+    hash: '#/connections',
+    seedEntries: {
+      'setup/api-list': JSON.stringify(backends),
+      'setup/active-uuid': backends[0].uuid,
+      'config/auto-ip-check': 'false',
+      'config/check-upgrade-core': 'false',
+      'config/connection-display-style': 'table',
+      'config/two-columns': 'false',
+    },
+  })
+
+const finishMockStream = (mock, method, code) => {
+  const sub = [...mock.state.subscriptions.values()].find(
+    (item) => item.method === method && item.open,
+  )
+  assert.equal(sub?.transport, 'websocket')
+  sub.sendFrame(encodeTrailerFrame(code, ''))
+}
+
+const runNativeStreamSpeeds = async (target) => {
+  section('原生连接与概览速率的流生命周期')
+  for (const code of [7, 12, 16]) {
+    const mock = await createSingboxMockServer({ authToken: 'test-secret' })
+    let replacement
+    let page
+    try {
+      const backends = [streamBackend('Stream A', mock, 'singbox')]
+      if (code === 7) {
+        replacement = await createSingboxMockServer({ authToken: 'test-secret' })
+        replacement.state.connections[0].domain = 'native-stream-b.example'
+        backends.push(streamBackend('Stream B', replacement, 'singbox'))
+      }
+      page = await openStreamSpeedPage(target, backends)
+      assert.equal(await waitForNativeSubscriptions(mock), true)
+      assert.notEqual(await waitForBodyIncludes(page, 'example.com'), null)
+      mock.pushConnectionDelta('conn-1', { downlinkDelta: 51200, uplinkDelta: 12800 })
+      mock.pushStatus({ downlink: 61200, uplink: 16000, trafficAvailable: true })
+      assert.equal(await waitConnectionSpeed(page, 'example.com', '51.2 kB/s'), true)
+      await sleep(400)
+      check(
+        `状态 ${code} 对照：健康静默保留连接和分组速率`,
+        mock.activeSubscriptions('SubscribeConnections') === 1 &&
+          (await waitConnectionSpeed(page, 'example.com', '51.2 kB/s')) &&
+          (await checkProxyGroupSpeed(page, 'Proxy', '51.2 kB/s')),
+      )
+
+      if (code === 7) {
+        await toggleConnectionsPause(page)
+        finishMockStream(mock, 'SubscribeConnections', 0)
+        assert.notEqual(
+          await waitForActiveSubscriptions(mock, 'SubscribeConnections', 0, 750),
+          null,
+        )
+        const frozen = await waitConnectionSpeed(page, 'example.com', '51.2 kB/s', 300)
+        await toggleConnectionsPause(page)
+        const cleared = await waitConnectionSpeed(page, 'example.com', '0 B/s', 650)
+        check('正常结束后暂停仍冻结，恢复显示零速率并保留连接行', frozen && cleared)
+        await navigate(page, '#/overview')
+        check('连接流关闭时概览继续使用健康状态流', await waitForSpeeds(page, '16', '61.2'))
+        assert.notEqual(
+          await waitForActiveSubscriptions(mock, 'SubscribeConnections', 1, 6000),
+          null,
+        )
+        await navigate(page, '#/connections')
+        check('原生重连首包保留正常零速率', await waitConnectionSpeed(page, 'example.com', '0 B/s'))
+        mock.pushConnectionDelta('conn-1', { downlinkDelta: 51200 })
+        assert.equal(await waitConnectionSpeed(page, 'example.com', '51.2 kB/s'), true)
+      }
+
+      const connectionAttempts = mock.subscriptionTotal('SubscribeConnections')
+      const statusAttempts = mock.subscriptionTotal('SubscribeStatus')
+      finishMockStream(mock, 'SubscribeStatus', code)
+      await navigate(page, '#/overview')
+      check(`致命状态 ${code} 归零概览上下行`, await waitForSpeeds(page, '0', '0'))
+      await navigate(page, '#/connections')
+      check(
+        `致命状态 ${code} 的状态流关闭不覆盖健康连接速率`,
+        await waitConnectionSpeed(page, 'example.com', '51.2 kB/s'),
+      )
+      finishMockStream(mock, 'SubscribeConnections', code)
+      check(
+        `致命状态 ${code} 归零连接和分组速率并保留连接行`,
+        (await waitConnectionSpeed(page, 'example.com', '0 B/s')) &&
+          (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')),
+      )
+      await sleep(1100)
+      check(
+        `致命状态 ${code} 后两路流停止重连`,
+        mock.activeSubscriptions('SubscribeConnections') === 0 &&
+          mock.activeSubscriptions('SubscribeStatus') === 0 &&
+          mock.subscriptionTotal('SubscribeConnections') === connectionAttempts &&
+          mock.subscriptionTotal('SubscribeStatus') === statusAttempts,
+      )
+      if (replacement) {
+        await navigate(page, '#/proxies')
+        await switchBackendViaUi(page, 'Stream A', 'Stream B')
+        assert.equal(await waitForNativeSubscriptions(replacement), true)
+        await navigate(page, '#/connections')
+        const host = 'native-stream-b.example'
+        assert.notEqual(await waitForBodyIncludes(page, host), null)
+        replacement.pushConnectionDelta('conn-1', { downlinkDelta: 40000 })
+        check('原生切换后新连接速率独立更新', await waitConnectionSpeed(page, host, '40 kB/s'))
+        await navigate(page, '#/overview')
+        replacement.pushStatus({ downlink: 61200, uplink: 16000, trafficAvailable: true })
+        assert.equal(await waitForSpeeds(page, '16', '61.2'), true)
+        await replacement.close()
+        replacement = undefined
+        await sleep(2500)
+        const overviewZero = await waitForSpeeds(page, '0', '0')
+        await navigate(page, '#/connections')
+        check(
+          '原生宕机持续重连期间连接、分组与概览均归零',
+          overviewZero &&
+            (await waitConnectionSpeed(page, host, '0 B/s')) &&
+            (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')),
+        )
+      }
+    } finally {
+      await page?.close()
+      await mock.close()
+      await replacement?.close()
+    }
+  }
+}
+
+const runClashStreamSpeeds = async (target) => {
+  section('Clash 断流、重连首包、切换隔离及宕机')
+  const a = await createClashM3Mock()
+  const b = await createClashM3Mock()
+  let page
+  let bClosed = false
+  try {
+    b.state.connections[0].metadata.host = 'stream-b.example'
+    b.state.connections[0].rulePayload = 'stream-b.example'
+    page = await openStreamSpeedPage(target, [
+      streamBackend('Stream A', a, 'clash'),
+      streamBackend('Stream B', b, 'clash'),
+    ])
+    assert.notEqual(await waitForBodyIncludes(page, 'clash2.example'), null)
+    const [first, second] = a.state.connections
+    const gone = {
+      ...second,
+      id: 'clash-conn-gone',
+      metadata: { ...second.metadata, host: 'gone-stream.example' },
+      rulePayload: 'gone-stream.example',
+    }
+    const update = (download, others = []) =>
+      a.pushConnectionsSnapshot({ connections: [{ ...first, download }, ...others] })
+    const speed = (value, timeout) => waitConnectionSpeed(page, 'clash.example', value, timeout)
+    const historyCounts = () =>
+      page.evaluateJson(`import('/src/store/conn-history.ts').then((history) => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        const rows = history.aggregatedDataMap.value.destination
+        return JSON.stringify(['clash2.example', 'gone-stream.example', 'clash.example']
+          .map(host => rows.find(row => row.key === host)?.count ?? 0))
+      })`)
+    update(first.download + 51200, [gone])
+    assert.equal(await speed('51.2 kB/s'), true)
+    await sleep(400)
+    check(
+      'Clash 健康静默保留连接和分组速率',
+      (await speed('51.2 kB/s')) && (await checkProxyGroupSpeed(page, 'ClashGroup', '51.2 kB/s')),
+    )
+
+    if (SOURCE_MODE) {
+      assert.notEqual(
+        await waitFor(async () => (await historyCounts())[0] === 1, { timeout: 4000 }),
+        null,
+      )
+    }
+    a.state.connections = [{ ...a.state.connections[0], download: first.download + 201200 }]
+    assert.equal(a.dropWs('connections'), 1)
+    check('Clash 连接流退避期保留连接行并归零', await speed('0 B/s', 750))
+    assert.notEqual(await waitFor(() => a.activeWsConnections('connections') === 1), null)
+    check(
+      'Clash 重连首包忽略断线累计并归零分组',
+      (await speed('0 B/s')) && (await checkProxyGroupSpeed(page, 'ClashGroup', '0 B/s')),
+    )
+    await selectConnectionTab(page, 'allConnections')
+    const historyVisible = await waitForBodyIncludes(page, 'gone-stream.example', 4000)
+    const previousRows = await connectionRows(page, 'clash2.example')
+    const goneRows = await connectionRows(page, 'gone-stream.example')
+    check(
+      'Clash 重连首包未新增或重复关闭历史',
+      historyVisible !== null && previousRows.length === 1 && goneRows.length === 1,
+      `prior=${previousRows.length} gone=${goneRows.length}`,
+    )
+    if (SOURCE_MODE) {
+      check(
+        'Clash 聚合历史仅记真实消失连接一次',
+        (await waitFor(async () => (await historyCounts()).join(',') === '1,1,0', {
+          timeout: 4000,
+        })) !== null,
+      )
+    }
+    await selectConnectionTab(page, 'activeConnections')
+    update(first.download + 201200 + 8888)
+    check('Clash 后续快照从首包基准正常差分', await speed('8.89 kB/s'))
+
+    await navigate(page, '#/overview')
+    a.pushTraffic({ down: 61200, up: 16000 })
+    assert.equal(await waitForSpeeds(page, '16', '61.2'), true)
+    assert.equal(a.dropWs('traffic'), 1)
+    check('Clash 流量流独立归零概览上下行', await waitForSpeeds(page, '0', '0'))
+    assert.notEqual(await waitFor(() => a.activeWsConnections('traffic') === 1), null)
+    a.pushTraffic({ down: 32000, up: 8000 })
+    check('Clash 流量流重连后恢复概览上下行', await waitForSpeeds(page, '8', '32'))
+    await navigate(page, '#/connections')
+    check('Clash 流量流关闭和恢复不覆盖健康连接速率', await speed('8.89 kB/s'))
+    await navigate(page, '#/proxies')
+    assert.equal(a.dropWs('connections'), 1)
+    await switchBackendViaUi(page, 'Stream A', 'Stream B')
+    await navigate(page, '#/connections')
+    assert.notEqual(await waitForBodyIncludes(page, 'stream-b.example'), null)
+    const oldConnectionAttempts = () =>
+      a.state.wsConnections.filter((socket) => socket.type === 'connections').length
+    const before = oldConnectionAttempts()
+    const [next] = b.state.connections
+    b.pushConnectionsSnapshot({ connections: [{ ...next, download: next.download + 40000 }] })
+    assert.equal(await waitConnectionSpeed(page, 'stream-b.example', '40 kB/s'), true)
+    await sleep(1100)
+    check(
+      'Clash 后端切换取消旧流重试且不覆盖新速率',
+      a.activeWsConnections('connections') === 0 &&
+        oldConnectionAttempts() === before &&
+        (await waitConnectionSpeed(page, 'stream-b.example', '40 kB/s')) &&
+        !(await bodyIncludes(page, 'clash.example')),
+      `old=${a.activeWsConnections('connections')} attempts=${before}->${oldConnectionAttempts()}`,
+    )
+    await navigate(page, '#/overview')
+    b.pushTraffic({ down: 61200, up: 16000 })
+    assert.equal(await waitForSpeeds(page, '16', '61.2'), true)
+    await b.close()
+    bClosed = true
+    await sleep(2500)
+    const overviewZero = await waitForSpeeds(page, '0', '0')
+    await navigate(page, '#/connections')
+    check(
+      'Clash 宕机持续重连期间连接、分组与概览均归零',
+      overviewZero &&
+        (await waitConnectionSpeed(page, 'stream-b.example', '0 B/s')) &&
+        (await checkProxyGroupSpeed(page, 'ClashGroup', '0 B/s')),
+    )
+  } finally {
+    await page?.close()
+    await a.close()
+    if (!bClosed) await b.close()
+  }
+}
 
 const checkNativeClosedLimit = async (page, mock) => {
   const fixture = Array.from({ length: 502 }, (_, index) => {
@@ -3699,7 +3966,9 @@ const runDaeUdpIdleScenario = async ({ appUrl, browser }) => {
 }
 
 // ---------- 主流程 ----------
-if (MOCK_ONLY && values['native-failures']) throw new Error('--native-failures 需要浏览器')
+if (MOCK_ONLY && (values['native-failures'] || values['stream-speeds'])) {
+  throw new Error('--native-failures 和 --stream-speeds 需要浏览器')
+}
 if (MOCK_ONLY) {
   console.log('M3 回归来源: 模拟服务自检（--mock-only，不启动浏览器）')
   await runM3MockProtocolSelfCheck()
@@ -3725,8 +3994,13 @@ if (MOCK_ONLY) {
     )
     if (values['native-failures']) {
       await runNativeFailures({ appUrl: app.url, browser })
+    } else if (values['stream-speeds']) {
+      await runNativeStreamSpeeds({ appUrl: app.url, browser })
+      await runClashStreamSpeeds({ appUrl: app.url, browser })
     } else {
       await runM3MockProtocolSelfCheck()
+      await runNativeStreamSpeeds({ appUrl: app.url, browser })
+      await runClashStreamSpeeds({ appUrl: app.url, browser })
       await runDaeUdpIdleScenario({ appUrl: app.url, browser })
       await runUdpIdleScenario({ appUrl: app.url, browser })
       await runNativeM3Scenario({ appUrl: app.url, browser })

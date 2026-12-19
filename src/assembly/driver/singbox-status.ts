@@ -5,7 +5,7 @@ import { shallowRef } from 'vue'
 import { captureSingboxSession, STATUS_INTERVAL, trackResource } from './singbox-session'
 import type { MemorySample, Stream, TrafficSample } from './types'
 
-type StatusListener = (status: Status) => void
+type StatusListener = (status: Status | null) => void
 
 type SharedStatus = {
   session: BackendSession
@@ -61,6 +61,12 @@ const acquireShared = (): SharedStatus | null => {
       state.latest = status
       state.listeners.forEach((listener) => listener(status))
     },
+    undefined,
+    () => {
+      if (state.closed || !isSessionActive(state.session)) return
+      state.latest = null
+      state.listeners.forEach((listener) => listener(null))
+    },
   )
   state.untrack = trackResource(current.session, () => closeShared(state))
   shared = state
@@ -68,14 +74,21 @@ const acquireShared = (): SharedStatus | null => {
   return state
 }
 
-const subscribeStatus = <T>(map: (status: Status) => T): Stream<T> => {
+const subscribeStatus = <T>(
+  map: (status: Status) => T,
+  onDisconnect?: (last: T) => T,
+): Stream<T> => {
   const data = shallowRef<T | undefined>()
   const state = acquireShared()
 
   if (!state) return { data, close: () => {} }
 
   const listener: StatusListener = (status) => {
-    data.value = map(status)
+    if (status) {
+      data.value = map(status)
+    } else if (data.value && onDisconnect) {
+      data.value = onDisconnect(data.value)
+    }
   }
 
   state.listeners.add(listener)
@@ -91,13 +104,16 @@ const subscribeStatus = <T>(map: (status: Status) => T): Stream<T> => {
 }
 
 export const subscribeSingboxTraffic = () =>
-  subscribeStatus<TrafficSample>((status) => ({
-    down: Number(status.downlink),
-    up: Number(status.uplink),
-    downTotal: Number(status.downlinkTotal),
-    upTotal: Number(status.uplinkTotal),
-    available: status.trafficAvailable,
-  }))
+  subscribeStatus<TrafficSample>(
+    (status) => ({
+      down: Number(status.downlink),
+      up: Number(status.uplink),
+      downTotal: Number(status.downlinkTotal),
+      upTotal: Number(status.uplinkTotal),
+      available: status.trafficAvailable,
+    }),
+    (last) => ({ down: 0, up: 0, available: last.available }),
+  )
 
 export const subscribeSingboxMemory = () =>
   subscribeStatus<MemorySample>((status) => ({ inuse: Number(status.memory) }))

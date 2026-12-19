@@ -126,6 +126,7 @@ export const subscribeServerStream = <Req extends DescMessage, Res extends DescM
   request: MessageInitShape<Req>,
   onMessage: (msg: MessageShape<Res>, info: StreamMessageInfo) => void,
   onError?: (error: unknown, fatal: boolean) => void,
+  onDisconnect?: () => void,
 ): StreamHandle => {
   let controller: AbortController | null = null
   let closed = false
@@ -141,6 +142,7 @@ export const subscribeServerStream = <Req extends DescMessage, Res extends DescM
 
       const reconnected = connections > 1
       let first = true
+      let fatal = false
 
       try {
         for await (const msg of serverStream(backend, method, request, controller.signal)) {
@@ -152,15 +154,16 @@ export const subscribeServerStream = <Req extends DescMessage, Res extends DescM
       } catch (error) {
         if (closed) return
 
-        const fatal = isFatalStreamError(error)
+        fatal = isFatalStreamError(error)
 
         onError?.(error, fatal)
-        if (fatal) {
-          closed = true
-          return
-        }
       }
       if (closed) return
+      if (!first) onDisconnect?.()
+      if (fatal) {
+        closed = true
+        return
+      }
 
       const delay = Math.min(1000 * 2 ** attempt, MAX_RECONNECT_DELAY)
 
