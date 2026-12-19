@@ -10,6 +10,7 @@
  *   node test/m3-regression.mjs --native-failures # 单独运行未确认测速及致命流回归
  *   node test/m3-regression.mjs --stream-speeds # 单独运行流速率生命周期回归
  *   node test/m3-regression.mjs --singbox-only # Beta 原生 gRPC-Web、分组速率与 WASM 执行
+ *   NODEKEEP_STABLE_TEST_DIST=<v3.32.5 dist> node test/m3-regression.mjs --beta-storage-only
  *   node test/m3-regression.mjs --singbox-only --stream-speeds --wasm-load-failure # Beta 降级
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
@@ -25,7 +26,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { createServer as createViteServer } from 'vite'
@@ -62,6 +63,7 @@ const { values } = parseArgs({
     'native-failures': { type: 'boolean', default: false },
     'stream-speeds': { type: 'boolean', default: false },
     'singbox-only': { type: 'boolean', default: false },
+    'beta-storage-only': { type: 'boolean', default: false },
     'wasm-load-failure': { type: 'boolean', default: false },
     'static-subpath': { type: 'boolean', default: false },
   },
@@ -76,6 +78,12 @@ const packageJson = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), '
 const APP_VERSION = packageJson.version
 const MOCK_ONLY = values['mock-only']
 const SOURCE_MODE = !values.dist
+const STABLE_DIST = values['beta-storage-only'] ? process.env.NODEKEEP_STABLE_TEST_DIST : undefined
+const BETA_STORAGE_IMPORT = {
+  'config/connection-display-style': 'card',
+  'config/proxy-folders': JSON.stringify({ folders: [], activeId: '__all__', seeded: true }),
+  'setup/api-list': '[]',
+}
 
 const results = []
 const check = (name, ok, detail = '') => {
@@ -322,13 +330,30 @@ const isAllowedFakeUpdateRequest = (external) =>
 const startSourceApp = async () => {
   const port = await findFreePort()
   const cacheDir = await mkdtemp(join(tmpdir(), 'zashboard-m3-vite-'))
+  const stable = STABLE_DIST ? await serveDirectory(resolve(STABLE_DIST)) : undefined
   const server = await createViteServer({
     configFile: false,
     root: REPO_ROOT,
     cacheDir,
     logLevel: 'error',
     clearScreen: false,
-    plugins: [vue(), vueJsx()],
+    plugins: [
+      vue(),
+      vueJsx(),
+      {
+        name: 'm3-storage-fixtures',
+        configureServer({ middlewares }) {
+          middlewares.use('/__m3_storage_seed', (_req, res) => {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8')
+            res.end('<!doctype html><title>M3 storage fixture</title>')
+          })
+          middlewares.use('/__m3_storage_import', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            res.end(JSON.stringify(BETA_STORAGE_IMPORT))
+          })
+        },
+      },
+    ],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('../src', import.meta.url)),
@@ -345,6 +370,14 @@ const startSourceApp = async () => {
       strictPort: true,
       hmr: false,
       watch: null,
+      proxy: stable
+        ? {
+            '/__m3_stable/': {
+              target: stable.url,
+              rewrite: (path) => path.replace('/__m3_stable', ''),
+            },
+          }
+        : undefined,
     },
     optimizeDeps: {
       entries: ['index.html'],
@@ -357,6 +390,7 @@ const startSourceApp = async () => {
     url: `http://127.0.0.1:${port}`,
     close: async () => {
       await server.close()
+      await stable?.close()
       await rm(cacheDir, { recursive: true, force: true }).catch(() => {})
     },
   }
@@ -1311,21 +1345,34 @@ const checkBetaStorageLifecycle = async ({ appUrl, browser }) => {
   const mock = await createSingboxMockServer({ authToken: 'test-secret' })
   const native = streamBackend('Native', mock, 'singbox')
   const seed = {
-    'setup/api-list': JSON.stringify([streamBackend('Legacy', mock, 'clash'), native], null, 2),
+    'setup/api-list': JSON.stringify([streamBackend('Legacy', mock, 'clash'), native]),
     'setup/active-uuid': native.uuid,
-    'config/use-connecticon-card': 'false',
+    'config/overview-card-order': OVERVIEW_CARD_ORDER_SEED,
+    'config/connection-display-style': 'table',
+    'config/proxy-folders': JSON.stringify({
+      folders: [
+        { id: 'stable-folder', name: '正式版目录', order: 0, rules: [], manualIncludes: [] },
+      ],
+      activeId: '__all__',
+      seeded: true,
+    }),
     'config/source-ip-label-list': JSON.stringify([
       { id: 'ip', label: 'Stable', key: '127.0.0.1', scope: [native.uuid] },
     ]),
+    'cache/m3-stable': '保留\r\nStable cache',
+    'm3-unprefixed': 'Opaque value  ',
   }
-  const readStable = (page) =>
-    page.evaluateJson(`JSON.stringify(Object.entries(localStorage)
-    .filter(([key]) => key.startsWith('config/') || key.startsWith('setup/')))`)
-  const mounted = (page) =>
+  const readStorage = (page) =>
+    page.evaluateJson(`JSON.stringify(Object.keys(localStorage).sort()
+      .map(key => [key, localStorage.getItem(key)]))`)
+  const betaValue = (key) =>
+    page.evaluate(`localStorage.getItem(${JSON.stringify('nodekeep-beta/' + key)})`)
+  const mounted = (page, beforeReload = 0) =>
     waitFor(
       async () => {
         try {
-          return await page.evaluate('!!document.querySelector("#app")?.children.length')
+          return await page.evaluate(`performance.timeOrigin > ${beforeReload}
+            && !!document.querySelector('#app')?.children.length`)
         } catch {
           return false
         }
@@ -1334,11 +1381,54 @@ const checkBetaStorageLifecycle = async ({ appUrl, browser }) => {
     )
   let page
   try {
-    page = await openAppPage({ appUrl, browser, hash: '#/proxies', seedEntries: seed })
+    page = await browser.newPage()
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
+    const seedScript = await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: seedSource(new URL(appUrl).origin, seed),
+    })
+    await page.goto(`${appUrl}/__m3_storage_seed`)
+    assert.notEqual(
+      await waitFor(() => page.evaluate(`document.title === 'M3 storage fixture'`), {
+        timeout: 5000,
+      }),
+      null,
+    )
+    const stable = await readStorage(page)
+    assert.deepEqual(Object.fromEntries(stable), seed)
+    await page.call('Page.removeScriptToEvaluateOnNewDocument', {
+      identifier: seedScript.identifier,
+    })
+    const assertStable = async () =>
+      assert.deepEqual(
+        (await readStorage(page)).filter(([key]) => !key.startsWith('nodekeep-beta/')),
+        stable,
+      )
+
+    await page.goto(`${appUrl}/#/proxies`)
     assert.equal(await waitForNativeSubscriptions(mock), true)
-    const stable = await readStable(page)
-    for (const [key, value] of Object.entries(seed))
-      assert.equal(Object.fromEntries(stable)[key], value)
+    assert.notEqual(await mounted(page), null)
+    await assertStable()
+    check('Beta 挂载前获取正式版完整 localStorage 基线，首次挂载后逐字节一致', true)
+
+    const folderId = await page.evaluate(`import('/src/store/proxy-folders.ts').then((store) =>
+      store.createFolder('Beta folder').id)`)
+    const folderIds = async () =>
+      JSON.parse(await betaValue('config/proxy-folders'))?.folders.map(({ id }) => id)
+    assert.notEqual(
+      await waitFor(async () => (await folderIds())?.includes(folderId), { timeout: 5000 }),
+      null,
+    )
+    assert.deepEqual(await folderIds(), ['stable-folder', folderId])
+    await assertStable()
+    await page.evaluate(`import('/src/store/proxy-folders.ts').then((store) =>
+      store.removeFolder(${JSON.stringify(folderId)}))`)
+    assert.notEqual(
+      await waitFor(async () => (await folderIds())?.length === 1, { timeout: 5000 }),
+      null,
+    )
+    assert.deepEqual(await folderIds(), ['stable-folder'])
+    await assertStable()
+    check('Beta 文件夹真实新增、删除仅写 Beta 存储', true)
     await page.evaluate(`import('/src/store/setup.ts').then((store) => {
       const { uuid, ...native } = ${JSON.stringify(native)};
       const id = store.addBackend({ ...native, label: 'Beta add' });
@@ -1349,38 +1439,67 @@ const checkBetaStorageLifecycle = async ({ appUrl, browser }) => {
       page.evaluate(`JSON.parse(localStorage.getItem('nodekeep-beta/setup/api-list'))
       ?.map(item => item.label).join(',') === 'Beta edited'`)
     assert.notEqual(await waitFor(betaEdited, { timeout: 5000 }), null)
-    assert.deepEqual(await readStable(page), stable)
+    const backends = await betaValue('setup/api-list')
+    const active = await betaValue('setup/active-uuid')
+    assert.ok(active)
+    await assertStable()
     await page.close()
     page = await browser.newPage()
     await page.call('Page.addScriptToEvaluateOnNewDocument', { source: networkGuardSource() })
     await page.goto(`${appUrl}/#/proxies`)
     assert.notEqual(await mounted(page), null)
     assert.equal(await betaEdited(), true)
-    assert.deepEqual(await readStable(page), stable)
+    await assertStable()
+    const beforeRefresh = await page.evaluate('performance.timeOrigin')
     await page.reload()
-    assert.notEqual(await mounted(page), null)
+    assert.notEqual(await mounted(page, beforeRefresh), null)
     assert.equal(await betaEdited(), true)
-    assert.deepEqual(await readStable(page), stable)
+    await assertStable()
+
+    const beforeImport = await page.evaluate('performance.timeOrigin')
+    await page.evaluate(`import('/src/helper/auto-import-settings.ts').then((settings) => {
+      settings.importSettingsUrl.value = '/__m3_storage_import';
+      setTimeout(() => settings.importSettingsFromUrl({ force: true, confirm: false }), 0);
+    })`)
+    assert.notEqual(await mounted(page, beforeImport), null)
+    assert.equal(await betaValue('config/connection-display-style'), 'card')
+    assert.deepEqual(await folderIds(), [])
+    assert.equal(await betaValue('setup/api-list'), backends)
+    const importHash = await betaValue('cache/auto-import-settings-hash')
+    assert.ok(importHash)
+    await assertStable()
+    check('Beta URL 配置导入执行并重载，正式版键值与 Beta 后端保留', true)
+
+    const beforeReset = await page.evaluate('performance.timeOrigin')
     await page.evaluate(`import('/src/helper/utils.ts').then(({ resetSettings }) => {
       setTimeout(resetSettings, 0);
     })`)
-    assert.notEqual(
-      await waitFor(
-        async () => {
-          try {
-            return await page.evaluate(`localStorage.getItem('nodekeep-beta/reset') === '1'
-          && localStorage.getItem('nodekeep-beta/setup/api-list') === null
-          && location.hash.startsWith('#/setup')`)
-          } catch {
-            return false
-          }
-        },
-        { timeout: 10000 },
-      ),
-      null,
-    )
-    assert.deepEqual(await readStable(page), stable)
-    check('Beta 新增、编辑、删除、关页、刷新与重置均保留正式版 key/value 序列', true)
+    assert.notEqual(await mounted(page, beforeReset), null)
+    assert.equal(await betaValue('reset'), '1')
+    assert.equal(await betaValue('config/connection-display-style'), null)
+    assert.equal(await betaValue('config/import-settings-url'), null)
+    assert.equal((await folderIds())?.includes('stable-folder') ?? false, false)
+    assert.equal(await betaValue('setup/api-list'), backends)
+    assert.equal(await betaValue('setup/active-uuid'), active)
+    assert.equal(await betaValue('cache/auto-import-settings-hash'), importHash)
+    await assertStable()
+    check('Beta 面板重置清除导入设置，保留 Beta 后端列表、活动后端及正式版全部键值', true)
+
+    if (STABLE_DIST) {
+      await page.goto(`${appUrl}/__m3_stable/#/settings?section=generalSettings`)
+      assert.notEqual(await mounted(page), null, '同源正式产物未挂载')
+      assert.notEqual(
+        await waitForBodyIncludes(page, '3.32.5', 5000),
+        null,
+        await page.evaluate(
+          `location.href + '\\n' + (document.body?.innerText || '').slice(0, 500)`,
+        ),
+      )
+      assert.equal(await page.evaluate('location.origin'), new URL(appUrl).origin)
+      await assertStable()
+      assert.equal(await betaValue('setup/api-list'), backends)
+      check('同源回退至 v3.32.5 正式产物，正式版全部键值逐字节一致', true)
+    }
   } finally {
     await page?.close()
     await mock.close()
@@ -4168,6 +4287,12 @@ const runDaeUdpIdleScenario = async ({ appUrl, browser }) => {
 }
 
 // ---------- 主流程 ----------
+if (
+  values['beta-storage-only'] &&
+  (!SOURCE_MODE || MOCK_ONLY || !STABLE_DIST || !existsSync(join(STABLE_DIST, 'index.html')))
+) {
+  throw new Error('--beta-storage-only 需要源码模式及 NODEKEEP_STABLE_TEST_DIST 指向 v3.32.5 dist')
+}
 if (MOCK_ONLY && (values['native-failures'] || values['stream-speeds'])) {
   throw new Error('--native-failures 和 --stream-speeds 需要浏览器')
 }
@@ -4194,7 +4319,9 @@ if (MOCK_ONLY) {
     console.log(
       `M3 回归来源: ${SOURCE_MODE ? '真实源码 (Vite dev)' : 'dist 构建产物'}，视口: ${values.mobile ? '390×844' : '1440×980'}`,
     )
-    if (values['singbox-only']) {
+    if (values['beta-storage-only']) {
+      await checkBetaStorageLifecycle({ appUrl: app.url, browser })
+    } else if (values['singbox-only']) {
       const target = { appUrl: app.url, browser }
       await checkLegacyBackendsInBeta(target)
       if (SOURCE_MODE) await checkBetaStorageLifecycle(target)

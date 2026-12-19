@@ -31,7 +31,7 @@ export const resetBetaSettings = (isSettingKey: (key: string) => boolean) => {
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(prefix)) continue
     const logicalKey = key.slice(prefix.length)
-    if (isSettingKey(logicalKey) || logicalKey.startsWith('setup/')) {
+    if (isSettingKey(logicalKey)) {
       localStorage.removeItem(key)
     }
   }
