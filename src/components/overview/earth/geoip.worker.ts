@@ -313,7 +313,6 @@ const localizedName = (names: unknown, locale: string) => {
   const language = locale.toLowerCase()
 
   if (language.startsWith('zh')) return values['zh-CN'] ?? values.zh ?? values.en ?? ''
-  if (language.startsWith('ru')) return values.ru ?? values.en ?? ''
   return values[locale] ?? values[language.split('-')[0]] ?? values.en ?? ''
 }
 

@@ -180,7 +180,7 @@ const en = {
   diagnosisBadEndpoint: 'the address is reachable but is not this API, or the path is wrong.',
   diagnosisOffline: 'The browser is offline; check your network connection.',
   diagnosisCorsBlocked:
-    'The backend is reachable, but the browser blocked the response: the backend does not allow this origin (CORS). Set external-controller-cors in the core config.',
+    'The backend is reachable, but the browser blocked the response: the backend does not allow this origin (CORS). Add the dashboard origin (scheme, host and port) to access_control_allow_origin in the sing-box api service config.',
   diagnosisMixedContent:
     'The browser blocked the request: an HTTPS page cannot access an HTTP backend. Open the dashboard over HTTP, or serve the API over HTTPS.',
   diagnosisMixedContentOrUnreachable:

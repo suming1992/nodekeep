@@ -6,10 +6,7 @@ import { v4 as uuid } from 'uuid'
 import { computed, ref } from 'vue'
 import { sourceIPLabelList } from './settings'
 
-type StoredBackend = Omit<Backend, 'type'> & {
-  type?: string
-  singboxChannel?: { protocol?: string; host?: string; port?: string; secret?: string }
-}
+type StoredBackend = Omit<Backend, 'type'> & { type?: string }
 
 const hasDriver = (item: { type?: string } | null): item is Backend => item?.type === 'singbox'
 const stableBackends = (() => {

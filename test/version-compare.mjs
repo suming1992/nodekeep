@@ -411,7 +411,7 @@ for (const [local, tag, auto, expectAvailable, expectUpgrade] of [
 }
 
 // 内核下载目标不可确认 → 即使有新版本且开启旧自动升级偏好也绝不调用 upgradeUI
-section = 'Mihomo·旧自动偏好开启也不升级'
+section = '旧自动升级偏好开启也不升级'
 for (const [tag, newer] of TAGS) {
   for (const auto of [true, false]) {
     const name = `checkUIUpdate(blocked) tag=${show(tag)} auto=${auto}`

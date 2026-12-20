@@ -1,8 +1,6 @@
 import { language } from '@/store/settings'
 import dayjs from 'dayjs'
-import 'dayjs/locale/ru'
 import 'dayjs/locale/zh-cn'
-import 'dayjs/locale/zh-tw'
 import duration from 'dayjs/plugin/duration'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import updateLocale from 'dayjs/plugin/updateLocale'

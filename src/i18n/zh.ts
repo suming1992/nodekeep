@@ -181,7 +181,7 @@ const zh: LANG_MESSAGE = {
   diagnosisBadEndpoint: '地址能连上，但对面不是这个 API，或者路径写错了',
   diagnosisOffline: '浏览器当前处于离线状态，请检查网络连接',
   diagnosisCorsBlocked:
-    '后端能连上，但浏览器按同源策略拦下了响应：后端没有放行当前来源（CORS）。请在内核配置里设置 external-controller-cors',
+    '后端能连上，但浏览器按同源策略拦下了响应：后端没有放行当前来源（CORS）。请在 sing-box api 服务配置的 access_control_allow_origin 中加入当前页面来源',
   diagnosisMixedContent:
     '浏览器拦下了这次请求：HTTPS 页面不能访问 HTTP 后端。请用 HTTP 打开面板，或者给 API 配上 HTTPS',
   diagnosisMixedContentOrUnreachable:

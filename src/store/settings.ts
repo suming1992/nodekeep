@@ -28,6 +28,7 @@ import {
   type THEME,
 } from '@/constant'
 import { betaStorage } from '@/helper/beta-storage'
+import { resolveLanguage } from '@/helper/language'
 import { getMinCardWidth, isMiddleScreen, isPreferredDark } from '@/helper/utils'
 import type { SourceIPLabel } from '@/types'
 import { computed } from 'vue'
@@ -151,11 +152,17 @@ if (migratedDarkTheme !== darkTheme.value) {
   darkTheme.value = migratedDarkTheme
 }
 
+// 读取时归一：旧值或浏览器语言为繁体中文回退简体中文，俄语及未知值回退英文；只读归一，不回写存储。
 export const language = useStorage<LANG>(
   'config/language',
-  Object.values(LANG).includes(navigator.language as LANG)
-    ? (navigator.language as LANG)
-    : LANG.EN_US,
+  resolveLanguage(navigator.language) as LANG,
+  undefined,
+  {
+    serializer: {
+      read: (value) => resolveLanguage(value) as LANG,
+      write: (value) => value,
+    },
+  },
 )
 export const isSidebarCollapsedConfig = useStorage('config/is-sidebar-collapsed', true)
 export const isSidebarCollapsed = computed({

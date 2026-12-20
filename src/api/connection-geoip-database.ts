@@ -93,7 +93,7 @@ const localizedName = (names?: { en: string; 'zh-CN'?: string }): string => {
     return ''
   }
 
-  const preferChinese = language.value === LANG.ZH_CN || language.value === LANG.ZH_TW
+  const preferChinese = language.value === LANG.ZH_CN
 
   return preferChinese ? (names['zh-CN'] ?? names.en) : names.en
 }
