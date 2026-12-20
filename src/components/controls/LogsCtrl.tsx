@@ -12,6 +12,7 @@ import { backendSessionSeq, isBackendSwitching } from '@/composables/use-backend
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { useTooltip } from '@/composables/use-tooltip'
 import { LIST_DISPLAY_STYLE, LOG_LEVEL, SEARCH_HISTORY_LIMIT } from '@/constant'
+import { formatLogsForExport, summarizeLogFilterOptions } from '@/helper/log-wasm-bridge'
 import { logFilter, logFilterEnabled, logFilterRegex, logTypeFilter } from '@/store/logs'
 import { logDisplayStyle, logRetentionLimit, logSearchHistory } from '@/store/settings'
 import {
@@ -60,51 +61,14 @@ export default defineComponent({
       initLogs()
     }
 
-    const logFilterOptions = computed(() => {
-      const types: string[] = []
-      const levels: string[] = []
-
-      for (const log of logs.value) {
-        const index = log.payload.indexOf(' ')
-        const type = index === -1 ? log.payload : log.payload.slice(0, index)
-
-        if (type && !types.includes(type)) {
-          types.push(type)
-        }
-
-        if (log.type && !levels.includes(log.type)) {
-          levels.push(log.type)
-        }
-      }
-
-      return {
-        levels: levels.sort((a, b) => {
-          const aIdx = logLevelOrder.indexOf(a)
-          const bIdx = logLevelOrder.indexOf(b)
-          return (aIdx === -1 ? 99 : aIdx) - (bIdx === -1 ? 99 : bIdx)
-        }),
-        types: types.sort(),
-      }
-    })
+    // 类型提取、去重与统计走 WASM（不可用时回退原 TS），沿用首空格切分、类型字典序与级别顺序
+    const logFilterOptions = computed(() => summarizeLogFilterOptions(logs.value, logLevelOrder))
 
     const downloadAllLogs = () => {
-      const blob = new Blob(
-        [
-          logs.value
-            .map((log) =>
-              [
-                log.seq.toString().padEnd(5, ' '),
-                log.time,
-                log.type.padEnd(7, ' '),
-                log.payload,
-              ].join('\t'),
-            )
-            .join('\n'),
-        ],
-        {
-          type: 'text/plain',
-        },
-      )
+      // 全量、原顺序导出；WASM 格式化不可用时回退原 TS，格式逐字节一致
+      const blob = new Blob([formatLogsForExport(logs.value)], {
+        type: 'text/plain',
+      })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url

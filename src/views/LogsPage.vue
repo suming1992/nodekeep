@@ -35,6 +35,7 @@ import { provideLogCardRenderer } from '@/components/logs/log-card-renderer'
 import LogsTable from '@/components/logs/LogsTable.vue'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { LIST_DISPLAY_STYLE } from '@/constant'
+import { filterLogsByType } from '@/helper/log-wasm-bridge'
 import { toSearchRegex } from '@/helper/search'
 import { logFilter, logFilterEnabled, logFilterRegex, logTypeFilter } from '@/store/logs'
 import { logDisplayStyle } from '@/store/settings'
@@ -48,37 +49,20 @@ const { padding } = usePaddingForViews({
   offsetBottom: 0,
 })
 
+// 类型/级别筛选走 WASM 索引（不可用时回退原 TS），正则搜索与隐藏保留在 JS，并合并为一次遍历。
+// 无任何筛选时直接复用 logs 数组，不做拷贝。
 const renderLogs = computed(() => {
-  let renderLogs = logs.value
-  const searchRegex = toSearchRegex(logFilter.value)
+  const typed = filterLogsByType(logs.value, logTypeFilter.value)
+  const searchRegex = logFilter.value ? toSearchRegex(logFilter.value) : null
+  const hideRegex =
+    logFilterEnabled.value && logFilterRegex.value ? toSearchRegex(logFilterRegex.value) : null
 
-  if (logFilter.value || logTypeFilter.value) {
-    renderLogs = logs.value.filter((log) => {
-      if (searchRegex && !searchRegex.testAny([log.payload, log.time, log.type])) {
-        return false
-      }
+  if (!searchRegex && !hideRegex) return typed
 
-      if (
-        logTypeFilter.value &&
-        !(log.payload.includes(logTypeFilter.value) || log.type === logTypeFilter.value)
-      ) {
-        return false
-      }
-
-      return true
-    })
-  }
-
-  if (logFilterEnabled.value && logFilterRegex.value) {
-    const hideRegex = toSearchRegex(logFilterRegex.value)
-
-    if (hideRegex) {
-      renderLogs = renderLogs.filter((log) => {
-        return !hideRegex.testAny([log.payload, log.time, log.type])
-      })
-    }
-  }
-
-  return renderLogs
+  return typed.filter((log) => {
+    const fields = [log.payload, log.time, log.type]
+    if (searchRegex && !searchRegex.testAny(fields)) return false
+    return !hideRegex?.testAny(fields)
+  })
 })
 </script>
