@@ -1,5 +1,4 @@
-- Simplified UI languages to Simplified Chinese and English, with automatic fallback for legacy Traditional Chinese (to Simplified Chinese) and Russian (to English) preferences.
-- Cleaned up unused legacy Mihomo/Clash and DAE leftovers and outdated notices.
+- Log card list rendering now uses Rust/WASM with automatic fallback to the existing Vue renderer.
 
 This pre-release is for testing only. Keep it separate from your stable installation.
 
