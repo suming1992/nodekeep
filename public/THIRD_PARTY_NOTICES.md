@@ -31,8 +31,9 @@ IP geolocation data provided by DB-IP.com.
 
 ## Rust WASM modules
 
-NodeKeep's `rust/proxy-group-aggregation.rs`, `rust/connection-card-sort.rs`, and
-`rust/active-connection-aggregation.rs` are covered by the repository's MIT license.
+NodeKeep's `rust/proxy-group-aggregation.rs`, `rust/connection-card-sort.rs`,
+`rust/active-connection-aggregation.rs`, and `rust/log-card-render.rs` are covered
+by the repository's MIT license.
 The modules are compiled without Cargo, third-party crates, or JS bindings
 packages. Their inputs are the NodeKeep source and the precompiled Rust standard
 library and runtime support shipped for `wasm32-unknown-unknown`. Rust's
@@ -51,6 +52,7 @@ The license texts and LLVM exception are included in the same directory.
 - Proxy group aggregation WASM SHA-256: `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`.
 - Connection card sort WASM SHA-256: `9363b6eb9fb4654b1a37d8f0cfde62c15e6d7a819dad5399970ad4f36e0776f5`.
 - Active connection aggregation WASM SHA-256: `2bcfd28ecdecf57fd398c7da8d3a67f66df1ec3719197dcfcf642155d714d741`.
+- Log card renderer WASM SHA-256: `25ddbd80dc7a7088c8dc14eaf20c50188b2d94b65d6d6175f4ecd51845ece88e`.
 
 Rebuild with the pinned compiler and target installed:
 
@@ -71,4 +73,10 @@ rustc --target wasm32-unknown-unknown --crate-type cdylib --edition 2021 \
   -C link-arg=--max-memory=16777216 rust/active-connection-aggregation.rs \
   -o src/helper/active-connection-aggregation.wasm
 chmod 644 src/helper/active-connection-aggregation.wasm
+
+rustc +1.100.1 --target wasm32-unknown-unknown --crate-type cdylib --edition 2021 \
+  -C opt-level=z -C lto=fat -C panic=abort -C strip=symbols \
+  -C link-arg=--max-memory=16777216 rust/log-card-render.rs \
+  -o src/components/logs/log-card-render.wasm
+chmod 644 src/components/logs/log-card-render.wasm
 ```

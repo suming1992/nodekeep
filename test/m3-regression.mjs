@@ -13,6 +13,7 @@
  *   NODEKEEP_STABLE_TEST_DIST=<v3.32.5 dist> node test/m3-regression.mjs --beta-storage-only
  *   node test/m3-regression.mjs --singbox-only --stream-speeds --wasm-load-failure # Beta 降级
  *   node test/m3-regression.mjs --active-aggregation # 五维连接统计，可附加 --wasm-load-failure
+ *   node test/m3-regression.mjs --log-cards # 日志卡片，可附加 --mobile / --wasm-load-failure
  *   node test/m3-regression.mjs --card-sort --mobile # 卡片完整行序，可附加 --wasm-load-failure
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
@@ -64,6 +65,7 @@ const { values } = parseArgs({
     'stream-speeds': { type: 'boolean', default: false },
     'singbox-only': { type: 'boolean', default: false },
     'active-aggregation': { type: 'boolean', default: false },
+    'log-cards': { type: 'boolean', default: false },
     'card-sort': { type: 'boolean', default: false },
     'beta-storage-only': { type: 'boolean', default: false },
     'wasm-load-failure': { type: 'boolean', default: false },
@@ -277,6 +279,63 @@ const openAppPage = async ({
             return pointer;
           } } } };
         };`,
+    })
+  }
+  if (values['log-cards']) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const probe = window.logCards = {
+          loads: 0, renders: 0, releases: 0, pending: 0, aborted: 0, hold: true, gate: null, failures: 0,
+        };
+        const fetchAsset = window.fetch;
+        window.fetch = (...args) => {
+          if (!/log-card-render[^/]*\\.wasm(?:\\?|$)/.test(String(args[0]))) {
+            return fetchAsset(...args);
+          }
+          probe.loads++;
+          args[1].signal.addEventListener('abort', () => probe.aborted++, { once: true });
+          if (${values['wasm-load-failure']}) {
+            return new Promise((_, reject) => {
+              probe.gate = () => {
+                probe.gate = null;
+                probe.failures++;
+                reject(new Error('Test asset failure'));
+              };
+            });
+          }
+          return fetchAsset(...args);
+        };
+        const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+        WebAssembly.instantiate = async (...args) => {
+          const imports = args[1]?.env;
+          if (imports?.log_text) {
+            const write = imports.log_text;
+            imports.log_text = (...input) => {
+              if (probe.trap) throw new WebAssembly.RuntimeError('Test render trap');
+              write(...input);
+            };
+          }
+          const result = await instantiate(...args);
+          const exports = result.instance?.exports;
+          if (!exports?.render_log_card) return result;
+          if (probe.hold) {
+            probe.pending++;
+            await new Promise((resolve) => { probe.gate = resolve; });
+            probe.gate = null;
+          }
+          return { ...result, instance: { exports: {
+            ...exports,
+            render_log_card(seq) {
+              probe.renders++;
+              exports.render_log_card(seq);
+            },
+            release_log_cards() {
+              probe.releases++;
+              exports.release_log_cards();
+            },
+          } } };
+        };
+      })()`,
     })
   }
   if (idleClock) {
@@ -2162,6 +2221,234 @@ const waitForNativeSubscriptions = async (mock, timeout = 15000) => {
   return methods.every((_, index) => results[index] !== null)
 }
 
+const runLogCardScenario = async ({ appUrl, browser }) => {
+  section('日志卡片：Rust WASM、纯文本、无空白回退及生命周期')
+  const mock = await createSingboxMockServer({ authToken: 'test-secret' })
+  const loadFailure = values['wasm-load-failure']
+  let page
+  try {
+    page = await openAppPage({
+      browser,
+      appUrl,
+      hash: '#/logs',
+      seedEntries: {
+        'setup/api-list': JSON.stringify([streamBackend('Log Cards', mock, 'singbox')]),
+        'setup/active-uuid': 'Log Cards',
+        'config/auto-ip-check': 'false',
+        'config/log-display-style': 'card',
+        'config/language': values.mobile ? 'zh-CN' : 'en-US',
+        'config/auto-theme': 'false',
+        'config/default-theme': values.mobile ? 'dark' : 'light',
+      },
+    })
+    assert.notEqual(await waitForActiveSubscriptions(mock, 'SubscribeLog', 1), null)
+    const waitProbe = async (expression) =>
+      assert.notEqual(await waitFor(() => page.evaluate(expression)), null, expression)
+    const filter = async (query) =>
+      assert.equal(
+        await page.evaluate(`(() => {
+          const input = document.querySelector('input[placeholder*="Regex"]');
+          if (!input) return false;
+          input.value = ${JSON.stringify(query)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()`),
+        true,
+      )
+    const control = async (iconPath) =>
+      assert.equal(
+        await page.evaluate(`(() => {
+          const bar = document.querySelector('input[placeholder*="Regex"]')?.closest('.overlay-glass');
+          const button = bar?.querySelector(
+            '.flex.items-center.gap-2 > button.btn-circle > svg > path[d^="' + ${JSON.stringify(iconPath)} + '"]',
+          )?.closest('button');
+          if (!button) return false;
+          button.click();
+          return true;
+        })()`),
+        true,
+      )
+    const literal = '<nodekeep-literal data-test="inert">卡片🦀</nodekeep-literal>'
+    const payload = `card-match ${literal} ${'长文本Ab'.repeat(350)} end`
+    mock.pushLogs({
+      messages: [
+        { level: 4, message: 'card-match info' },
+        { level: 3, message: 'card-match warn' },
+        { level: 2, message: payload },
+        { level: 4, message: 'filtered row' },
+      ],
+    })
+    assert.notEqual(await waitForBodyIncludes(page, 'filtered row'), null)
+    await filter('card-match')
+    await waitProbe('document.querySelectorAll("[data-index] mark").length === 3')
+    const snapshot = () =>
+      page.evaluateJson(`JSON.stringify((() => {
+        const root = [...document.querySelectorAll('[data-index] .base-container > div')]
+          .filter((row) => row.getBoundingClientRect().height > 0);
+        return root.map((row) => {
+          const [head, payload] = row.children;
+          const [seq, level, spacer, time] = head.children;
+          const mark = payload.querySelector('mark');
+          return {
+            structure: [row, head, seq, level, spacer, time, payload, mark].map((node) => node.tagName),
+            sequence: seq.textContent, width: seq.style.minWidth,
+            level: level.textContent, color: getComputedStyle(level).color,
+            shade: [...level.classList].find((name) => name.startsWith('text-') && !name.includes('[')),
+            time: time.textContent, gap: getComputedStyle(head).gap,
+            wrap: getComputedStyle(payload).overflowWrap,
+            text: payload.textContent, mark: mark.textContent,
+            highlight: getComputedStyle(mark).backgroundColor,
+            inert: payload.querySelector('nodekeep-literal') === null,
+          };
+        });
+      })())`)
+    const fallback = await snapshot()
+    assert.deepEqual(
+      fallback.map((row) => row.sequence),
+      ['03', '02', '01'],
+    )
+    assert.deepEqual(
+      fallback.map((row) => row.shade),
+      ['text-error', 'text-warning', 'text-info'],
+    )
+    assert.equal(new Set(fallback.map((row) => row.color)).size, 3)
+    assert.equal(fallback[0].text, payload)
+    assert.equal(fallback[0].inert, true)
+    assert.deepEqual(fallback[0].structure, [
+      'DIV',
+      'DIV',
+      'SPAN',
+      'SPAN',
+      'DIV',
+      'SPAN',
+      'DIV',
+      'MARK',
+    ])
+    assert.match(fallback[0].time, /^\d\d:\d\d:\d\d$/)
+    assert.equal(fallback[0].width, '1.86em')
+    assert.equal(fallback[0].mark, 'card-match')
+    assert.equal(fallback[0].wrap, 'break-word')
+    assert.notEqual(fallback[0].highlight, 'rgba(0, 0, 0, 0)')
+    assert.equal(
+      await page.evaluate('document.documentElement.dataset.theme'),
+      values.mobile ? 'dark' : 'light',
+    )
+    assert.equal(
+      await page.evaluate('document.querySelector("input[placeholder*=Regex]").placeholder'),
+      values.mobile ? '搜索 | Regex' : 'Search | Regex',
+    )
+    check('日志序号、级别颜色、高亮、长文本和双语主题基线', true)
+
+    const watchHandoff = () =>
+      page.evaluate(`(() => {
+        const selector = '[data-index] .base-container > div';
+        const rows = [...document.querySelectorAll(selector)];
+        const text = rows.map((row) => row.textContent);
+        const unaffected = () => [...document.querySelectorAll(selector)].every((row, index) =>
+          row === rows[index] && row.textContent === text[index] && row.getBoundingClientRect().height > 0);
+        const intact = () => document.querySelectorAll(selector).length === rows.length && unaffected();
+        const observer = new MutationObserver(() => { if (!intact()) window.logCards.lost = true; });
+        observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+        window.logCards.finish = () => {
+          observer.disconnect();
+          delete window.logCards.finish;
+          return intact() && !window.logCards.lost;
+        };
+      })()`)
+
+    if (loadFailure) {
+      await waitProbe('window.logCards.loads === 1 && window.logCards.gate !== null')
+      await watchHandoff()
+      await page.evaluate('window.logCards.gate()')
+      await waitProbe('window.logCards.failures === 1 && window.logCards.renders === 0')
+      assert.equal(await page.evaluate('window.logCards.finish()'), true)
+      check('WASM 请求失败时 Vue 行完整可见', true)
+    } else {
+      await waitProbe('window.logCards.pending === 1')
+      await watchHandoff()
+      await page.evaluate('window.logCards.gate()')
+      await waitProbe('window.logCards.renders >= 3')
+      assert.deepEqual(await snapshot(), fallback)
+      assert.equal(await page.evaluate('window.logCards.finish()'), true)
+      check('Rust 实际生成相同结构和纯文本，加载交接保留全部可见行', true)
+
+      await filter('')
+      assert.notEqual(await waitForBodyIncludes(page, 'filtered row'), null)
+      await filter('card-match')
+      await waitProbe('document.querySelectorAll("[data-index] mark").length === 3')
+      assert.deepEqual(await snapshot(), fallback)
+
+      // Trigger a re-render without changing visible content and trap after Rust opens a row.
+      await watchHandoff()
+      await page.evaluate('window.logCards.trap = true')
+      await filter('card-match  ')
+      await waitProbe('window.logCards.releases === 1')
+      assert.deepEqual(await snapshot(), fallback)
+      assert.equal(await page.evaluate('window.logCards.finish()'), true)
+      check('Rust 渲染中抛错，完整 Vue 行接替并释放该实例', true)
+    }
+
+    await filter('')
+    assert.notEqual(await waitForBodyIncludes(page, 'filtered row'), null)
+    await control('M15.75 5.25v13.5')
+    mock.pushLogs({ messages: [{ level: 4, message: 'while-paused' }] })
+    await sleep(650)
+    assert.equal(await bodyIncludes(page, 'while-paused'), false)
+    await control('M5.25 5.653')
+    mock.pushLogs({ messages: [{ level: 4, message: 'after-resume' }] })
+    assert.notEqual(await waitForBodyIncludes(page, 'after-resume'), null)
+    assert.equal(await bodyIncludes(page, 'while-paused'), false)
+    await control('M6 18 18 6')
+    assert.notEqual(await waitForBodyExcludes(page, 'after-resume'), null)
+    assert.equal(await bodyIncludes(page, 'filtered row'), false)
+    assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+    check('现有筛选、暂停、恢复和清空继续工作，订阅保留', true)
+
+    await navigate(page, '#/proxies')
+    if (!loadFailure) {
+      await page.evaluate('window.logCards.trap = false')
+      await navigate(page, '#/logs')
+      await waitProbe('window.logCards.pending === 2')
+      await navigate(page, '#/proxies')
+      await waitProbe('window.logCards.aborted === 2')
+      const renders = await page.evaluate('window.logCards.renders')
+      await page.evaluate('window.logCards.hold = false; window.logCards.gate()')
+      await waitProbe('window.logCards.releases === 2')
+      assert.equal(await page.evaluate('window.logCards.renders'), renders)
+      assert.equal(
+        await page.evaluate('document.querySelector("[data-index] mark") === null'),
+        true,
+      )
+      await navigate(page, '#/logs')
+      mock.pushLogs({ messages: [{ level: 4, message: 'after-navigation' }] })
+      assert.notEqual(await waitForBodyIncludes(page, 'after-navigation'), null)
+      await waitProbe(`window.logCards.renders > ${renders}`)
+      mock.pushLogs({
+        messages: Array.from({ length: 100 }, (_, index) => ({
+          level: 4,
+          message: `virtual-log-${index.toString().padStart(3, '0')}`,
+        })),
+      })
+      assert.notEqual(await waitForBodyIncludes(page, 'virtual-log-099'), null)
+      await waitProbe('document.querySelectorAll("[data-index]").length < 101')
+      assert.equal(await bodyIncludes(page, 'after-navigation'), false)
+      await page.evaluate(`(() => {
+        const scroller = document.querySelector('[data-index]').closest('.overflow-y-auto');
+        scroller.scrollTop = scroller.scrollHeight;
+      })()`)
+      assert.notEqual(await waitForBodyIncludes(page, 'after-navigation'), null)
+      check('滚动复用虚拟列表，按需显示较旧的 Rust 卡片', true)
+      await navigate(page, '#/proxies')
+      await waitProbe('window.logCards.releases === 3 && window.logCards.aborted === 3')
+      assert.notEqual(await waitForBodyExcludes(page, 'after-navigation'), null)
+      check('切页丢弃过期加载，往返恢复 Rust 渲染，离页释放实例和卡片 DOM', true)
+    }
+  } finally {
+    page?.close()
+    await mock.close()
+  }
+}
+
 const runNativeM3Scenario = async ({ appUrl, browser }) => {
   section('原生 gRPC-Web：URLTest、流量、连接/关闭/增量/reset、日志、规则可见性')
   const mock = await createSingboxMockServer({ authToken: 'native-secret' })
@@ -4002,7 +4289,9 @@ if (MOCK_ONLY) {
     console.log(
       `M3 回归来源: ${SOURCE_MODE ? '真实源码 (Vite dev)' : 'dist 构建产物'}，视口: ${values.mobile ? '390×844' : '1440×980'}`,
     )
-    if (values['active-aggregation']) {
+    if (values['log-cards']) {
+      await runLogCardScenario({ appUrl: app.url, browser })
+    } else if (values['active-aggregation']) {
       await runActiveAggregationScenario({ appUrl: app.url, browser })
     } else if (values['card-sort']) {
       await runCardSortScenario({ appUrl: app.url, browser })

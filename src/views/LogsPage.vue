@@ -31,6 +31,7 @@ import { logs } from '@/assembly/logs'
 import VirtualScroller from '@/components/common/VirtualScroller.vue'
 import LogsCtrl from '@/components/controls/LogsCtrl.tsx'
 import LogsCard from '@/components/logs/LogsCard.vue'
+import { provideLogCardRenderer } from '@/components/logs/log-card-renderer'
 import LogsTable from '@/components/logs/LogsTable.vue'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { LIST_DISPLAY_STYLE } from '@/constant'
@@ -41,6 +42,7 @@ import type { LogWithSeq } from '@/types'
 import { computed } from 'vue'
 
 const isLogTable = computed(() => logDisplayStyle.value === LIST_DISPLAY_STYLE.TABLE)
+provideLogCardRenderer(() => !isLogTable.value)
 const { padding } = usePaddingForViews({
   offsetTop: 0,
   offsetBottom: 0,
