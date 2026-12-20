@@ -1,4 +1,4 @@
-- Log card list rendering now uses Rust/WASM with automatic fallback to the existing Vue renderer.
+- Log filtering, category counts, full export, and card list rendering now share a single Rust/WASM module with automatic fallback.
 
 This pre-release is for testing only. Keep it separate from your stable installation.
 
