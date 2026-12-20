@@ -16,11 +16,11 @@ void ready.then(() => {
   initialized.value = true
 })
 
-export const downloadSpeedByProxyGroup = computed(() => {
+const speedByProxyGroup = computed(() => {
   // Recompute the current snapshot once the asynchronous module load settles.
   void initialized.value
   return aggregate(activeConnections.value, getConnectionChains)
 })
 
-export const getDownloadSpeedByProxyGroup = (name: string) =>
-  downloadSpeedByProxyGroup.value.get(name) ?? 0
+const idle = Object.freeze({ download: 0, upload: 0 })
+export const getSpeedByProxyGroup = (name: string) => speedByProxyGroup.value.get(name) ?? idle

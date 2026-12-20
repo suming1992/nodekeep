@@ -41,13 +41,13 @@ dependency attributions documented in the accompanying
 The license texts and LLVM exception are included in the same directory.
 
 - Compiler: Rust 1.100.1, commit `20ddd01716a87c0fcf06ae4752d85a4abc15bcdf`,
-  host `x86_64-pc-windows-msvc`, LLVM 23.1.5.
+  host `aarch64-apple-darwin`, LLVM 23.1.5.
 - Source: https://github.com/rust-lang/rust/tree/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
-- Compiler archive: https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-pc-windows-msvc.tar.xz
-  (manifest SHA-256 `89d7f3846c892f5c025dfbb8b9a0291895cf51c80441b9e9e4a1139b7218ea6c`).
+- Compiler archive: https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-aarch64-apple-darwin.tar.xz
+  (manifest SHA-256 `48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201`).
 - Target standard library archive: https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz
   (manifest SHA-256 `8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1`).
-- WASM SHA-256: `1b922a3cbacf63361cb59451faed2de7a2e2e4e4f63489891177c13bd1bb1d6f`.
+- WASM SHA-256: `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`.
 
 Rebuild with the pinned compiler and target installed:
 

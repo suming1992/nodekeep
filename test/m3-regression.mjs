@@ -1870,7 +1870,7 @@ const runNativeStreamSpeeds = async (target) => {
         `状态 ${code} 对照：健康静默保留连接和分组速率`,
         mock.activeSubscriptions('SubscribeConnections') === 1 &&
           (await waitConnectionSpeed(page, 'example.com', '51.2 kB/s')) &&
-          (await checkProxyGroupSpeed(page, 'Proxy', '51.2 kB/s')),
+          (await checkProxyGroupSpeed(page, 'Proxy', '51.2 kB/s', '12.8 kB/s')),
       )
       if (values['singbox-only']) {
         const calls = await page.evaluate('window.aggregationCalls')
@@ -1901,6 +1901,11 @@ const runNativeStreamSpeeds = async (target) => {
         )
         await navigate(page, '#/connections')
         check('原生重连首包保留正常零速率', await waitConnectionSpeed(page, 'example.com', '0 B/s'))
+        mock.pushConnectionDelta('conn-1', { downlinkDelta: 0, uplinkDelta: 8192 })
+        check(
+          '纯上传时分组仍显示上传速度',
+          await checkProxyGroupSpeed(page, 'Proxy', '0 B/s', '8.19 kB/s'),
+        )
         mock.pushConnectionDelta('conn-1', { downlinkDelta: 51200 })
         assert.equal(await waitConnectionSpeed(page, 'example.com', '51.2 kB/s'), true)
       }
@@ -1919,7 +1924,7 @@ const runNativeStreamSpeeds = async (target) => {
       check(
         `致命状态 ${code} 归零连接和分组速率并保留连接行`,
         (await waitConnectionSpeed(page, 'example.com', '0 B/s')) &&
-          (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')),
+          (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s', '0 B/s')),
       )
       await sleep(1100)
       check(
@@ -1950,7 +1955,7 @@ const runNativeStreamSpeeds = async (target) => {
           '原生宕机持续重连期间连接、分组与概览均归零',
           overviewZero &&
             (await waitConnectionSpeed(page, host, '0 B/s')) &&
-            (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')),
+            (await checkProxyGroupSpeed(page, 'Proxy', '0 B/s', '0 B/s')),
         )
       }
     } finally {
@@ -2068,12 +2073,19 @@ const checkNativeClosedLimit = async (page, mock) => {
   }
 }
 
-const checkProxyGroupSpeed = async (page, group, speed) => {
+const checkProxyGroupSpeed = async (page, group, download, upload) => {
   await navigate(page, '#/proxies')
   const found = await waitFor(
     () =>
-      page.evaluate(`document.querySelector(${JSON.stringify(`[data-group-name="${group}"]`)})
-        ?.innerText.split('\\n').includes(${JSON.stringify(speed)})`),
+      page.evaluate(`(() => {
+        const card = document.querySelector(${JSON.stringify(`[data-group-name="${group}"]`)})
+        const matches = (selector, value) => {
+          const node = card?.querySelector(selector)
+          return node?.getClientRects().length > 0 && node.textContent === value
+        }
+        return matches('[data-group-download]', ${JSON.stringify(download)}) &&
+          (${upload === undefined} || matches('[data-group-upload]', ${JSON.stringify(upload)}))
+      })()`),
     { timeout: 4000 },
   )
   await navigate(page, '#/connections')
@@ -2354,7 +2366,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       // NEW/CLOSED can arrive between the one-second native traffic samples.
       const groupSpeed = () =>
         page.evaluateJson(`import('/src/helper/proxy-group-traffic.ts').then((m) =>
-          JSON.stringify(m.getDownloadSpeedByProxyGroup('Proxy')))`)
+          JSON.stringify(m.getSpeedByProxyGroup('Proxy')))`)
       const transient = { ...mock.state.connections[1], id: 'short-lived' }
       mock.pushConnectionNew(transient)
       const appeared = await waitFor(
@@ -2369,12 +2381,20 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       )
       const afterClose = await groupSpeed()
       check(
-        '原生分组下载速度不被其他连接的建立或关闭清零',
-        appeared !== null && closed !== null && afterNew === 700 && afterClose === 700,
-        `new=${afterNew} closed=${afterClose}`,
+        '原生分组双向速度不被其他连接的建立或关闭清零',
+        appeared !== null &&
+          closed !== null &&
+          [afterNew, afterClose].every((speed) => speed.download === 700 && speed.upload === 500),
+        `new=${JSON.stringify(afterNew)} closed=${JSON.stringify(afterClose)}`,
       )
       mock.pushConnectionDelta('conn-1', { downlinkDelta: 0, uplinkDelta: 0 })
-      const idle = await waitFor(async () => (await groupSpeed()) === 0, { timeout: 4000 })
+      const idle = await waitFor(
+        async () => {
+          const { download, upload } = await groupSpeed()
+          return download === 0 && upload === 0
+        },
+        { timeout: 4000 },
+      )
       check('原生分组在真实零流量采样后归零', idle !== null)
     } else {
       await sleep(400)
@@ -2384,17 +2404,17 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
       )
     }
 
-    mock.pushConnectionDelta('conn-1', { downlinkDelta: 102400 })
+    mock.pushConnectionDelta('conn-1', { downlinkDelta: 102400, uplinkDelta: 32000 })
     const initialSpeed = await waitConnectionSpeed(page, 'example.com', '102 kB/s')
     await toggleConnectionsPause(page)
     mock.pushConnectionDelta('conn-1', { downlinkDelta: 0, uplinkDelta: 0 })
     await sleep(350)
     const frozenSpeed = await waitConnectionSpeed(page, 'example.com', '102 kB/s')
-    const frozenGroup = await checkProxyGroupSpeed(page, 'Proxy', '102 kB/s')
+    const frozenGroup = await checkProxyGroupSpeed(page, 'Proxy', '102 kB/s', '32 kB/s')
     const zeroSamplePushes = mock.state.pushCounts.SubscribeConnections
     await toggleConnectionsPause(page)
     const resumedSpeed = await waitConnectionSpeed(page, 'example.com', '0 B/s')
-    const resumedGroup = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')
+    const resumedGroup = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s', '0 B/s')
     check(
       '原生零速 UPDATE：暂停时列表及分组保持 102400 B/s，静默恢复后同时归零',
       initialSpeed &&
@@ -2422,7 +2442,7 @@ const runNativeM3Scenario = async ({ appUrl, browser }) => {
     const closePushes = mock.state.pushCounts.SubscribeConnections
     await toggleConnectionsPause(page)
     const resumedClose = await waitForBodyExcludes(page, 'paused-close.test', 4000)
-    const closeGroupCleared = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s')
+    const closeGroupCleared = await checkProxyGroupSpeed(page, 'Proxy', '0 B/s', '0 B/s')
     await selectConnectionTab(page, 'allConnections')
     const historyVisible = await waitForBodyIncludes(page, 'paused-close.test', 4000)
     const historyBefore = await connectionRows(page, 'paused-close.test')

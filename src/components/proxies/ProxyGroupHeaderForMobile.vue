@@ -39,12 +39,11 @@
           :mobile="true"
         />
       </div>
-      <div
+      <ProxyGroupSpeed
         v-if="!twoColumnProxyGroup || displayContent"
-        class="text-base-content/40 mr-2 min-w-12 shrink-0 text-right text-xs tabular-nums"
-      >
-        {{ prettyBytesHelper(downloadTotal) }}/s
-      </div>
+        :name="name"
+        class="mr-2"
+      />
       <LatencyTag
         v-if="can('latencyTest')"
         :class="
@@ -77,8 +76,6 @@ import { useKeyboardShortcuts } from '@/composables/use-keyboard'
 import { useTooltip } from '@/composables/use-tooltip'
 import { isHiddenGroup } from '@/helper'
 import { KEYBOARD_SHORTCUT_ACTION } from '@/helper/keyboard'
-import { getDownloadSpeedByProxyGroup } from '@/helper/proxy-group-traffic'
-import { prettyBytesHelper } from '@/helper/utils'
 import { hiddenGroupMap } from '@/store/proxies'
 import { manageHiddenGroup, twoColumnProxyGroup } from '@/store/settings'
 import { LockClosedIcon } from '@heroicons/vue/24/outline'
@@ -89,6 +86,7 @@ import VisibilityToggle from '../common/VisibilityToggle.vue'
 import LatencyTag from './LatencyTag.vue'
 import ProxyGroupFilter from './ProxyGroupFilter.vue'
 import ProxyGroupNow from './ProxyGroupNow.vue'
+import ProxyGroupSpeed from './ProxyGroupSpeed.vue'
 import ProxyIcon from './ProxyIcon.vue'
 
 const props = defineProps<{
@@ -106,8 +104,6 @@ const { t } = useI18n()
 const { getShortcutKey } = useKeyboardShortcuts()
 const { showTip } = useTooltip()
 const proxyGroup = computed(() => proxyMap.value[props.name])
-
-const downloadTotal = computed(() => getDownloadSpeedByProxyGroup(props.name))
 
 const hiddenGroup = computed({
   get: () => Boolean(isHiddenGroup(props.name)),

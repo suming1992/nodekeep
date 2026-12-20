@@ -79,14 +79,14 @@ Keep `listen` on loopback, use a random non-empty secret, and list only the dash
 5. If you previously used the stable dashboard on the same origin, compatible native sing-box backend entries may be inherited on first use until you save or reset Beta settings. Old Clash/Mihomo/DAE entries are not used. See the trial boundaries below.
 6. After connecting, the dashboard shows the native API version and uses the native gRPC-Web streams for connections, traffic, logs, proxies, and status.
 
-## Local Rust/WASM proxy-group download speed aggregation
+## Local Rust/WASM proxy-group download and upload speed aggregation
 
-Only the proxy-group download speed aggregation is implemented in Rust and compiled to a small local WebAssembly module bundled in `dist/assets/proxy-group-aggregation-*.wasm` (17,298 bytes, SHA-256 `1b922a3cbacf63361cb59451faed2de7a2e2e4e4f63489891177c13bd1bb1d6f`). The rest of the dashboard remains TypeScript/Vue.
+Only the proxy-group download and upload speed aggregation is implemented in Rust and compiled to a small local WebAssembly module bundled in `dist/assets/proxy-group-aggregation-*.wasm` (17,552 bytes, SHA-256 `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`). The rest of the dashboard remains TypeScript/Vue.
 
-- The module computes per-proxy-group download speed totals locally in the browser from the current active connections. It makes no external requests and sends no telemetry or data to a server.
+- The module computes per-proxy-group download and upload speed totals locally in the browser from the current active connections. It makes no external requests and sends no telemetry or data to a server.
 - The module is loaded with the static package and instantiated locally. It also works on static servers that do not map the `.wasm` extension to a dedicated MIME type, because it is fetched as bytes and compiled with `WebAssembly`.
 - A TypeScript implementation of the same aggregation is built in as a fallback. If the WASM module is missing, blocked, fails validation or compilation, or receives inputs outside its bounds, aggregation falls back to TypeScript and the UI continues to work.
-- Current WASM input bounds are: up to 32,768 active connections, proxy chain length up to 64, up to 262,144 chain entries, and a 16 MiB WASM memory ceiling; non-finite or negative download speeds also trigger the TypeScript fallback. No cross-origin isolation headers are required.
+- Current WASM input bounds are: up to 32,768 active connections, proxy chain length up to 64, up to 262,144 chain entries, and a 16 MiB WASM memory ceiling; non-finite or negative speeds in either direction also trigger the TypeScript fallback. No cross-origin isolation headers are required.
 
 ## Trial deployment, isolation, and rollback
 

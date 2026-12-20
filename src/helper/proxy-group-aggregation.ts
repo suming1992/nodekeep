@@ -1,23 +1,30 @@
-type SpeedSample = { downloadSpeed: number }
+type SpeedSample = { downloadSpeed: number; uploadSpeed: number }
+type GroupSpeed = { download: number; upload: number }
 type ChainReader<T> = (connection: T) => readonly string[]
 
 export type Aggregate = <T extends SpeedSample>(
   connections: readonly T[],
   chainsOf: ChainReader<T>,
-) => Map<string, number>
+) => Map<string, GroupSpeed>
 
 export const aggregateInTypeScript: Aggregate = (connections, chainsOf) => {
-  const speeds = new Map<string, number>()
+  const speeds = new Map<string, GroupSpeed>()
 
   for (const connection of connections) {
-    const speed = connection.downloadSpeed
-    if (!speed) continue
+    const { downloadSpeed, uploadSpeed } = connection
+    if (!downloadSpeed && !uploadSpeed) continue
 
     const chains = chainsOf(connection)
     for (let i = 0; i < chains.length; i++) {
       const name = chains[i]
       if (chains.indexOf(name) !== i) continue
-      speeds.set(name, (speeds.get(name) ?? 0) + speed)
+      const total = speeds.get(name)
+      if (total) {
+        total.download += downloadSpeed
+        total.upload += uploadSpeed
+      } else {
+        speeds.set(name, { download: downloadSpeed, upload: uploadSpeed })
+      }
     }
   }
 
@@ -27,7 +34,7 @@ export const aggregateInTypeScript: Aggregate = (connections, chainsOf) => {
 type WasmExports = {
   memory: WebAssembly.Memory
   prepare_inputs: (samples: number, words: number) => number
-  speed_pointer: () => number
+  speed_pair_pointer: () => number
   aggregate: (groups: number) => number
 }
 
@@ -43,7 +50,7 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
   if (
     !(wasm.memory instanceof WebAssembly.Memory) ||
     typeof wasm.prepare_inputs !== 'function' ||
-    typeof wasm.speed_pointer !== 'function' ||
+    typeof wasm.speed_pair_pointer !== 'function' ||
     typeof wasm.aggregate !== 'function'
   ) {
     throw new Error('Invalid proxy group aggregation module')
@@ -58,9 +65,15 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
     const speeds: number[] = []
     let words = 0
     for (const connection of connections) {
-      const speed = connection.downloadSpeed
-      if (!Number.isFinite(speed) || speed < 0) return fallback()
-      if (!speed) continue
+      const { downloadSpeed, uploadSpeed } = connection
+      if (
+        !Number.isFinite(downloadSpeed) ||
+        !Number.isFinite(uploadSpeed) ||
+        downloadSpeed < 0 ||
+        uploadSpeed < 0
+      )
+        return fallback()
+      if (!downloadSpeed && !uploadSpeed) continue
       const chain = chainsOf(connection)
       if (!chain.length) continue
       const nextWords = words + chain.length + 1
@@ -70,13 +83,13 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
         if (typeof name !== 'string') return fallback()
       }
       chains.push(chain)
-      speeds.push(speed)
+      speeds.push(downloadSpeed, uploadSpeed)
       words = nextWords
     }
     if (!words) return new Map()
 
     const pointer = wasm.prepare_inputs(chains.length, words)
-    const speedPointer = wasm.speed_pointer()
+    const speedPointer = wasm.speed_pair_pointer()
     if (!pointer || !speedPointer || wasm.memory.buffer.byteLength > wasmLimits.memory)
       return fallback()
     const ids = new Uint32Array(wasm.memory.buffer, pointer, words)
@@ -97,9 +110,11 @@ export const createWasmAggregator = (instance: WebAssembly.Instance): Aggregate 
 
     const output = wasm.aggregate(groupIds.size)
     if (!output || wasm.memory.buffer.byteLength > wasmLimits.memory) return fallback()
-    const totals = new Float64Array(wasm.memory.buffer, output, groupIds.size)
-    const result = new Map<string, number>()
-    for (const [name, id] of groupIds) result.set(name, totals[id])
+    const totals = new Float64Array(wasm.memory.buffer, output, groupIds.size * 2)
+    const result = new Map<string, GroupSpeed>()
+    for (const [name, id] of groupIds) {
+      result.set(name, { download: totals[id * 2], upload: totals[id * 2 + 1] })
+    }
     return result
   }
 }

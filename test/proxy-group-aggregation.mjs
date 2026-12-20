@@ -23,21 +23,26 @@ const wasm = createWasmAggregator({
 })
 const chainsOf = (connection) => connection.chains
 const fixture = [
-  { downloadSpeed: 12.5, chains: ['Proxy', 'Node', 'Proxy'] },
-  { downloadSpeed: 0, chains: ['skipped'] },
-  { downloadSpeed: 3.5, chains: ['Node', '', 'Node'] },
-  { downloadSpeed: 42, chains: [] },
+  { downloadSpeed: 12.5, uploadSpeed: 4, chains: ['Proxy', 'Node', 'Proxy'] },
+  { downloadSpeed: 0, uploadSpeed: 0, chains: ['skipped'] },
+  { downloadSpeed: 3.5, uploadSpeed: 1, chains: ['Node', '', 'Node'] },
+  { downloadSpeed: 0, uploadSpeed: 7.5, chains: ['Upload', 'Proxy', 'Upload'] },
+  { downloadSpeed: 42, uploadSpeed: 27, chains: [] },
 ]
 const expected = [
-  ['Proxy', 12.5],
-  ['Node', 16],
-  ['', 3.5],
+  ['Proxy', { download: 12.5, upload: 11.5 }],
+  ['Node', { download: 16, upload: 5 }],
+  ['', { download: 3.5, upload: 1 }],
+  ['Upload', { download: 0, upload: 7.5 }],
 ]
 assert.deepEqual([...wasm(fixture, chainsOf)], expected)
 assert.equal(calls, 1)
 assert.deepEqual([...wasm([], chainsOf)], [])
-assert.deepEqual([...wasm([{ downloadSpeed: 0, chains: ['Proxy'] }], chainsOf)], [])
-assert.deepEqual([...wasm([{ downloadSpeed: 10, chains: ['other'] }], chainsOf)], [['other', 10]])
+assert.deepEqual([...wasm([{ downloadSpeed: 0, uploadSpeed: 0, chains: ['Proxy'] }], chainsOf)], [])
+assert.deepEqual(
+  [...wasm([{ downloadSpeed: 10, uploadSpeed: 0, chains: ['other'] }], chainsOf)],
+  [['other', { download: 10, upload: 0 }]],
+)
 assert.deepEqual([...wasm(fixture, chainsOf)], expected)
 
 let allocations = 0
@@ -50,7 +55,11 @@ const guarded = createWasmAggregator({
     },
   },
 })
-const sample = (length) => ({ downloadSpeed: 1, chains: Array(length).fill('Duplicate') })
+const sample = (length) => ({
+  downloadSpeed: 1,
+  uploadSpeed: 2,
+  chains: Array(length).fill('Duplicate'),
+})
 const maxWords = Array.from({ length: wasmLimits.words / 64 }, () => sample(63))
 for (const [input, allocate] of [
   [[sample(wasmLimits.chain)], true],
@@ -59,6 +68,9 @@ for (const [input, allocate] of [
   [Array(wasmLimits.rows + 1).fill(sample(1)), false],
   [maxWords, true],
   [[...maxWords, sample(1)], false],
+  [[...fixture, { ...sample(1), uploadSpeed: NaN }], false],
+  [[...fixture, { ...sample(1), uploadSpeed: Infinity }], false],
+  [[...fixture, { ...sample(1), uploadSpeed: -1 }], false],
   [[...fixture, { ...sample(1), downloadSpeed: NaN }], false],
   [[...fixture, { ...sample(1), downloadSpeed: Infinity }], false],
   [[...fixture, { ...sample(1), downloadSpeed: -Infinity }], false],
@@ -73,6 +85,8 @@ for (const [input, allocate] of [
 assert.throws(() => instance.exports.memory.grow(wasmLimits.memory / 65_536), RangeError)
 
 for (const load of [
+  async () =>
+    createWasmAggregator({ exports: { ...instance.exports, speed_pair_pointer: undefined } }),
   () => WebAssembly.instantiate(new Uint8Array(0)),
   async () => () => {
     throw new Error('Simulated runtime trap')
@@ -84,7 +98,7 @@ for (const load of [
   assert.deepEqual([...fallback.aggregate(fixture, chainsOf)], expected)
 }
 console.log(
-  'Rust WASM execution, duplicate chains, empty/zero snapshots, isolation, and fallback passed',
+  'Rust WASM bidirectional speeds, upload-only, duplicate chains, empty/zero snapshots, isolation, and fallback passed',
 )
 
 if (process.argv.includes('--bench')) {
@@ -95,6 +109,7 @@ if (process.argv.includes('--bench')) {
       const group = `group-${i % 37}`
       return {
         downloadSpeed: i % 17 === 0 ? 0 : ((i * 107) % 32768) / 8,
+        uploadSpeed: i % 13 === 0 ? 0 : ((i * 53) % 32768) / 8,
         chains: [group, `node-${i % 257}`, i % 5 === 0 ? group : `route-${i % 13}`],
       }
     })
@@ -116,7 +131,8 @@ if (process.argv.includes('--bench')) {
         const start = performance.now()
         let checksum = 0
         for (let i = 0; i < iterations; i++) {
-          checksum += variants[variant](connections, chainsOf).get('group-1')
+          const total = variants[variant](connections, chainsOf).get('group-1')
+          checksum += total.download + total.upload
         }
         const wallMs = performance.now() - start
         const cpuUs = process.cpuUsage(cpu)
