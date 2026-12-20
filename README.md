@@ -4,17 +4,17 @@
   <img src="./public/pwa-512x512.png" alt="NodeKeep Logo" width="112" height="112">
 </p>
 
-<p align="center"><strong>sing-box native gRPC-Web dashboard (4.0.0-beta.2 pre-release)</strong></p>
+<p align="center"><strong>sing-box native gRPC-Web dashboard (4.0.0-beta.3 pre-release)</strong></p>
 
 NodeKeep is a modern, self-hostable web dashboard for the **sing-box native gRPC-Web API** (sing-box 1.14+, `daemon.StartedService`). It is the MIT-licensed continuation of the zashboard fork by Zephyruso and keeps the NodeKeep name, Logo, and upstream license notices.
 
-> **4.0.0-beta.2 is a pre-release for trial use.** The stable, latest release remains **NodeKeep v3.32.5**, which keeps the v3 series support for existing users. The Beta supports **only the sing-box native gRPC-Web API**. Mihomo/Clash API support, sing-box Clash API compatibility, DAE, and the legacy multi-core drivers are removed in this Beta. Do not deploy the Beta over your stable dashboard path, and do not use it as an in-place upgrade for an existing stable deployment. See [Trial deployment, isolation, and rollback](#trial-deployment-isolation-and-rollback).
+> **4.0.0-beta.3 is a pre-release for trial use.** The stable, latest release remains **NodeKeep v3.32.5**, which keeps the v3 series support for existing users. The Beta supports **only the sing-box native gRPC-Web API**. Mihomo/Clash API support, sing-box Clash API compatibility, DAE, and the legacy multi-core drivers are removed in this Beta. Do not deploy the Beta over your stable dashboard path, and do not use it as an in-place upgrade for an existing stable deployment. See [Trial deployment, isolation, and rollback](#trial-deployment-isolation-and-rollback).
 
 ## Download and verification
 
 Download the Beta from its GitHub Pre-release assets:
 
-- Pre-release page: <https://github.com/suming1992/nodekeep/releases/tag/v4.0.0-beta.2>
+- Pre-release page: <https://github.com/suming1992/nodekeep/releases/tag/v4.0.0-beta.3>
 - Assets: `dist.zip`, `dist.zip.sha256`, and `dist-build-info.txt`
 - The Beta is published as a Pre-release, not as Latest; `releases/latest` continues to point to the stable v3.32.5 release.
 
@@ -42,7 +42,7 @@ cat dist-build-info.txt
 ```
 
 - `dist.zip.sha256` contains exactly one line: `<64 lowercase hex characters>  dist.zip`, matching the actual SHA-256 of `dist.zip`.
-- `dist-build-info.txt` records package identity, version (`4.0.0-beta.2`), checkout commit, file count, license and notices hashes, archive manifest hash, and `dist.zip` hash. Check that every field matches the downloaded package and its Pre-release source commit.
+- `dist-build-info.txt` records package identity, version (`4.0.0-beta.3`), checkout commit, file count, license and notices hashes, archive manifest hash, and `dist.zip` hash. Check that every field matches the downloaded package and its Pre-release source commit.
 - Extract `dist.zip` and serve the extracted `dist/` directory over HTTP. Do not open the HTML through `file://`. Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+ (jailbroken iOS 16.4 is not supported).
 - After extraction, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
 - Do not pass real API secrets in URLs, shared configurations, or bookmarks. Enter secrets in the Setup form or backend manager so they stay in local browser storage.
