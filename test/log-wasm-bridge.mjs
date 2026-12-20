@@ -37,6 +37,9 @@ const logs = [
   { seq: 7, time: '10:00:05', type: 'info', payload: 'single-word' },
   { seq: 8, time: '10:00:06', type: 'custom', payload: ' leading space\tand tab' },
   { seq: 9, time: '10:00:07', type: 'info', payload: '' },
+  { seq: 10, time: '10:00:08', type: '12', payload: 'numeric level' },
+  { seq: 11, time: '10:00:09', type: '2', payload: 'numeric level' },
+  { seq: 12, time: '10:00:10', type: '__proto__', payload: '__proto__ level' },
 ]
 
 // ---- beta.7 原实现（逐字照抄，作为对照基准）----
@@ -109,7 +112,27 @@ const failureModes = {
   },
   'WASM 索引越界': {
     filter: (list) => [0, list.length],
-    summary: () => ({ types: [''], counts: [1] }),
+    summary: () => ({ types: [''], counts: { info: 1 } }),
+    format: () => null,
+  },
+  'WASM 返回类型化数组与负数计数': {
+    filter: () => Uint32Array.of(0),
+    summary: () => ({ types: ['dns:'], counts: { info: -1 } }),
+    format: () => undefined,
+  },
+  'WASM 计数为 NaN/Infinity/字符串': {
+    filter: () => [0.5],
+    summary: () => ({ types: ['dns:'], counts: { info: Number.NaN, error: Infinity } }),
+    format: () => ['x'],
+  },
+  'WASM counts 非普通对象': {
+    filter: () => [-1],
+    summary: () => ({ types: ['dns:'], counts: new Map([['info', 1]]) }),
+    format: () => null,
+  },
+  'WASM counts 值为字符串、types 含非字符串': {
+    filter: () => null,
+    summary: () => ({ types: ['dns:', 1], counts: { info: '1' } }),
     format: () => null,
   },
 }
@@ -118,7 +141,7 @@ for (const [name, handlers] of Object.entries(failureModes)) {
   test(`${name}时回退原 TS，结果一致`, () => {
     globalThis.__logWasm = handlers
     // 契约函数只负责安全转调：缺失、undefined、异常都归一为 null；非法结果由调用入口校验后回退
-    if (!name.includes('非法') && !name.includes('越界')) {
+    if (/null|undefined|抛异常/.test(name)) {
       assert.equal(bridge.filterLogIndicesWithWasm(logs, 'info'), null)
       assert.equal(bridge.summarizeLogTypesWithWasm(logs), null)
       assert.equal(bridge.formatLogsForExportWithWasm(logs), null)
@@ -136,20 +159,77 @@ test('无筛选时不调用 WASM 且复用原数组', () => {
 
 test('WASM 返回合法结果时直接采用', () => {
   globalThis.__logWasm = {
-    filter: (_list, type) => (type === 'info' ? Uint32Array.of(0, 4, 6) : null),
-    summary: () => ({ types: ['zeta', 'alpha'], counts: [1, 2] }),
+    filter: (_list, type) => (type === 'info' ? [0, 4, 6] : null),
+    summary: () => ({ types: ['zeta', 'alpha'], counts: { error: 1, custom: 3, info: 2 } }),
     format: () => 'from-wasm',
   }
   assert.deepEqual(bridge.filterLogsByType(logs, 'info'), [logs[0], logs[4], logs[6]])
-  assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER).types, ['alpha', 'zeta'])
+  assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER), {
+    types: ['alpha', 'zeta'],
+    levels: ['info', 'error', 'custom'],
+  })
+  assert.deepEqual(bridge.summarizeLogTypes(logs, LEVEL_ORDER).counts, {
+    error: 1,
+    custom: 3,
+    info: 2,
+  })
   assert.equal(bridge.formatLogsForExport(logs), 'from-wasm')
 })
 
-test('TS 分类统计计数正确、首次出现顺序', () => {
-  assert.deepEqual(bridge.summarizeLogTypesTs(logs), {
-    types: ['inbound/tun[tun-in]:', 'dns:', 'router:', 'single-word'],
-    counts: [1, 2, 1, 1],
-  })
+test('WASM counts 无原型对象（含 __proto__ 级别）合法，按迭代顺序使用', () => {
+  const counts = Object.create(null)
+  counts.info = 1
+  counts.__proto__ = 2
+  globalThis.__logWasm = { summary: () => ({ types: ['a'], counts }) }
+  assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER).levels, [
+    'info',
+    '__proto__',
+  ])
+  assert.equal(bridge.summarizeLogTypes(logs, LEVEL_ORDER).counts, counts)
+})
+
+test('TS 分类统计：类型字典序去重，counts 为按级别顺序的级别计数', () => {
+  const summary = bridge.summarizeLogTypesTs(logs, LEVEL_ORDER)
+  assert.deepEqual(summary.types, [
+    '__proto__',
+    'dns:',
+    'inbound/tun[tun-in]:',
+    'numeric',
+    'router:',
+    'single-word',
+  ])
+  assert.equal(Object.getPrototypeOf(summary.counts), null)
+  assert.deepEqual(
+    { ...summary.counts },
+    {
+      debug: 1,
+      info: 3,
+      warning: 1,
+      error: 1,
+      custom: 1,
+      12: 1,
+      2: 1,
+      ['__proto__']: 1,
+    },
+  )
+  assert.deepEqual(
+    Object.keys(summary.counts).filter((key) => LEVEL_ORDER.includes(key)),
+    ['debug', 'info', 'warning', 'error'],
+  )
+})
+
+test('TS 回退的级别选项保留未知级别首次出现顺序（含数字级别）', () => {
+  globalThis.__logWasm = {}
+  assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER).levels, [
+    'debug',
+    'info',
+    'warning',
+    'error',
+    'custom',
+    '12',
+    '2',
+    '__proto__',
+  ])
 })
 
 test('TS 导出格式：制表符、填充、换行、Unicode 与原实现逐字节一致', () => {

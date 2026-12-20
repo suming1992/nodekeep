@@ -43,7 +43,8 @@ import type { LogWithSeq } from '@/types'
 import { computed } from 'vue'
 
 const isLogTable = computed(() => logDisplayStyle.value === LIST_DISPLAY_STYLE.TABLE)
-provideLogCardRenderer(() => !isLogTable.value)
+// 卡片与表格共用同一 WASM 实例与线性内存（筛选、统计、导出也走它），离页释放，异常回退原 Vue/TS
+provideLogCardRenderer(() => true)
 const { padding } = usePaddingForViews({
   offsetTop: 0,
   offsetBottom: 0,

@@ -2221,6 +2221,145 @@ const waitForNativeSubscriptions = async (mock, timeout = 15000) => {
   return methods.every((_, index) => results[index] !== null)
 }
 
+// 源码模式下直接读取页面同一模块实例：卡片与表格共用单实例，四项入口实际走 WASM，强制 trap 后回退 TS 且可恢复。
+const LOG_WASM_MODULES = `Promise.all([
+  import('/src/components/logs/log-card-renderer.ts'),
+  import('/src/helper/log-wasm-bridge.ts'),
+  import('/src/assembly/logs.ts'),
+  import('/src/store/logs.ts'),
+  import('/src/store/settings.ts'),
+  import('/src/constant/index.ts'),
+])`
+const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
+  const inPage = (body) =>
+    page.evaluateJson(
+      `${LOG_WASM_MODULES}.then(([renderer, bridge, assembly, store, settings, constant]) =>
+        JSON.stringify((() => { ${body} })()))`,
+    )
+  const diagnostics = () => inPage('return renderer.getLogWasmDiagnostics()')
+  const waitLoaded = () =>
+    waitProbe(
+      `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().memoryBytes > 0)`,
+    )
+  // 各入口在页面内与原 TS 逻辑逐项对照（筛选按 beta.7 原实现，统计与导出按回退函数）
+  const compareEntries = () =>
+    inPage(`
+      const logs = assembly.logs.value;
+      const order = ['trace', 'debug', 'info', 'warning', 'error', 'fatal', 'panic', 'silent'];
+      const filtered = bridge.filterLogsByType(logs, 'wasm-diag');
+      const expectedFilter = logs.filter((log) => log.payload.includes('wasm-diag') || log.type === 'wasm-diag');
+      const options = bridge.summarizeLogFilterOptions(logs, order);
+      const ts = bridge.summarizeLogTypesTs(logs, order);
+      return {
+        rows: logs.length,
+        filter: filtered.length === expectedFilter.length && filtered.every((log, i) => log === expectedFilter[i]),
+        filtered: filtered.length,
+        summary: JSON.stringify(options.types) === JSON.stringify(ts.types) &&
+          JSON.stringify(options.levels) === JSON.stringify(Object.keys(ts.counts)),
+        levels: options.levels,
+        export: bridge.formatLogsForExport(logs) === bridge.formatLogsForExportTs(logs),
+      };`)
+  const allMatch = (result) =>
+    result.rows > 0 && result.filtered > 0 && result.filter && result.summary && result.export
+
+  await navigate(page, '#/logs')
+  await waitLoaded()
+  const loaded = await diagnostics()
+  mock.pushLogs({
+    messages: [
+      { level: 4, message: 'wasm-diag info-row' },
+      { level: 3, message: 'wasm-diag warn-row' },
+      { level: 2, message: 'other error-row' },
+    ],
+  })
+  assert.notEqual(await waitForBodyIncludes(page, 'other error-row'), null)
+  await waitProbe(
+    `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().calls.render > ${loaded.calls.render})`,
+  )
+
+  // 页面自身的类型筛选（LogsPage）与下拉统计（LogsCtrl）走 WASM
+  await inPage(`store.logTypeFilter.value = 'wasm-diag'; return true`)
+  assert.notEqual(await waitForBodyExcludes(page, 'other error-row'), null)
+  assert.equal(await bodyIncludes(page, 'wasm-diag warn-row'), true)
+  const typed = await diagnostics()
+  assert.ok(typed.calls.filter > loaded.calls.filter, 'LogsPage 类型筛选调用 WASM')
+  assert.ok(typed.calls.summarize > loaded.calls.summarize, 'LogsCtrl 分类统计调用 WASM')
+  const entries = await compareEntries()
+  assert.ok(allMatch(entries), JSON.stringify(entries))
+  const active = await diagnostics()
+  assert.ok(active.calls.export > typed.calls.export, '导出调用 WASM')
+  for (const name of ['render', 'filter', 'summarize', 'export']) {
+    assert.ok(active.calls[name] > 0, `${name} 实际调用计数 > 0`)
+  }
+  check(
+    '日志四项入口实际走 WASM，结果与原 TS 一致',
+    true,
+    JSON.stringify({ calls: active.calls, levels: entries.levels }),
+  )
+
+  // 卡片 ↔ 表格切换复用同一实例与线性内存，表格模式下筛选仍走 WASM
+  await inPage(`settings.logDisplayStyle.value = constant.LIST_DISPLAY_STYLE.TABLE; return true`)
+  await waitProbe('document.querySelectorAll("tbody tr").length > 0')
+  mock.pushLogs({ messages: [{ level: 4, message: 'wasm-diag table-row' }] })
+  assert.notEqual(await waitForBodyIncludes(page, 'wasm-diag table-row'), null)
+  const table = await diagnostics()
+  await inPage(`settings.logDisplayStyle.value = constant.LIST_DISPLAY_STYLE.CARD; return true`)
+  await waitProbe('document.querySelectorAll("[data-index] .base-container > div").length > 0')
+  await waitProbe(
+    `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().calls.render > ${table.calls.render})`,
+  )
+  const switched = await diagnostics()
+  assert.ok(table.calls.filter > active.calls.filter, '表格模式筛选调用 WASM')
+  assert.equal(table.instances, loaded.instances)
+  assert.equal(switched.instances, loaded.instances)
+  assert.equal(switched.releases, loaded.releases)
+  assert.ok(table.memoryBytes > 0 && switched.memoryBytes >= table.memoryBytes)
+  check(
+    '卡片与表格往返切换共用单实例，instances 不增长',
+    true,
+    `instances=${switched.instances} memory=${switched.memoryBytes}`,
+  )
+
+  // 强制 trap：各入口回退原 TS 且结果一致、页面行不丢；清除后重新进入日志页恢复 WASM
+  let expectedInstances = switched.instances
+  for (const operation of ['filter', 'summarize', 'export', 'render']) {
+    const before = await diagnostics()
+    await inPage(`renderer.setLogWasmForcedFailure(${JSON.stringify(operation)}); return true`)
+    if (operation === 'render') {
+      // 新行置顶必然触发卡片渲染，渲染入口 trap 后由 Vue 卡片接替
+      mock.pushLogs({ messages: [{ level: 4, message: 'wasm-diag render-trap-row' }] })
+      await waitProbe(
+        `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().memoryBytes === 0)`,
+      )
+    }
+    const fallback = await compareEntries()
+    const failed = await diagnostics()
+    assert.ok(allMatch(fallback), `${operation}: ${JSON.stringify(fallback)}`)
+    assert.equal(failed.releases, before.releases + 1, `${operation} trap 释放实例`)
+    assert.equal(failed.memoryBytes, 0)
+    assert.equal(await bodyIncludes(page, 'wasm-diag info-row'), true)
+    assert.equal(await bodyIncludes(page, 'wasm-diag table-row'), true)
+    if (operation === 'render') {
+      assert.notEqual(await waitForBodyIncludes(page, 'wasm-diag render-trap-row'), null)
+    }
+    await inPage('renderer.setLogWasmForcedFailure(null); return true')
+
+    await navigate(page, '#/proxies')
+    await navigate(page, '#/logs')
+    await waitLoaded()
+    expectedInstances++
+    const recovered = await compareEntries()
+    const after = await diagnostics()
+    assert.ok(allMatch(recovered), `${operation} 恢复: ${JSON.stringify(recovered)}`)
+    assert.equal(after.instances, expectedInstances)
+    for (const name of ['filter', 'summarize', 'export']) {
+      assert.ok(after.calls[name] > failed.calls[name], `${operation} 清除后 ${name} 恢复 WASM`)
+    }
+    check(`强制 ${operation} trap 回退 TS 一致、行不丢，清除后恢复 WASM`, true)
+  }
+  await inPage(`store.logTypeFilter.value = ''; return true`)
+}
+
 const runLogCardScenario = async ({ appUrl, browser }) => {
   section('日志卡片：Rust WASM、纯文本、无空白回退及生命周期')
   const mock = await createSingboxMockServer({ authToken: 'test-secret' })
@@ -2442,6 +2581,8 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
       await waitProbe('window.logCards.releases === 3 && window.logCards.aborted === 3')
       assert.notEqual(await waitForBodyExcludes(page, 'after-navigation'), null)
       check('切页丢弃过期加载，往返恢复 Rust 渲染，离页释放实例和卡片 DOM', true)
+
+      if (SOURCE_MODE) await runLogWasmDiagnostics({ page, mock, waitProbe })
     }
   } finally {
     page?.close()
