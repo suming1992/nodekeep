@@ -12,6 +12,7 @@
  *   node test/m3-regression.mjs --singbox-only # Beta 原生 gRPC-Web、分组速率与 WASM 执行
  *   NODEKEEP_STABLE_TEST_DIST=<v3.32.5 dist> node test/m3-regression.mjs --beta-storage-only
  *   node test/m3-regression.mjs --singbox-only --stream-speeds --wasm-load-failure # Beta 降级
+ *   node test/m3-regression.mjs --card-sort --mobile # 卡片完整行序，可附加 --wasm-load-failure
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
  * 页面脚本层与 Chrome DNS 层双重拦截外部网络及 127.0.0.1:9090 默认端口，
@@ -61,6 +62,7 @@ const { values } = parseArgs({
     'native-failures': { type: 'boolean', default: false },
     'stream-speeds': { type: 'boolean', default: false },
     'singbox-only': { type: 'boolean', default: false },
+    'card-sort': { type: 'boolean', default: false },
     'beta-storage-only': { type: 'boolean', default: false },
     'wasm-load-failure': { type: 'boolean', default: false },
     'static-subpath': { type: 'boolean', default: false },
@@ -234,6 +236,22 @@ const openAppPage = async ({
           return { ...result, instance: { exports: { ...exports, aggregate(...input) {
             window.aggregationCalls++;
             return exports.aggregate(...input);
+          } } } };
+        };`,
+    })
+  }
+  if (values['card-sort']) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.cardSortCalls = 0;
+        const instantiateCardSort = WebAssembly.instantiate.bind(WebAssembly);
+        WebAssembly.instantiate = async (...args) => {
+          const result = await instantiateCardSort(...args);
+          const exports = result.instance?.exports;
+          if (!exports?.sort_positions) return result;
+          if (${values['wasm-load-failure']}) throw new Error('Test card sort WASM failure');
+          return { ...result, instance: { exports: { ...exports, sort_positions(direction) {
+            window.cardSortCalls++;
+            return exports.sort_positions(direction);
           } } } };
         };`,
     })
@@ -2918,6 +2936,145 @@ const makeNativeConnections = (prefix, domain, rule) => {
   return [connection]
 }
 
+const runCardSortScenario = async ({ appUrl, browser }) => {
+  section('连接卡片：五键双向完整顺序与批量断开')
+  assert.ok(SOURCE_MODE, '完整行序断言需要 Vite 源码模式')
+  const base = makeNativeConnections('card', 'card.example', 'Match')[0]
+  const mock = await createSingboxMockServer({
+    authToken: 'test-secret',
+    connections: ['z', 'a', 'b', 'c', 'other'].map((id, index) => ({
+      ...base,
+      id,
+      domain: id === 'other' ? 'other.example' : `target-${id}.example`,
+      createdAt: index === 3 ? 0 : base.createdAt + (index % 2),
+      uplinkTotal: [70, 30, 70, 10, 50][index],
+      downlinkTotal: [30, 90, 30, 50, 60][index],
+    })),
+  })
+  let page
+  try {
+    page = await openAppPage({
+      browser,
+      appUrl,
+      hash: '#/connections',
+      seedEntries: {
+        'setup/api-list': JSON.stringify([streamBackend('Card Sort', mock, 'singbox')]),
+        'setup/active-uuid': 'Card Sort',
+        'config/language': 'en-US',
+        'config/auto-ip-check': 'false',
+        'config/connection-display-style': 'card',
+        'config/connection-sort-type': 'download',
+        'config/quick-filter-enabled': 'false',
+      },
+    })
+    assert.notEqual(await waitForBodyIncludes(page, 'target-z.example'), null)
+    if (!values['wasm-load-failure']) {
+      assert.notEqual(await waitFor(() => page.evaluate('window.cardSortCalls > 0')), null)
+    }
+    const readStore = (script) =>
+      page.evaluateJson(`Promise.all([
+        import('/src/store/connections.ts'),
+        import('/src/helper/index.ts'),
+      ]).then(([store, helper]) => JSON.stringify((() => { ${script} })()))`)
+    const assertSequences = async () => {
+      const sequences = await readStore(`
+        const extractors = {
+          uploadSpeed: (row) => row.uploadSpeed,
+          downloadSpeed: (row) => row.downloadSpeed,
+          upload: helper.getConnectionUpload,
+          download: helper.getConnectionDownload,
+          connectTime: (row) => {
+            const start = helper.getConnectionStart(row)
+            return typeof start === 'number' ? start : Date.parse(start) || 0
+          },
+        }
+        return Object.entries(extractors).flatMap(([key, value]) => ['asc', 'desc'].map(direction => {
+          store.connectionSortType.value = key
+          store.connectionSortDirection.value = direction
+          const actual = store.renderConnections.value
+          const expected = store.connections.value.slice().sort((left, right) => {
+            const [a, b] = direction === 'desc' ? [right, left] : [left, right]
+            const difference = value(a) - value(b)
+            return difference === 0 ? a.id.localeCompare(b.id) : difference
+          })
+          return { key, direction, actual: actual.map(row => row.id),
+            expected: expected.map(row => row.id), sameObjects: actual.every((row, i) => row === expected[i]) }
+        }))
+      `)
+      for (const { key, direction, actual, expected, sameObjects } of sequences) {
+        assert.equal(actual.length, 5)
+        assert.deepEqual(actual, expected, `${key} ${direction}`)
+        assert.equal(sameObjects, true, `${key} ${direction} row identity`)
+      }
+    }
+    await assertSequences()
+    mock.pushConnectionDelta('z', { uplinkDelta: 103, downlinkDelta: 509 })
+    mock.pushConnectionDelta('b', { uplinkDelta: 205, downlinkDelta: 307 })
+    assert.notEqual(
+      await waitFor(async () =>
+        (await readNativeOverview(page)).active.some(
+          (row) => row.uploadSpeed > 0 && row.downloadSpeed > 0,
+        ),
+      ),
+      null,
+    )
+    await toggleConnectionsPause(page)
+    await assertSequences()
+    await toggleConnectionsPause(page)
+    await assertSequences()
+    assert.equal((await page.evaluate('window.cardSortCalls')) > 0, !values['wasm-load-failure'])
+
+    assert.ok(mock.pushConnectionClosed('c'))
+    assert.notEqual(
+      await waitFor(async () => (await readNativeOverview(page)).closed.includes('c')),
+      null,
+    )
+    await selectConnectionTab(page, 'allConnections')
+    const { renderedTargets, expectedTargets } = await readStore(`
+      store.connectionFilter.value = 'target-'
+      store.connectionSortType.value = 'upload'
+      store.connectionSortDirection.value = 'desc'
+      const candidates = store.connections.value
+        .filter(row => helper.getHostFromConnection(row).includes('target-') && !store.isClosedConnection(row))
+      const expectedTargets = candidates.sort((a, b) =>
+        helper.getConnectionUpload(b) - helper.getConnectionUpload(a) || b.id.localeCompare(a.id)
+      ).map(row => row.id)
+      const renderedTargets = store.renderConnections.value
+        .filter(row => !store.isClosedConnection(row)).map(row => row.id)
+      return { renderedTargets, expectedTargets }
+    `)
+    assert.equal(expectedTargets.length, 3)
+    assert.deepEqual(renderedTargets, expectedTargets)
+    assert.equal(
+      await page.evaluate(`(() => {
+      const close = [...document.querySelectorAll('button.btn-circle.btn-sm[aria-label]')]
+        .find(button => button.getAttribute('aria-label') === 'Close')
+      if (!close || close.disabled) return false
+      close.click()
+      return true
+    })()`),
+      true,
+    )
+    assert.notEqual(await waitFor(() => mock.state.closeRequests.length === 3), null)
+    assert.deepEqual(
+      mock.state.closeRequests.map(({ id }) => id).sort(),
+      expectedTargets.slice().sort(),
+    )
+    assert.deepEqual(
+      mock.state.connections.map(({ id }) => id),
+      ['other'],
+    )
+    check('五键双向保留完整行序及原对象，含同值、零速、暂停与历史断开目标', true)
+    check(
+      values['wasm-load-failure'] ? '浏览器加载失败回退 TS' : '浏览器实际执行 Rust 排序导出',
+      true,
+    )
+  } finally {
+    await page?.close()
+    await mock.close()
+  }
+}
+
 const runNativeSwitchIsolationScenario = async ({ appUrl, browser }) => {
   section('原生 M3 切换隔离：A → B → A 五路流/连接/日志/状态互不串扰')
   const mockA = await createSingboxMockServer({
@@ -3614,7 +3771,9 @@ if (MOCK_ONLY) {
     console.log(
       `M3 回归来源: ${SOURCE_MODE ? '真实源码 (Vite dev)' : 'dist 构建产物'}，视口: ${values.mobile ? '390×844' : '1440×980'}`,
     )
-    if (values['beta-storage-only']) {
+    if (values['card-sort']) {
+      await runCardSortScenario({ appUrl: app.url, browser })
+    } else if (values['beta-storage-only']) {
       for (const edited of [false, true]) {
         await checkBetaStorageLifecycle({ appUrl: app.url, browser }, edited)
       }

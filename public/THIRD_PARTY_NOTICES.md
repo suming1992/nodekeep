@@ -29,10 +29,10 @@ queried from the user's browser storage.
 
 IP geolocation data provided by DB-IP.com.
 
-## Proxy group aggregation WASM
+## Rust WASM modules
 
-NodeKeep's `rust/proxy-group-aggregation.rs` is covered by the repository's MIT
-license. The WASM is compiled without Cargo, third-party crates, or JS bindings
+NodeKeep's `rust/proxy-group-aggregation.rs` and `rust/connection-card-sort.rs`
+are covered by the repository's MIT license. The modules are compiled without Cargo, third-party crates, or JS bindings
 packages. Its inputs are the NodeKeep source and the precompiled Rust standard
 library and runtime support shipped for `wasm32-unknown-unknown`. Rust's
 standard library is dual-licensed under Apache-2.0 or MIT, with exceptions and
@@ -47,7 +47,8 @@ The license texts and LLVM exception are included in the same directory.
   (manifest SHA-256 `48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201`).
 - Target standard library archive: https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-wasm32-unknown-unknown.tar.xz
   (manifest SHA-256 `8021de8ffd8f11cd1f745fc9ea3cb3f48f6f4de453684aea7fd6e6d75c37a1f1`).
-- WASM SHA-256: `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`.
+- Proxy group aggregation WASM SHA-256: `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`.
+- Connection card sort WASM SHA-256: `9363b6eb9fb4654b1a37d8f0cfde62c15e6d7a819dad5399970ad4f36e0776f5`.
 
 Rebuild with the pinned compiler and target installed:
 
@@ -56,4 +57,10 @@ rustc --target wasm32-unknown-unknown --crate-type cdylib --edition 2021 \
   -C opt-level=z -C lto=fat -C panic=abort -C strip=symbols \
   -C link-arg=--max-memory=16777216 rust/proxy-group-aggregation.rs \
   -o src/helper/proxy-group-aggregation.wasm
+
+rustc --target wasm32-unknown-unknown --crate-type cdylib --edition 2021 \
+  -C opt-level=z -C lto=fat -C panic=abort -C strip=symbols \
+  -C link-arg=--max-memory=16777216 rust/connection-card-sort.rs \
+  -o src/helper/connection-card-sort.wasm
+chmod 644 src/helper/connection-card-sort.wasm
 ```

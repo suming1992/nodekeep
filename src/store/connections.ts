@@ -9,6 +9,8 @@ import {
   CONNECTION_TAB_TYPE,
   SORT_DIRECTION,
   SORT_TYPE,
+  SORT_TYPE_VALUE_KIND,
+  SORT_VALUE_KIND,
   isConnectionGroupableKey,
   type ConnectionGroupableKey,
 } from '@/constant'
@@ -23,6 +25,8 @@ import {
   getInboundUserFromConnection,
   getNetworkTypeFromConnection,
 } from '@/helper'
+import { createWasmCardSorter, loadWasmCardSorter } from '@/helper/connection-card-sort'
+import cardSortWasmUrl from '@/helper/connection-card-sort.wasm?url&no-inline'
 import { toSearchRegex } from '@/helper/search'
 import type { Connection } from '@/types'
 import { computed, ref } from 'vue'
@@ -68,6 +72,24 @@ export const sourceIPFilter = ref<string[] | null>(null)
 const isDesc = computed(() => {
   return connectionSortDirection.value === SORT_DIRECTION.DESC
 })
+
+const cardSorterReady = ref(false)
+let cardSorter: ReturnType<typeof loadWasmCardSorter> | undefined
+
+const getCardSorter = () => {
+  if (!cardSorter) {
+    cardSorter = loadWasmCardSorter(async () => {
+      const response = await fetch(cardSortWasmUrl)
+      if (!response.ok) throw new Error('Connection card sort module unavailable')
+      const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
+      return createWasmCardSorter(instance)
+    })
+    void cardSorter.ready.then(() => {
+      cardSorterReady.value = true
+    })
+  }
+  return cardSorter
+}
 
 const sortKeyFunctionMap: Record<SORT_TYPE, (connection: Connection) => string | number> = {
   [SORT_TYPE.HOST]: getHostFromConnection,
@@ -159,6 +181,17 @@ export const renderConnections = computed(() => {
   const sortType = isConnectionCard.value ? connectionSortType.value : SORT_TYPE.HOST
   const getSortKey = sortKeyFunctionMap[sortType]
   const desc = isConnectionCard.value && isDesc.value
+  if (
+    isConnectionCard.value &&
+    filtered.length > 1 &&
+    SORT_TYPE_VALUE_KIND[sortType] !== SORT_VALUE_KIND.TEXT
+  ) {
+    const sorter = getCardSorter()
+    if (cardSorterReady.value) {
+      const sorted = sorter.sort(filtered, getSortKey, desc)
+      if (sorted) return sorted
+    }
+  }
   const decorated: [string | number, string, Connection][] = filtered.map((conn) => [
     getSortKey(conn),
     conn.id,
