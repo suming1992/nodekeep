@@ -1,5 +1,13 @@
 import { can } from '@/assembly/backend'
-import { initLogs, isPaused, logLevel, logs, supportedLogLevels } from '@/assembly/logs'
+import {
+  clearLogs,
+  initLogs,
+  isPaused,
+  logLevel,
+  logs,
+  supportedLogLevels,
+  togglePaused,
+} from '@/assembly/logs'
 import { backendSessionSeq, isBackendSwitching } from '@/composables/use-backend-session'
 import { useCtrlsBar } from '@/composables/use-ctrls-bar'
 import { useTooltip } from '@/composables/use-tooltip'
@@ -251,13 +259,13 @@ export default defineComponent({
           </button>
           <button
             class="btn btn-circle btn-sm"
-            onClick={() => (isPaused.value = !isPaused.value)}
+            onClick={togglePaused}
           >
             {isPaused.value ? <PlayIcon class="h-4 w-4" /> : <PauseIcon class="h-4 w-4" />}
           </button>
           <button
             class="btn btn-circle btn-sm"
-            onClick={() => (logs.value = [])}
+            onClick={clearLogs}
           >
             <XMarkIcon class="h-4 w-4" />
           </button>

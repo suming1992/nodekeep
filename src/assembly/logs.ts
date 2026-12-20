@@ -8,6 +8,7 @@ import { throttle } from 'lodash'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { can, core, Core } from './backend'
 import { driver } from './driver'
+import { createLogBuffer } from './log-buffer'
 
 export const logs = shallowRef<LogWithSeq[]>([])
 export const isPaused = ref(false)
@@ -48,6 +49,7 @@ const createSourceIPMatchers = () => {
 }
 
 let cancel: (() => void) | undefined
+let buffer: ReturnType<typeof createLogBuffer<LogWithSeq>> | undefined
 
 export const initLogs = () => {
   stopLogs()
@@ -55,13 +57,17 @@ export const initLogs = () => {
 
   let active = true
   let seq = 1
-  let pending: LogWithSeq[] = []
   let matchers = createSourceIPMatchers()
 
-  const flush = throttle(() => {
-    logs.value = pending.concat(logs.value).slice(0, logRetentionLimit.value)
-    pending = []
-  }, 500)
+  const current = createLogBuffer<LogWithSeq>({
+    wait: 500,
+    throttle,
+    isPaused: () => isPaused.value,
+    read: () => logs.value,
+    write: (next) => (logs.value = next),
+    limit: () => logRetentionLimit.value,
+  })
+  buffer = current
 
   const stopWatch = watch(
     () => [sourceIPLabelList.value, activeBackend.value],
@@ -72,8 +78,7 @@ export const initLogs = () => {
   const subscription = driver().logs.subscribe(logLevel.value, (batch: Log[], reset) => {
     if (!active) return
     if (reset) {
-      flush.cancel()
-      pending = []
+      current.drop()
       logs.value = []
     }
     for (const data of batch) {
@@ -87,7 +92,7 @@ export const initLogs = () => {
         payload = payload.replace(regex, label)
       }
 
-      pending.unshift({
+      current.add({
         ...data,
         payload,
         time: dayjs().format('HH:mm:ss'),
@@ -95,13 +100,14 @@ export const initLogs = () => {
       })
     }
 
-    flush()
+    current.schedule()
   })
 
   cancel = () => {
     active = false
     stopWatch()
-    flush.cancel()
+    current.drop()
+    if (buffer === current) buffer = undefined
     subscription.close()
   }
 }
@@ -110,4 +116,16 @@ export const stopLogs = () => {
   cancel?.()
   cancel = undefined
   logs.value = []
+}
+
+/** 清空：同时作废尚未显示的批次，不重启订阅、不通知内核 */
+export const clearLogs = () => {
+  buffer?.drop()
+  logs.value = []
+}
+
+/** 暂停立即冻结显示；恢复时补显示暂停前已收到的批次一次 */
+export const togglePaused = () => {
+  isPaused.value = !isPaused.value
+  if (!isPaused.value) buffer?.resume()
 }
