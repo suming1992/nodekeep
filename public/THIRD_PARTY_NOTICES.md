@@ -52,7 +52,8 @@ The license texts and LLVM exception are included in the same directory.
 - Proxy group aggregation WASM SHA-256: `82ee3ccecf71bafd187af71f45d2d06b762e09a1a901284a7bfc5e58933c47d8`.
 - Connection card sort WASM SHA-256: `9363b6eb9fb4654b1a37d8f0cfde62c15e6d7a819dad5399970ad4f36e0776f5`.
 - Active connection aggregation WASM SHA-256: `2bcfd28ecdecf57fd398c7da8d3a67f66df1ec3719197dcfcf642155d714d741`.
-- Log card renderer WASM SHA-256: `25ddbd80dc7a7088c8dc14eaf20c50188b2d94b65d6d6175f4ecd51845ece88e`.
+- Log WASM module (card rendering, filtering, type summaries, and export formatting):
+  35,795 bytes, SHA-256 `a838721ebfe4ee0db1ed70e8ec8df2bec96d331da6ba81080dd65b9199510200`.
 
 Rebuild with the pinned compiler and target installed:
 
