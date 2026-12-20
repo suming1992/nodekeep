@@ -1,4 +1,4 @@
-- Connection card sorting for upload/download speed, traffic totals, and connect time now uses Rust/WASM (with safe TypeScript fallback).
+- Active connection grouping and aggregation in Overview Connection Statistics now uses Rust/WASM (with safe TypeScript fallback).
 
 This pre-release is for testing only. Keep it separate from your stable installation.
 
