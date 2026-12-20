@@ -12,6 +12,7 @@
  *   node test/m3-regression.mjs --singbox-only # Beta 原生 gRPC-Web、分组速率与 WASM 执行
  *   NODEKEEP_STABLE_TEST_DIST=<v3.32.5 dist> node test/m3-regression.mjs --beta-storage-only
  *   node test/m3-regression.mjs --singbox-only --stream-speeds --wasm-load-failure # Beta 降级
+ *   node test/m3-regression.mjs --active-aggregation # 五维连接统计，可附加 --wasm-load-failure
  *   node test/m3-regression.mjs --card-sort --mobile # 卡片完整行序，可附加 --wasm-load-failure
  *
  * 全程只使用本地合成数据、一次性 headless 浏览器与 127.0.0.1 模拟服务；
@@ -62,6 +63,7 @@ const { values } = parseArgs({
     'native-failures': { type: 'boolean', default: false },
     'stream-speeds': { type: 'boolean', default: false },
     'singbox-only': { type: 'boolean', default: false },
+    'active-aggregation': { type: 'boolean', default: false },
     'card-sort': { type: 'boolean', default: false },
     'beta-storage-only': { type: 'boolean', default: false },
     'wasm-load-failure': { type: 'boolean', default: false },
@@ -252,6 +254,27 @@ const openAppPage = async ({
           return { ...result, instance: { exports: { ...exports, sort_positions(direction) {
             window.cardSortCalls++;
             return exports.sort_positions(direction);
+          } } } };
+        };`,
+    })
+  }
+  if (values['active-aggregation']) {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.historyAggregationCalls = 0;
+        const instantiateHistory = WebAssembly.instantiate.bind(WebAssembly);
+        WebAssembly.instantiate = async (...args) => {
+          const result = await instantiateHistory(...args);
+          const exports = result.instance?.exports;
+          if (!exports?.aggregate_history) return result;
+          if (${values['wasm-load-failure']}) throw new Error('Test history aggregation load failure');
+          return { ...result, instance: { exports: { ...exports, aggregate_history(groups) {
+            window.historyAggregationCalls++;
+            if (window.historyAggregationFailure === 'trap') throw new WebAssembly.RuntimeError('Test trap');
+            const pointer = exports.aggregate_history(groups);
+            if (window.historyAggregationFailure === 'output') {
+              new Float64Array(exports.memory.buffer, pointer, groups * 3)[2] = 0;
+            }
+            return pointer;
           } } } };
         };`,
     })
@@ -2936,6 +2959,214 @@ const makeNativeConnections = (prefix, domain, rule) => {
   return [connection]
 }
 
+const runActiveAggregationScenario = async ({ appUrl, browser }) => {
+  section('概览连接统计：五维累计、关闭历史、后端切换及故障回退')
+  assert.ok(SOURCE_MODE, '逐组统计对照需要 Vite 源码模式')
+  const base = makeNativeConnections('history', 'z.example.com', 'Match')[0]
+  const fixture = [
+    { ...base, id: 'large', uplinkTotal: 0, downlinkTotal: 2 ** 53 },
+    {
+      ...base,
+      id: 'zero',
+      source: '192.168.1.2:51000',
+      domain: '',
+      outbound: '',
+      chainList: [],
+      processInfo: undefined,
+      uplinkTotal: 0,
+      downlinkTotal: 0,
+    },
+    {
+      ...base,
+      id: 'repeat',
+      domain: 'a.example.com',
+      chainList: ['Proxy', 'Node-A', 'Proxy', 'Node-A'],
+      uplinkTotal: 11,
+      downlinkTotal: 1,
+    },
+    { ...base, id: 'small', uplinkTotal: 7, downlinkTotal: 1 },
+  ]
+  const mockA = await createSingboxMockServer({ authToken: 'test-secret', connections: fixture })
+  const mockB = await createSingboxMockServer({
+    authToken: 'test-secret',
+    connections: [{ ...base, id: 'large', domain: 'other.example.net', downlinkTotal: 13 }],
+  })
+  let page
+  try {
+    page = await openAppPage({
+      browser,
+      appUrl,
+      hash: '#/overview',
+      seedEntries: {
+        'setup/api-list': JSON.stringify([
+          streamBackend('History A', mockA, 'singbox'),
+          streamBackend('History B', mockB, 'singbox'),
+        ]),
+        'setup/active-uuid': 'History A',
+        'config/auto-ip-check': 'false',
+        'config/overview-card-order': JSON.stringify(
+          JSON.parse(OVERVIEW_CARD_ORDER_SEED).map(({ card }) => ({
+            card,
+            visible: card === 'ConnectionHistory',
+          })),
+        ),
+      },
+    })
+    const dimensions = {
+      sourceIP: ['192.168.1.10', '192.168.1.2'],
+      destination: ['example.com', '93.184.216.34'],
+      process: ['curl', '-'],
+      outbound: ['Proxy', '-'],
+      proxyGroup: ['Node-A', '-'],
+    }
+    const snapshot = (type) =>
+      page.evaluateJson(`Promise.all([
+        import('/src/assembly/connections.ts'),
+        import('/src/store/conn-history.ts'),
+      ]).then(([connections, history]) => {
+        const table = Array.from(document.querySelectorAll('table'))
+          .find((node) => node.__vueParentComponent?.props.sortingKey === 'cache/connection-history-sorting')
+        const type = ${JSON.stringify(type)}
+        const active = connections.activeConnections.value
+        const closed = history.aggregatedDataMap.value[type]
+        const expected = history.mergeAggregatedData(closed, history.aggregateConnections(active, type))
+        return JSON.stringify({
+          actual: table?.__vueParentComponent.props.data,
+          expected, closed,
+          activeCount: active.length,
+          calls: window.historyAggregationCalls,
+        })
+      })`)
+    const selectDimension = async (index) => {
+      await page.evaluate(`Array.from(document.querySelectorAll('[role="combobox"]'))
+        .find((button) => button.classList.contains('w-32')).click()`)
+      assert.notEqual(
+        await waitFor(() =>
+          page.evaluate(
+            `document.querySelectorAll('[role="listbox"] [role="option"]').length === 5`,
+          ),
+        ),
+        null,
+      )
+      await page.evaluate(
+        `document.querySelectorAll('[role="listbox"] [role="option"]')[${index}].click()`,
+      )
+    }
+    const loadingFailure = values['wasm-load-failure']
+    assert.notEqual(
+      await waitFor(async () => {
+        const { actual, activeCount, calls } = await snapshot('sourceIP')
+        return actual?.length === 2 && activeCount === 4 && (loadingFailure || calls > 0)
+      }),
+      null,
+    )
+
+    for (const [index, [type, keys]] of Object.entries(dimensions).entries()) {
+      const before = (await snapshot(type)).calls
+      if (index > 0) await selectDimension(index)
+      const { actual, expected, calls } = await snapshot(type)
+      assert.deepEqual(actual, expected, type)
+      assert.deepEqual(
+        actual.map(({ key }) => key),
+        keys,
+        type,
+      )
+      assert.deepEqual(
+        actual.map(({ download, upload, count }) => [download, upload, count]),
+        [
+          [2 ** 53, 18, 3],
+          [0, 0, 1],
+        ],
+        type,
+      )
+      if (index > 0) assert.equal(calls - before, loadingFailure ? 0 : 1, type)
+    }
+    check('五个维度逐组与 TS 一致，保留首见顺序及零流量计数', true)
+    check(
+      '浏览器执行真实 Rust，或加载失败时逐组回退',
+      loadingFailure === ((await snapshot('proxyGroup')).calls === 0),
+    )
+
+    if (!loadingFailure) {
+      for (const [index, [failure, type]] of [
+        ['trap', 'sourceIP'],
+        ['output', 'destination'],
+      ].entries()) {
+        const before = (await snapshot(type)).calls
+        await page.evaluate(`window.historyAggregationFailure = ${JSON.stringify(failure)}`)
+        await selectDimension(index)
+        const { actual, expected, calls } = await snapshot(type)
+        assert.deepEqual(actual, expected, failure)
+        assert.equal(calls - before, 1, failure)
+      }
+      check('真实调用异常或无效输出时，当前维度逐组回退 TS', true)
+    } else {
+      await selectDimension(1)
+    }
+
+    assert.ok(mockA.pushConnectionClosed('repeat'))
+    assert.notEqual(
+      await waitFor(
+        async () => {
+          const { closed, activeCount } = await snapshot('destination')
+          return activeCount === 3 && closed.length === 1
+        },
+        { timeout: 8000 },
+      ),
+      null,
+    )
+    for (const [type, [key]] of Object.entries(dimensions)) {
+      assert.deepEqual(
+        (await snapshot(type)).closed,
+        [{ key, download: 1, upload: 11, count: 1 }],
+        type,
+      )
+    }
+    const afterClose = await snapshot('destination')
+    assert.deepEqual(afterClose.actual, afterClose.expected)
+    assert.equal(
+      afterClose.actual.reduce((count, group) => count + group.count, 0),
+      4,
+    )
+    check('失败期间关闭连接，五维历史各累计一次，概览总条数保持不变', true)
+
+    await page.evaluate('window.historyAggregationFailure = undefined')
+    if (!loadingFailure) {
+      await selectDimension(0)
+      const recovered = await snapshot('sourceIP')
+      assert.deepEqual(recovered.actual, recovered.expected)
+      assert.equal(recovered.calls - afterClose.calls, 1)
+      await selectDimension(1)
+    }
+    const beforeSwitch = (await snapshot('destination')).calls
+    if (values.mobile) await navigate(page, '#/proxies')
+    await switchBackendViaUi(page, 'History A', 'History B')
+    await navigate(page, '#/overview')
+    assert.notEqual(
+      await waitFor(async () => {
+        const { actual, expected, closed, calls } = await snapshot('destination')
+        return (
+          closed.length === 0 &&
+          actual?.length === 1 &&
+          actual[0].key === 'example.net' &&
+          JSON.stringify(actual) === JSON.stringify(expected) &&
+          (loadingFailure || calls > beforeSwitch)
+        )
+      }),
+      null,
+    )
+    const switched = await snapshot('destination')
+    assert.deepEqual(switched.actual, [
+      { key: 'example.net', download: 13, upload: 1000, count: 1 },
+    ])
+    check('后端切换隔离旧活跃及历史，同 ID 只计一次，WASM 可恢复执行', true)
+  } finally {
+    await page?.close()
+    await mockA.close()
+    await mockB.close()
+  }
+}
+
 const runCardSortScenario = async ({ appUrl, browser }) => {
   section('连接卡片：五键双向完整顺序与批量断开')
   assert.ok(SOURCE_MODE, '完整行序断言需要 Vite 源码模式')
@@ -3771,7 +4002,9 @@ if (MOCK_ONLY) {
     console.log(
       `M3 回归来源: ${SOURCE_MODE ? '真实源码 (Vite dev)' : 'dist 构建产物'}，视口: ${values.mobile ? '390×844' : '1440×980'}`,
     )
-    if (values['card-sort']) {
+    if (values['active-aggregation']) {
+      await runActiveAggregationScenario({ appUrl: app.url, browser })
+    } else if (values['card-sort']) {
       await runCardSortScenario({ appUrl: app.url, browser })
     } else if (values['beta-storage-only']) {
       for (const edited of [false, true]) {

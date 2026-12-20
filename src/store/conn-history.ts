@@ -256,6 +256,26 @@ export const clearConnectionHistory = () =>
     return createAggregationMaps()
   })
 
+export const getConnectionHistoryKey = (connection: Connection, type: ConnectionHistoryType) => {
+  if (type === ConnectionHistoryType.SourceIP) {
+    return getConnectionSourceIP(connection)
+  } else if (type === ConnectionHistoryType.Destination) {
+    const hostkey = getConnectionHostname(connection)
+    if (ipaddr.IPv4.isValid(hostkey) || ipaddr.IPv6.isValid(hostkey)) {
+      return hostkey
+    }
+    return getDomain(hostkey, { allowPrivateDomains: true }) || hostkey
+  } else if (type === ConnectionHistoryType.Process) {
+    return getProcessFromConnection(connection)
+  } else if (type === ConnectionHistoryType.Outbound) {
+    return getConnectionChains(connection)[0] || '-'
+  } else if (type === ConnectionHistoryType.ProxyGroup) {
+    const chains = getConnectionChains(connection)
+    return chains[chains.length - 1] || '-'
+  }
+  return ''
+}
+
 export const aggregateConnections = (
   connections: Connection[],
   type: ConnectionHistoryType,
@@ -263,25 +283,7 @@ export const aggregateConnections = (
   const map = new Map<string, ConnectionHistoryData>()
 
   connections.forEach((connection) => {
-    let key: string = ''
-
-    if (type === ConnectionHistoryType.SourceIP) {
-      key = getConnectionSourceIP(connection)
-    } else if (type === ConnectionHistoryType.Destination) {
-      const hostkey = getConnectionHostname(connection)
-      if (ipaddr.IPv4.isValid(hostkey) || ipaddr.IPv6.isValid(hostkey)) {
-        key = hostkey
-      } else {
-        key = getDomain(hostkey, { allowPrivateDomains: true }) || hostkey
-      }
-    } else if (type === ConnectionHistoryType.Process) {
-      key = getProcessFromConnection(connection)
-    } else if (type === ConnectionHistoryType.Outbound) {
-      key = getConnectionChains(connection)[0] || '-'
-    } else if (type === ConnectionHistoryType.ProxyGroup) {
-      const chains = getConnectionChains(connection)
-      key = chains[chains.length - 1] || '-'
-    }
+    const key = getConnectionHistoryKey(connection, type)
 
     if (map.has(key)) {
       const existing = map.get(key)!

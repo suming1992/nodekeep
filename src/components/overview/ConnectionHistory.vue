@@ -133,6 +133,8 @@
 
 <script setup lang="ts">
 import { activeConnections } from '@/assembly/connections'
+import { createActiveConnectionAggregator } from '@/helper/active-connection-aggregation'
+import activeAggregationWasmUrl from '@/helper/active-connection-aggregation.wasm?url&no-inline'
 import { ConnectionHistoryType } from '@/helper/indexeddb'
 import SelectInput from '@/components/common/SelectInput.vue'
 import { showNotification } from '@/helper/notification'
@@ -145,12 +147,13 @@ import {
   aggregateConnections,
   aggregatedDataMap,
   clearConnectionHistory,
+  getConnectionHistoryKey,
   mergeAggregatedData,
 } from '@/store/conn-history'
 import { QuestionMarkCircleIcon, TrashIcon } from '@heroicons/vue/24/outline'
 import type { ColumnDef } from '@tanstack/vue-table'
 import dayjs from 'dayjs'
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DialogWrapper from '../common/DialogWrapper.vue'
 import ProxyName from '../proxies/ProxyName.vue'
@@ -176,12 +179,34 @@ const aggregationType = useStorage<ConnectionHistoryType>(
   'cache/connection-history-aggregation-type',
   ConnectionHistoryType.SourceIP,
 )
-const historicalData = computed(() => aggregatedDataMap.value[aggregationType.value])
-const aggregatedData = computed<ConnectionHistoryData[]>(() => {
-  const currentData = aggregateConnections(activeConnections.value, aggregationType.value)
+const wasmAggregate = shallowRef<ReturnType<typeof createActiveConnectionAggregator>>()
+void (async () => {
+  try {
+    const response = await fetch(activeAggregationWasmUrl)
+    if (!response.ok) return
+    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
+    wasmAggregate.value = createActiveConnectionAggregator(instance)
+  } catch {
+    // The active view can use TypeScript while WASM is unavailable.
+  }
+})()
 
-  return mergeAggregatedData(historicalData.value, currentData)
+const activeData = computed(() => {
+  const connections = activeConnections.value
+  const type = aggregationType.value
+  try {
+    const result = wasmAggregate.value?.(connections, (connection) =>
+      getConnectionHistoryKey(connection, type),
+    )
+    if (result) return result
+  } catch {
+    // Discard a failed invocation and recompute this snapshot in TypeScript.
+  }
+  return aggregateConnections(connections, type)
 })
+
+const historicalData = computed(() => aggregatedDataMap.value[aggregationType.value])
+const aggregatedData = computed(() => mergeAggregatedData(historicalData.value, activeData.value))
 
 const totalStats = computed(() => {
   return aggregatedData.value.reduce(
