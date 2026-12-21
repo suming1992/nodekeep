@@ -1,13 +1,19 @@
-// 日志 WASM 适配层（beta.8，beta.12 起兼任日志会话核心接入层，见文件末尾接口说明）。
+// 日志 WASM 适配层（beta.8；beta.12 起兼任统一 Rust 日志核心的接入层，见文件末尾）。
 // 直接转调 log-card-renderer.ts 的正式导出；未加载、出错或结果不合法时一律回退本文件里的原 TS 逻辑，
 // 结果、顺序与 beta.7 一致。
 import {
+  createLogCore,
   filterLogIndicesWithWasm as filterLogIndicesExport,
   formatLogsForExportWithWasm as formatLogsForExportExport,
+  getLogWasmDiagnostics,
+  LOG_CORE_REFRESH_MS,
   summarizeLogTypesWithWasm as summarizeLogTypesExport,
+  type LogCoreCommand,
+  type LogCoreRecord,
+  type LogCoreResult,
 } from '@/components/logs/log-card-renderer'
 import { toSearchRegex } from '@/helper/search'
-import type { Log, LogWithSeq } from '@/types'
+import type { LogWithSeq } from '@/types'
 
 // types：首空格前的分类，去重后字典序；counts：级别计数，按级别顺序迭代（未知级别按首次出现排最后）
 export type LogTypeSummary = { types: string[]; counts: Record<string, number> }
@@ -173,295 +179,148 @@ export const selectVisibleLogs = (
   })
 }
 
-// ==== beta.12 日志会话核心接口（单一订阅源 + 可插拔核心 + TS 故障降级）====
+// ==== beta.12 统一日志核心接入（契约：rust/LOG-CORE-CONTRACT.md）====
 //
-// 数据流（每个后端会话只有一条订阅，见 src/assembly/logs.ts）：
-//   驱动层按订阅阈值过滤（singbox-logs.ts，silent 不收）→ 会话：暂停中只占号；否则打 IP 标签、盖 HH:mm:ss
-//   → LogCore 编号入 pending → 500ms 节流 flush：pending（最新在前）+ rows，按保留上限截断 → logs.value
-// 编号语义：每次 initLogs（新会话/切换订阅级别/切换后端）从 1 开始；重连首包 reset 与「清空」只清数据，
-//   序号继续递增；暂停期间收到的日志占用序号但不入库；被上限淘汰的序号不复用。
-// 淘汰语义：flush 时 pending.concat(rows).slice(0, end)，end 由会话按 Array.prototype.slice 规则
-//   归一化为 [0, total] 的整数后传入（上限调小时，已显示的行到下一次 flush 才截断，与 beta.8 一致）。
-// 降级语义：Rust 核心任一调用抛错（含 WebAssembly.RuntimeError trap）或返回值不合法时，会话用
-//   「上次成功 flush 的 rows + 当时的 nextSeq」作为基线新建 TS 核心，重放基线之后的操作日志，
-//   再继续当前操作；不丢已接收历史、不重号，本页面生命周期内不再使用该提供者。
-
-/** 已通过订阅阈值、已打 IP 标签、已盖时间的日志，尚未编号 */
-export type AdmittedLog = Log & { time: string }
-
-/** 核心状态导出/导入格式（rows、pending 均为最新在前） */
-export interface LogCoreSnapshot {
-  readonly version: 1
-  readonly nextSeq: number
-  readonly rows: readonly LogWithSeq[]
-  readonly pending: readonly LogWithSeq[]
-}
-
-/**
- * 日志核心契约。TS 实现见 createTsLogCore（beta.8 原逻辑）；架构师的 Rust 核心实现同一契约后
- * 通过 setLogCoreProvider 注册。所有方法同步；抛错即视为故障。
- */
-export interface LogCore {
-  readonly kind: string
-  /** 依次编号放入 pending（最新在前），返回编号后的 nextSeq（= 调用前 nextSeq + batch.length） */
-  ingest(batch: readonly AdmittedLog[]): number
-  /** 暂停期间：只消耗 count 个序号，不入库；返回新的 nextSeq */
-  skip(count: number): number
-  /** 合并 pending 到 rows 前端并截断为前 end 条（end 已归一化），清空 pending，返回 rows（最新在前） */
-  flush(end: number): readonly LogWithSeq[]
-  /** 清空 rows 与 pending（清空按钮、重连 reset）；序号不回退 */
-  clear(): void
-  /** 只作废 pending（节流内未显示的批次） */
-  dropPending(): void
-  exportState(): LogCoreSnapshot
-  dispose(): void
-}
-
-export type LogCoreProvider = (snapshot?: LogCoreSnapshot) => LogCore | null
-
-/** beta.8 原逻辑的 TS 核心；也是故障降级目标 */
-export const createTsLogCore = (snapshot?: LogCoreSnapshot): LogCore => {
-  let nextSeq = snapshot?.nextSeq ?? 1
-  let rows: LogWithSeq[] = snapshot ? [...snapshot.rows] : []
-  let pending: LogWithSeq[] = snapshot ? [...snapshot.pending] : []
-  return {
-    kind: 'ts',
-    ingest(batch) {
-      for (const log of batch) pending.unshift({ ...log, seq: nextSeq++ })
-      return nextSeq
-    },
-    skip(count) {
-      nextSeq += count
-      return nextSeq
-    },
-    flush(end) {
-      rows = pending.concat(rows).slice(0, end)
-      pending = []
-      return rows
-    },
-    clear() {
-      rows = []
-      pending = []
-    },
-    dropPending() {
-      pending = []
-    },
-    exportState: () => ({ version: 1, nextSeq, rows: [...rows], pending: [...pending] }),
-    dispose() {
-      rows = []
-      pending = []
-    },
-  }
-}
-
-let logCoreProvider: LogCoreProvider | null = null
-let logCoreProviderFailed = false
-
-/** 注册首选核心（Rust）；传 null 恢复为纯 TS。重新注册会清除之前的故障标记 */
-export const setLogCoreProvider = (provider: LogCoreProvider | null) => {
-  logCoreProvider = provider
-  logCoreProviderFailed = false
-}
-
-const markProviderFailed = () => {
-  logCoreProviderFailed = true
-}
-
-/** 取首选核心；未注册、已故障、创建抛错或返回空时回退 TS 核心 */
-export const createPreferredLogCore = (): LogCore => {
-  if (logCoreProvider && !logCoreProviderFailed) {
-    try {
-      const core = logCoreProvider()
-      if (core) return core
-    } catch {
-      markProviderFailed()
-    }
-  }
-  return createTsLogCore()
-}
-
-/** Array.prototype.slice(0, limit) 的 end 归一化：返回 [0, total] 内的整数 */
-export const resolveSliceEnd = (total: number, limit: unknown) => {
-  const n = Number(limit)
-  const int = Number.isNaN(n) ? 0 : Math.trunc(n)
-  if (int < 0) return Math.max(total + int, 0)
-  return Math.min(int, total)
-}
+// 单一订阅源：src/assembly/logs.ts 每次 initLogs 只开一条驱动订阅，并经本控制器 open() 一次。
+// 控制器内只有一个 createLogCore() 实例；每次新订阅（含级别切换、切换后端）递增 generation，
+// 在注册传输回调之前发送 start。订阅门槛、序号、待刷新队列、保留截取与发布时机都由 Rust 决定；
+// 调用方只按 cancel → changed → schedule 的顺序执行结果，并按 LOG_CORE_REFRESH_MS 安排 500ms
+// lodash throttle（leading/trailing），节流回调发送 flush 并带上执行时的保留上限。
+// WASM 未加载、加载失败或运行中 trap 时，createLogCore 内部从 TS 镜像运行同一条命令，
+// 调用方拿到的结果与正常路径相同：不丢历史、不重号、不漏当批。本文件只统计实际走了哪条路径。
+export {
+  createLogCore,
+  LOG_CORE_REFRESH_MS,
+  type LogCoreCommand,
+  type LogCoreRecord,
+  type LogCoreResult,
+} from '@/components/logs/log-card-renderer'
 
 export interface Throttled {
   (): void
   cancel(): void
 }
 
-export interface LogSessionOptions {
-  wait: number
+export type LogCorePath = 'rust-wasm' | 'ts'
+
+export interface LogCoreDiagnostics {
+  /** 最近一次有效命令实际执行的核心：Rust WASM 成功提交为 'rust-wasm'，TS 镜像接管为 'ts' */
+  core: LogCorePath | 'idle'
+  generation: number
+  active: boolean
+  /** 有效命令计数：Rust 成功提交 / TS 镜像执行（含未加载与 trap 后重跑） */
+  dispatches: { rust: number; ts: number }
+  /** 运行中 trap（含增量解码失败）后由 TS 镜像重跑的次数 */
+  traps: number
+  /** 当前发布数组的行数与最大序号 */
+  rows: number
+  maxSeq: number
+}
+
+export interface LogCoreStreamOptions {
   throttle: (fn: () => void, wait: number) => Throttled
-  isPaused: () => boolean
-  limit: () => number
+  /** flush / 恢复时的保留上限（logRetentionLimit），每次执行时读取 */
+  maxRows: () => number
   write: (rows: LogWithSeq[]) => void
-  core?: LogCore
+  /** 可注入的核心与 WASM 诊断（测试用）；默认使用 log-card-renderer.ts 的正式导出 */
+  core?: { dispatch(command: LogCoreCommand): LogCoreResult }
+  wasmDiagnostics?: () => { calls: { core: number }; releases: number }
 }
 
-export interface LogSessionDiagnostics {
-  core: string
-  fallbacks: number
-  lastFault: string | null
-  nextSeq: number
+export interface LogCoreSubscription {
+  readonly generation: number
+  /** 传输回调：rows 按传输原顺序，已映射 type、格式化 time、处理 payload，带 wireLevel */
+  push(rows: readonly LogCoreRecord[], reset?: boolean): void
+  close(): void
 }
 
-type JournalOp = { kind: 'ingest'; batch: AdmittedLog[] } | { kind: 'skip'; count: number }
+export const createLogCoreStream = (options: LogCoreStreamOptions) => {
+  const core = options.core ?? createLogCore()
+  const wasmDiagnostics = options.wasmDiagnostics ?? getLogWasmDiagnostics
+  let generation = 0
+  let active = false
+  let published: LogWithSeq[] = []
+  let current: { generation: number; flush: Throttled } | undefined
+  const stats = { core: 'idle' as LogCorePath | 'idle', rust: 0, ts: 0, traps: 0 }
 
-/**
- * 单一订阅源的日志会话：订阅回调只调用 receive；页面卸载不影响会话。
- * 节流、暂停、清空、恢复补一次的时序与 beta.8 src/assembly/log-buffer.ts 相同。
- */
-export const createLogSession = (options: LogSessionOptions) => {
-  let core = options.core ?? createTsLogCore()
-  let fallbacks = 0
-  let lastFault: string | null = null
-  // 降级基线：上次成功 flush（或清空）后的 rows 与 nextSeq，以及其后的操作日志
-  let baseRows: LogWithSeq[] = []
-  let baseSeq = 1
-  let journal: JournalOp[] = []
-  let pendingCount = 0
-  let nextSeq = baseSeq
-  let stopped = false
-
-  const fallback = (error: unknown) => {
-    lastFault = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-    fallbacks++
-    if (core.kind !== 'ts') markProviderFailed()
-    try {
-      core.dispose()
-    } catch {
-      // 已 trap 的实例可能连 dispose 也失败，忽略
-    }
-    const ts = createTsLogCore({ version: 1, nextSeq: baseSeq, rows: baseRows, pending: [] })
-    for (const op of journal) {
-      if (op.kind === 'ingest') ts.ingest(op.batch)
-      else ts.skip(op.count)
-    }
-    core = ts
-  }
-
-  // 调用核心；故障（抛错或结果不合法）时降级到 TS 核心并在其上重做（TS 核心不再降级）
-  const guarded = <R>(fn: (c: LogCore) => R, valid: (r: R) => boolean): R => {
-    if (core.kind !== 'ts') {
-      try {
-        const result = fn(core)
-        if (valid(result)) return result
-        throw new Error(`invalid ${core.kind} core result`)
-      } catch (error) {
-        fallback(error)
+  const dispatch = (command: LogCoreCommand, flush: Throttled) => {
+    const valid = command.kind === 'start' || (active && command.generation === generation)
+    const before = wasmDiagnostics()
+    const result = core.dispatch(command)
+    if (valid) {
+      const after = wasmDiagnostics()
+      const tried = after.calls.core > before.calls.core
+      const trapped = tried && after.releases > before.releases
+      if (tried && !trapped) {
+        stats.rust++
+        stats.core = 'rust-wasm'
+      } else {
+        stats.ts++
+        stats.core = 'ts'
+        if (trapped) stats.traps++
       }
     }
-    return fn(core)
-  }
-
-  // 编号操作：先记入操作日志再调用核心；故障时 fallback 已按日志重放了本操作，无需重做
-  const record = (op: JournalOp, invoke: (c: LogCore) => number) => {
-    journal.push(op)
-    nextSeq += op.kind === 'ingest' ? op.batch.length : op.count
-    if (op.kind === 'ingest') pendingCount += op.batch.length
-    if (core.kind === 'ts') {
-      invoke(core)
-      return
+    // 契约顺序：先取消该订阅的 throttle，再更新 Vue 日志，最后安排刷新
+    if (result.cancel) flush.cancel()
+    if (result.changed) {
+      published = result.rows
+      options.write(result.rows)
     }
-    try {
-      const result = invoke(core)
-      if (result !== nextSeq) throw new Error(`invalid ${core.kind} core seq ${result}`)
-    } catch (error) {
-      fallback(error)
+    if (result.schedule) flush()
+    return result
+  }
+
+  const withCurrent = (run: (generation: number, flush: Throttled) => void) => {
+    if (current && active && current.generation === generation) {
+      run(current.generation, current.flush)
     }
-  }
-
-  const resetBase = () => {
-    baseRows = []
-    baseSeq = nextSeq
-    journal = []
-    pendingCount = 0
-  }
-
-  const apply = () => {
-    if (stopped || options.isPaused()) return
-    const end = resolveSliceEnd(pendingCount + baseRows.length, options.limit())
-    const rows = guarded(
-      (c) => c.flush(end),
-      (r) =>
-        Array.isArray(r) && r.length === end && (r.length < 2 || r[0]!.seq > r[r.length - 1]!.seq),
-    ) as LogWithSeq[]
-    resetBase()
-    baseRows = rows
-    options.write(rows)
-  }
-  const flush = options.throttle(apply, options.wait)
-
-  const drop = () => {
-    flush.cancel()
-    guarded(
-      (c) => c.clear(),
-      () => true,
-    )
-    resetBase()
   }
 
   return {
-    /** 订阅回调：batch 已由驱动按订阅阈值过滤 */
-    receive(
-      batch: readonly Log[],
-      reset: boolean | undefined,
-      label: (payload: string) => string,
-      now: () => string,
-    ) {
-      if (stopped) return
-      if (reset) {
-        drop()
-        options.write([])
+    /** 新订阅：递增代次并发送 start；必须在注册传输回调之前调用 */
+    open(level: string, paused: boolean): LogCoreSubscription {
+      current?.flush.cancel()
+      const gen = ++generation
+      const flush: Throttled = options.throttle(() => {
+        dispatch({ generation: gen, kind: 'flush', maxRows: options.maxRows() }, flush)
+      }, LOG_CORE_REFRESH_MS)
+      current = { generation: gen, flush }
+      active = true
+      dispatch({ generation: gen, kind: 'start', level, paused }, flush)
+      return {
+        generation: gen,
+        push(rows, reset) {
+          dispatch({ generation: gen, kind: 'batch', rows, reset }, flush)
+        },
+        close() {
+          flush.cancel()
+          if (gen !== generation || !active) return
+          dispatch({ generation: gen, kind: 'stop' }, flush)
+          active = false
+          published = []
+        },
       }
-      if (batch.length) {
-        if (options.isPaused()) {
-          const count = batch.length
-          record({ kind: 'skip', count }, (c) => c.skip(count))
-        } else {
-          const admitted: AdmittedLog[] = batch.map((data) => ({
-            ...data,
-            payload: label(data.payload),
-            time: now(),
-          }))
-          record({ kind: 'ingest', batch: admitted }, (c) => c.ingest(admitted))
-        }
-      }
-      flush()
     },
-    /** 清空：作废未显示批次，不重启订阅、不通知内核 */
+    /** 暂停立即冻结；恢复时立即发布暂停前已收到的行一次并取消旧调度 */
+    pause(paused: boolean) {
+      withCurrent((gen, flush) =>
+        dispatch({ generation: gen, kind: 'pause', paused, maxRows: options.maxRows() }, flush),
+      )
+    },
+    /** 清空：丢弃历史与待刷新队列，保留序号与订阅 */
     clear() {
-      drop()
-      options.write([])
+      withCurrent((gen, flush) => dispatch({ generation: gen, kind: 'clear' }, flush))
     },
-    /** 恢复：立即补显示暂停前已收到的批次，只补一次 */
-    resume() {
-      flush.cancel()
-      apply()
-    },
-    stop() {
-      if (stopped) return
-      flush.cancel()
-      stopped = true
-      try {
-        core.dispose()
-      } catch {
-        // ignore
-      }
-    },
-    /** 诊断/迁移：导出当前核心状态 */
-    exportState: (): LogCoreSnapshot => core.exportState(),
-    diagnostics: (): LogSessionDiagnostics => ({
-      core: core.kind,
-      fallbacks,
-      lastFault,
-      nextSeq,
+    diagnostics: (): LogCoreDiagnostics => ({
+      core: stats.core,
+      generation,
+      active,
+      dispatches: { rust: stats.rust, ts: stats.ts },
+      traps: stats.traps,
+      rows: published.length,
+      maxSeq: published[0]?.seq ?? 0,
     }),
   }
 }
 
-export type LogSession = ReturnType<typeof createLogSession>
+export type LogCoreStream = ReturnType<typeof createLogCoreStream>

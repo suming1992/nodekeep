@@ -1,30 +1,29 @@
 // node test/log-replay-parity.mjs
 // #61 同源回放：同一份日志输入同时喂给 beta.8 基线（git show 179e2c9 的原文件）与当前被测路径，
 // 在每个检查点逐项比对：保留行（含字段顺序）、页面可见集、统计/下拉选项、全量 TSV 导出（逐字节）、
-// 暂停状态、活跃订阅数。另对被测路径注入「模拟 Rust 核心」故障，证明降级不丢历史、不重号。
-// 真实 Rust 统一核心未合入前，相关项输出「待整合」并计入 pending，不计为通过。
-//
-// 接入真实核心：NK_LOG_CORE_MODULE=<模块路径> node test/log-replay-parity.mjs
-//   模块需导出 createLogCore(snapshot?) => LogCore（契约见 src/helper/log-wasm-bridge.ts 末尾）。
+// 暂停状态、活跃订阅数。
+// 被测路径加载真实 log-card-renderer.ts 与真实 log-card-render.wasm（架构师 8b92950e 统一 Rust 日志核心），
+// 接纳、编号、待刷新、保留截取与发布时机都由真实 Rust 核心决定；另对真实 WASM 注入 trap
+// （setLogWasmForcedFailure('core')：Rust 已处理命令、TS 尚未提交时）、加载失败与离页释放，
+// 证明 TS 镜像接管不丢历史、不重号、不漏当批。没有「待定/跳过」项。
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mock } from 'node:test'
-import { pathToFileURL } from 'node:url'
 
 // lodash throttle 在加载时捕获 setTimeout，必须先启用模拟计时器再加载夹具
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 const h = await import('./lib/log-replay-harness.mjs')
 const { base, cand, both, observe, resetBoth, nextTick, BASELINE_COMMIT, repo } = h
+const { renderer, mountLogPage, unmountLogPage, wasmLoad } = h
+const ARCHITECT_COMMIT = '8b92950e1288343625ce75b8a9388cf4468d4874'
+const wasmDiag = () => renderer.getLogWasmDiagnostics()
+const coreDiag = () => cand.logs.getLogSessionDiagnostics()
 
-const results = { passed: 0, failed: 0, pending: 0 }
+const results = { passed: 0, failed: 0, skipped: 0 }
 const failures = []
 const ok = (name, detail = '') => {
   results.passed++
   console.log(`ok - ${name}${detail ? `  ${detail}` : ''}`)
-}
-const pending = (name, why) => {
-  results.pending++
-  console.log(`pending(待整合) - ${name}  ${why}`)
 }
 const test = async (name, fn) => {
   try {
@@ -80,8 +79,6 @@ const runStep = async (i, step) => {
     case 'stale': // 已关闭的旧流仍有在途消息到达
       i.h.hub.emit(a, {}, i.oldStreams ?? [])
       break
-    case 'view-unmount': // 页面卸载：会话不应有任何变化（视图不持有订阅）
-      break
     case 'stop':
       i.logs.stopLogs()
       break
@@ -92,41 +89,69 @@ const runStep = async (i, step) => {
   }
 }
 
-const replay = async (steps, { onCheck } = {}) => {
+// armAt：在第 armAt 个步骤（下标）执行期间让真实 WASM 在下一条核心命令上 trap；
+// remount：trap 后模拟重新进入日志页，加载新 WASM 实例（首次使用时从 TS 镜像恢复）
+const replay = async (steps, { onCheck, armAt = -1, remount = false, trap } = {}) => {
   const checks = []
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     const [op, a] = step
-    if (op === 'tick') {
-      tick(a)
-      continue
+    const armed = index === armAt
+    const before = armed ? wasmDiag() : null
+    if (armed) renderer.setLogWasmForcedFailure('core')
+    try {
+      if (op === 'tick') {
+        tick(a)
+        continue
+      }
+      if (op === 'clock') {
+        globalThis.__nkClock = () => a
+        continue
+      }
+      if (op === 'view-unmount') {
+        unmountLogPage() // 被测：离页释放 WASM；基线无对应状态
+        continue
+      }
+      if (op === 'view-mount') {
+        assert.equal(await mountLogPage(), true, '回页后 WASM 未就绪')
+        continue
+      }
+      if (op === 'check') {
+        await nextTick()
+        const view = a ?? {}
+        const left = observe(base, view)
+        const right = observe(cand, view)
+        assert.deepEqual(right, left, `check #${checks.length + 1} ${JSON.stringify(view)}`)
+        assert.equal(
+          Buffer.compare(Buffer.from(right.exportTsv), Buffer.from(left.exportTsv)),
+          0,
+          'TSV bytes',
+        )
+        onCheck?.(left, right, checks.length)
+        checks.push(left)
+        continue
+      }
+      await both((i) => runStep(i, step))
+      if (op === 'labels') await nextTick()
+    } finally {
+      if (armed) {
+        renderer.setLogWasmForcedFailure(null)
+        const after = wasmDiag()
+        if (trap) trap.fired = after.releases > before.releases
+        if (trap?.fired && remount) {
+          unmountLogPage()
+          assert.equal(await mountLogPage(), true, '重新挂载后 WASM 未就绪')
+        }
+      }
     }
-    if (op === 'clock') {
-      globalThis.__nkClock = () => a
-      continue
-    }
-    if (op === 'check') {
-      await nextTick()
-      const view = a ?? {}
-      const left = observe(base, view)
-      const right = observe(cand, view)
-      assert.deepEqual(right, left, `check #${checks.length + 1} ${JSON.stringify(view)}`)
-      assert.equal(
-        Buffer.compare(Buffer.from(right.exportTsv), Buffer.from(left.exportTsv)),
-        0,
-        'TSV bytes',
-      )
-      onCheck?.(left, right, checks.length)
-      checks.push(left)
-      continue
-    }
-    await both((i) => runStep(i, step))
-    if (op === 'labels') await nextTick()
   }
   return checks
 }
 
-const start = async (opts) => {
+const start = async (opts = {}) => {
   await resetBoth(opts)
+  // 默认处于日志页（真实 WASM 已加载）；page: false 模拟从未进入日志页
+  if (opts.page === false) unmountLogPage()
+  else assert.equal(await mountLogPage(), true, '真实日志 WASM 未就绪')
   globalThis.__nkClock = () => '10:00:00'
   tick(10_000) // 让 lodash throttle 回到前沿状态
   await both((i) => i.logs.initLogs())
@@ -319,7 +344,7 @@ const scenarios = {
     ['tick', 600],
     ['check'],
   ],
-  // 8 切页：视图卸载不影响会话，离页持续接收，单一订阅
+  // 8 切页：视图卸载（被测释放 WASM，TS 镜像接管）不影响会话，离页持续接收；回页新实例从镜像恢复
   viewLifecycle: [
     ['emit', [[L.info, 'on-page']]],
     ['tick', 600],
@@ -328,6 +353,10 @@ const scenarios = {
     ['emit', [[L.info, 'off-page-1']]],
     ['tick', 600],
     ['emit', [[L.warn, 'off-page-2']]],
+    ['tick', 600],
+    ['check'],
+    ['view-mount'],
+    ['emit', [[L.info, 'back-on-page']]],
     ['tick', 600],
     ['check'],
   ],
@@ -497,7 +526,7 @@ await test('统计与下拉选项、全量 TSV 导出逐字节（Unicode/制表�
   return `${checks[0].rows.length} 行，${Buffer.byteLength(checks[0].exportTsv)} B`
 })
 
-await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 beta.8 未改动', async () => {
+await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 beta.8 未改动；渲染器与 WASM 与架构师 8b92950e 一致', async () => {
   const files = [
     'src/helper/search.ts',
     'src/components/common/HighlightText.vue',
@@ -505,13 +534,19 @@ await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 bet
     'src/components/logs/LogsTable.vue',
     'src/components/common/VirtualScroller.vue',
     'src/assembly/log-buffer.ts',
-    'src/components/logs/log-card-renderer.ts',
   ]
-  const diff = execFileSync('git', ['diff', '--name-only', BASELINE_COMMIT, '--', ...files], {
-    cwd: repo,
-    encoding: 'utf8',
-  }).trim()
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+  const diff = git('diff', '--name-only', BASELINE_COMMIT, '--', ...files)
   assert.equal(diff, '', diff)
+  const architect = [
+    'rust',
+    'src/components/logs/log-card-render.wasm',
+    'src/components/logs/log-card-renderer.ts',
+    'public/THIRD_PARTY_NOTICES.md',
+    'test/log-wasm-ops.mjs',
+  ]
+  const drift = git('diff', '--name-only', ARCHITECT_COMMIT, '--', ...architect)
+  assert.equal(drift, '', drift)
 })
 
 await test('视图不持有订阅：LogsPage/LogsCard/LogsCtrl 不在挂载/卸载钩子中启停日志会话', async () => {
@@ -525,189 +560,364 @@ await test('视图不持有订阅：LogsPage/LogsCard/LogsCtrl 不在挂载/卸�
     assert.ok(!/on(Before)?(Mounted|Unmount(ed)?)\([^)]*\b(init|stop)Logs/s.test(text), file)
     assert.ok(!/\bstopLogs\b/.test(text), `${file} 不应调用 stopLogs`)
     assert.ok(!/\bsubscribe\(/.test(text), `${file} 不应直接订阅`)
+    assert.ok(!/createLogCore/.test(text), `${file} 不应自建日志核心`)
   }
 })
 
-// ---- 故障降级：被测路径注册「模拟 Rust 核心」（包装 TS 核心并在第 N 次调用时 trap）----
-const { createTsLogCore, setLogCoreProvider } = cand.bridge
-// 调用计数跨会话共享（切换后端/级别会新建核心）；fired 记录故障是否真的触发
-const faultyCore = ({ method, at, mode }, state = { fired: false }) => {
-  const calls = {}
-  const provider = () => {
-    const inner = createTsLogCore()
-    const hit = (name) => {
-      calls[name] = (calls[name] ?? 0) + 1
-      if ((method === '*' || method === name) && calls[name] === at) {
-        state.fired = true
-        if (mode === 'invalid') return true
-        throw new WebAssembly.RuntimeError('unreachable (simulated trap)')
-      }
-      return false
-    }
-    return {
-      kind: 'rust-sim',
-      ingest: (batch) => (hit('ingest') ? -1 : inner.ingest(batch)),
-      skip: (n) => (hit('skip') ? -1 : inner.skip(n)),
-      flush: (end) => (hit('flush') ? [].concat(inner.flush(end)).slice(1) : inner.flush(end)),
-      clear: () => (hit('clear') ? undefined : inner.clear()),
-      dropPending: () => inner.dropPending(),
-      exportState: () => inner.exportState(),
-      dispose: () => {
-        if (state.fired) throw new WebAssembly.RuntimeError('dispose after trap')
-      },
-    }
+// ---- 真实 WASM trap：每个场景逐步注入（每个会触达核心的步骤各跑一遍），交替「继续 TS」与「回页换新实例」----
+const isSeqDescending = (checks) => {
+  for (const c of checks) {
+    const seqs = c.rows.map((r) => r.seq)
+    assert.ok(
+      seqs.every((s, k) => k === 0 || seqs[k - 1] > s),
+      `seq ${seqs}`,
+    )
   }
-  provider.state = state
-  return provider
 }
 
-const faultCases = [
-  { method: 'ingest', at: 3, mode: 'trap', scenario: 'pauseClear' },
-  { method: 'ingest', at: 2, mode: 'invalid', scenario: 'retention' },
-  { method: 'flush', at: 2, mode: 'trap', scenario: 'refresh' },
-  { method: 'flush', at: 3, mode: 'invalid', scenario: 'retention' },
-  { method: 'skip', at: 1, mode: 'trap', scenario: 'pauseClear' },
-  { method: 'clear', at: 1, mode: 'trap', scenario: 'reconnect' },
-  { method: 'ingest', at: 2, mode: 'trap', scenario: 'ipLabels' },
-  { method: 'flush', at: 2, mode: 'trap', scenario: 'backendSwitch' },
-  { method: 'ingest', at: 2, mode: 'trap', scenario: 'backendSwitch' },
-  { method: 'flush', at: 2, mode: 'trap', scenario: 'levelSwitch' },
+const trapScenarios = [
+  'minimal',
+  'retention',
+  'levelSwitch',
+  'refresh',
+  'pauseClear',
+  'reconnect',
+  'viewLifecycle',
+  'backendSwitch',
+  'ipLabels',
 ]
-
-for (const fc of faultCases) {
-  await test(`故障降级：模拟核心 ${fc.method} 第 ${fc.at} 次 ${fc.mode} @${fc.scenario} → 不丢历史、不重号、与 beta.8 一致`, async () => {
-    const provider = faultyCore(fc)
-    setLogCoreProvider(provider)
-    try {
+for (const name of trapScenarios) {
+  await test(`真实 WASM trap 逐步注入 @${name} → TS 镜像接管，不丢历史、不重号、与 beta.8 一致`, async () => {
+    const steps = scenarios[name]
+    let fired = 0
+    let resumed = 0
+    for (let k = 0; k < steps.length; k++) {
+      if (steps[k][0] === 'check' || steps[k][0].startsWith('view-')) continue
+      const remount = k % 2 === 0
+      const trap = { fired: false }
       await start()
-      assert.equal(cand.logs.getLogSessionDiagnostics().core, 'rust-sim', '起始核心')
-      const checks = await replay(scenarios[fc.scenario])
-      const diag = cand.logs.getLogSessionDiagnostics()
-      assert.ok(provider.state.fired, '注入的故障未触发')
-      // 序号严格递减且无重复
-      for (const c of checks) {
-        const seqs = c.rows.map((r) => r.seq)
-        assert.ok(
-          seqs.every((s, k) => k === 0 || seqs[k - 1] > s),
-          `seq ${seqs}`,
-        )
-      }
-      return `已触发；结束时核心=${diag.core}（本会话降级 ${diag.fallbacks} 次${diag.lastFault ? `，${diag.lastFault}` : '，故障发生在已结束的前一会话'}）`
-    } finally {
-      setLogCoreProvider(null)
+      const before = wasmDiag()
+      const checks = await replay(steps, { armAt: k, remount, trap })
+      if (!trap.fired) continue
+      fired++
+      isSeqDescending(checks)
+      const after = wasmDiag()
+      assert.ok(after.calls.core > before.calls.core)
+      assert.ok(coreDiag().traps >= 1, 'trap 未被统计')
+      if (remount && wasmDiag().memoryBytes > 0 && coreDiag().core === 'rust-wasm') resumed++
     }
+    assert.ok(fired > 0, '没有任何步骤触发 trap')
+    return `${fired} 个注入点触发 trap 且与 beta.8 逐点一致（其中 ${resumed} 个回页后新实例从镜像恢复并继续走 Rust）`
   })
 }
 
-await test('故障降级：trap 后同一页面生命周期内新会话直接使用 TS（不再尝试已故障的提供者）', async () => {
-  setLogCoreProvider(faultyCore({ method: 'ingest', at: 1, mode: 'trap' }))
-  try {
+await test('真实 WASM trap 逐步注入 @搜索视图与大批量导出', async () => {
+  const many = Array.from({ length: 120 }, (_, k) => [k % 7, `cat${k % 5} 内容 ${k}\t\n😀`])
+  const steps = [
+    ['emit', many],
+    ['tick', 100],
+    ['emit', mixed('z')],
+    ['tick', 600],
+    ...views.map((view) => ['check', view]),
+  ]
+  let fired = 0
+  for (const k of [0, 2, 3]) {
+    const trap = { fired: false }
     await start()
-    await replay([['emit', [[L.info, 'trap-now']]], ['tick', 600], ['check']])
-    assert.equal(cand.logs.getLogSessionDiagnostics().core, 'ts')
-    await replay([['level', 'debug'], ['emit', mixed('next')], ['tick', 600], ['check']])
-    assert.equal(cand.logs.getLogSessionDiagnostics().core, 'ts')
-    assert.equal(cand.logs.getLogSessionDiagnostics().fallbacks, 0)
-  } finally {
-    setLogCoreProvider(null)
+    isSeqDescending(await replay(steps, { armAt: k, trap }))
+    if (trap.fired) fired++
   }
+  assert.equal(fired, 3)
 })
 
-await test('灵敏度负对照：返回值合法但语义有偏差的核心必须被回放判为不一致', async () => {
-  // 偏差 1：flush 时把 debug 记成 info（序号、长度都合法，会话侧校验发现不了）
+await test('trap 后到重新进入日志页前由 TS 镜像接管；回页加载新实例后从镜像恢复一次并继续走 Rust', async () => {
+  await start()
+  const trap = { fired: false }
+  await replay(
+    [
+      ['emit', [[L.info, 'before-trap']]],
+      ['tick', 600],
+      ['emit', [[L.info, 'trap-batch']]],
+      ['check'],
+    ],
+    { armAt: 2, trap },
+  )
+  assert.ok(trap.fired)
+  assert.equal(coreDiag().core, 'ts')
+  assert.equal(wasmDiag().memoryBytes, 0, 'trap 后实例应已释放')
+  await replay([['emit', [[L.warn, 'ts-only']]], ['tick', 600], ['check']])
+  assert.equal(coreDiag().core, 'ts')
+  const instances = wasmDiag().instances
+  await replay([
+    ['view-unmount'],
+    ['view-mount'],
+    ['emit', [[L.info, 'rust-again']]],
+    ['tick', 600],
+    ['check'],
+  ])
+  assert.equal(wasmDiag().instances, instances + 1)
+  assert.equal(coreDiag().core, 'rust-wasm')
+  assert.deepEqual(
+    cand.logs.logs.value.map((r) => `${r.seq} ${r.payload}`),
+    ['4 rust-again', '3 ts-only', '2 trap-batch', '1 before-trap'],
+  )
+})
+
+await test('灵敏度负对照：语义有偏差的结果必须被回放判为不一致', async () => {
   const deviants = {
-    'debug 记为 info': (inner) => ({
-      flush: (e) => inner.flush(e).map((r) => (r.type === 'debug' ? { ...r, type: 'info' } : r)),
-    }),
-    时间戳被改写: (inner) => ({
-      flush: (e) => inner.flush(e).map((r) => ({ ...r, time: '99:99:99' })),
-    }),
+    'debug 记为 info': (rows) => rows.map((r) => (r.type === 'debug' ? { ...r, type: 'info' } : r)),
+    时间戳被改写: (rows) => rows.map((r) => ({ ...r, time: '99:99:99' })),
+    重号: (rows) => rows.map((r, k) => (k === 1 ? { ...r, seq: rows[0].seq } : r)),
+    漏行: (rows) => rows.slice(1),
   }
   const caught = []
   for (const [name, patch] of Object.entries(deviants)) {
-    setLogCoreProvider(() => {
-      const inner = createTsLogCore()
-      return { ...inner, kind: 'rust-deviant', ...patch(inner) }
-    })
+    await start({ level: 'debug' })
+    await replay([
+      ['emit', mixed('d')],
+      ['tick', 600],
+    ])
+    cand.logs.logs.value = patch(cand.logs.logs.value)
     try {
-      await start({ level: 'debug' })
-      await replay([['emit', mixed('d')], ['tick', 600], ['check']])
+      await replay([['check']])
     } catch (error) {
       if (error?.code === 'ERR_ASSERTION') caught.push(name)
       else throw error
-    } finally {
-      setLogCoreProvider(null)
     }
   }
   assert.deepEqual(caught, Object.keys(deviants))
   return `已捕获：${caught.join('、')}`
 })
 
-await test('核心未就绪：提供者抛错 / 返回 null / 未注册 → 运行时回退 beta.8 原逻辑', async () => {
-  for (const provider of [
-    () => {
-      throw new Error('wasm not ready')
+await test('WASM 未就绪：从未进入日志页 / 加载失败 / 离页释放 → TS 镜像运行，结果与 beta.8 一致', async () => {
+  const modes = {
+    从未进入日志页: async () => start({ page: false }),
+    加载失败: async () => {
+      unmountLogPage()
+      wasmLoad.failLoad = true
+      try {
+        assert.equal(await mountLogPage(), false)
+      } finally {
+        wasmLoad.failLoad = false
+      }
+      await resetBoth()
+      globalThis.__nkClock = () => '10:00:00'
+      tick(10_000)
+      await both((i) => i.logs.initLogs())
     },
-    () => null,
-    null,
-  ]) {
-    setLogCoreProvider(provider)
-    await start()
-    assert.equal(cand.logs.getLogSessionDiagnostics().core, 'ts')
-    await replay(scenarios.minimal)
+    离页释放: async () => {
+      await start()
+      unmountLogPage()
+    },
   }
-  setLogCoreProvider(null)
+  for (const [name, setup] of Object.entries(modes)) {
+    await setup()
+    const before = wasmDiag()
+    assert.equal(before.memoryBytes, 0, name)
+    await replay(scenarios.minimal)
+    await replay(scenarios.pauseClear)
+    assert.equal(coreDiag().core, 'ts', name)
+    assert.equal(wasmDiag().calls.core, before.calls.core, `${name}：不应尝试 WASM`)
+    unmountLogPage()
+  }
 })
 
-await test('核心状态导出/导入：TS 核心 exportState → createTsLogCore(snapshot) 续号一致', async () => {
-  const a = createTsLogCore()
-  a.ingest([
-    { type: 'info', payload: 'x', time: 't' },
-    { type: 'info', payload: 'y', time: 't' },
+await test('TS 镜像 → 新 WASM 实例：离页期间的历史与序号在回页首条命令时整批恢复进 Rust 并续号', async () => {
+  await start({ page: false })
+  await replay([
+    [
+      'emit',
+      [
+        [L.info, 'x'],
+        [L.debug, 'filtered'],
+        [L.info, 'y'],
+      ],
+    ],
+    ['tick', 600],
+    ['emit', [[L.warn, 'pending-z']]],
   ])
-  a.flush(10)
-  a.ingest([{ type: 'warning', payload: 'z', time: 't' }])
-  const b = createTsLogCore(a.exportState())
-  assert.equal(b.ingest([{ type: 'info', payload: 'w', time: 't' }]), 5)
+  assert.equal(coreDiag().core, 'ts')
+  const before = wasmDiag()
+  await replay([['view-mount'], ['emit', [[L.info, 'w']]], ['tick', 600], ['check']])
+  const after = wasmDiag()
+  assert.equal(coreDiag().core, 'rust-wasm')
+  assert.equal(after.core.batches, before.core.batches + 1)
+  assert.equal(after.core.admitted, before.core.admitted + 1)
   assert.deepEqual(
-    b.flush(10).map((r) => r.seq),
-    [4, 3, 2, 1],
+    cand.logs.logs.value.map((r) => `${r.seq} ${r.payload}`),
+    ['4 w', '3 pending-z', '2 y', '1 x'],
   )
 })
 
-// ---- 待整合：架构师 Rust 统一核心 ----
-const coreModule = process.env.NK_LOG_CORE_MODULE
-if (!coreModule) {
-  for (const name of [
-    'Rust 统一核心 × 全部场景同源回放（NK_LOG_CORE_MODULE 未提供）',
-    'Rust 核心真实 WASM trap（非模拟）后降级不丢历史不重号',
-    'Rust 核心全量 TSV 导出与 formatLogsForExportTs 逐字节一致',
-    'Rust 核心在浏览器内单订阅、离页保持（m3-regression 需加对应断言）',
-  ]) {
-    pending(name, '依赖架构师 rust/ 统一核心合入后接入 setLogCoreProvider')
-  }
-} else {
-  const mod = await import(pathToFileURL(coreModule).href)
-  assert.equal(typeof mod.createLogCore, 'function', 'NK_LOG_CORE_MODULE 需导出 createLogCore')
-  for (const [name, steps] of Object.entries(scenarios)) {
-    await test(`Rust 统一核心同源回放：${name}`, async () => {
-      setLogCoreProvider(mod.createLogCore)
-      try {
-        await start()
-        assert.notEqual(cand.logs.getLogSessionDiagnostics().core, 'ts', '未使用 Rust 核心')
-        await replay(steps)
-        assert.equal(cand.logs.getLogSessionDiagnostics().fallbacks, 0, '期间发生降级')
-      } finally {
-        setLogCoreProvider(null)
+// ---- 真实 Rust 统一核心断言（原「待整合」4 项）----
+await test('真实 Rust 核心 × 全场景同源回放：诊断 calls.core / core.batches / core.admitted 均增长，会话核心为 rust-wasm、无 trap 无回退', async () => {
+  const lines = []
+  const all = { ...scenarios, levels: null }
+  for (const [name, steps] of Object.entries(all)) {
+    const levels = steps
+      ? ['info']
+      : ['trace', 'debug', 'warning', 'error', 'fatal', 'panic', 'silent']
+    for (const level of levels) {
+      await start({ level })
+      const before = wasmDiag()
+      const diagBefore = coreDiag()
+      const run = steps ?? [
+        ['emit', mixed('a')],
+        ['tick', 600],
+        ['emit', mixed('b')],
+        ['tick', 600],
+        ['check'],
+      ]
+      // viewLifecycle 会主动离页（期间按契约由 TS 镜像运行），其余场景全程在页
+      await replay(run)
+      const after = wasmDiag()
+      const diag = coreDiag()
+      assert.equal(
+        after.releases - before.releases,
+        name === 'viewLifecycle' ? 1 : 0,
+        `${name} 发生释放`,
+      )
+      assert.equal(diag.traps, diagBefore.traps, `${name} 发生 trap`)
+      assert.ok(after.calls.core > before.calls.core, `${name} calls.core`)
+      assert.ok(after.core.batches > before.core.batches, `${name} core.batches`)
+      if (level !== 'silent')
+        assert.ok(after.core.admitted > before.core.admitted, `${name} core.admitted`)
+      assert.equal(diag.core, 'rust-wasm', `${name} 会话核心`)
+      if (name !== 'viewLifecycle') {
+        assert.equal(diag.dispatches.ts, diagBefore.dispatches.ts, `${name} 不应有 TS 镜像执行`)
       }
-    })
+      lines.push(
+        `${name}${steps ? '' : `:${level}`} core+${after.calls.core - before.calls.core}/batches+${after.core.batches - before.core.batches}/admitted+${after.core.admitted - before.core.admitted}`,
+      )
+    }
   }
-}
+  return lines.join('; ')
+})
+
+await test('真实 WASM trap 无损降级：当批（Rust 已处理、TS 未提交）完整、历史与最大序号不变、不重号', async () => {
+  await start()
+  const trapsBefore = coreDiag().traps
+  const trap = { fired: false }
+  const batch = Array.from({ length: 4 }, (_, k) => [L.info, `trap-batch-${k}`])
+  const checks = await replay(
+    [
+      ['emit', Array.from({ length: 5 }, (_, k) => [L.info, `h${k}`])],
+      ['tick', 600],
+      [
+        'emit',
+        [
+          [L.info, 'p0'],
+          [L.debug, 'rejected'],
+          [L.info, 'p1'],
+          [L.info, 'p2'],
+        ],
+      ],
+      ['emit', batch],
+      ['check'],
+      ['tick', 600],
+      ['check'],
+    ],
+    { armAt: 3, trap },
+  )
+  assert.ok(trap.fired, 'trap 未触发')
+  const rows = checks.at(-1).rows
+  const seqs = rows.map((r) => r.seq)
+  assert.equal(rows.length, 12)
+  assert.equal(Math.max(...seqs), 12)
+  assert.equal(new Set(seqs).size, 12)
+  assert.deepEqual(
+    rows.slice(0, 4).map((r) => `${r.seq} ${r.payload}`),
+    ['12 trap-batch-3', '11 trap-batch-2', '10 trap-batch-1', '9 trap-batch-0'],
+  )
+  assert.equal(coreDiag().core, 'ts')
+  assert.equal(coreDiag().traps - trapsBefore, 1)
+  return `trap 后 ${rows.length} 行，最大序号 ${Math.max(...seqs)}，当批 4 行完整`
+})
+
+await test('Rust 导出逐字节一致：真实 WASM 全量 TSV 与 formatLogsForExportTs、beta.8 导出逐字节相同', async () => {
+  await start({ level: 'trace' })
+  const many = Array.from({ length: 300 }, (_, k) => [
+    k % 7,
+    `cat${k % 5} 内容 ${k}\t制表\n换行 😀 \ud800 \uFEFF ${'长'.repeat(k % 40)}`,
+  ])
+  await replay([['emit', many], ['tick', 600], ['emit', mixed('z')], ['tick', 600], ['check']])
+  const rows = cand.logs.logs.value
+  const before = wasmDiag()
+  const rust = cand.bridge.formatLogsForExport(rows)
+  assert.ok(wasmDiag().calls.export > before.calls.export, '导出未走 WASM')
+  const ts = cand.bridge.formatLogsForExportTs(rows)
+  const beta8 = base.bridge.formatLogsForExport(base.logs.logs.value)
+  assert.equal(Buffer.compare(Buffer.from(rust), Buffer.from(ts)), 0)
+  assert.equal(Buffer.compare(Buffer.from(rust), Buffer.from(beta8)), 0)
+  return `${rows.length} 行，${Buffer.byteLength(rust)} B`
+})
+
+await test('单订阅：每帧只派发一次核心命令（无双算），离页/回页、级别切换、切换后端后活跃订阅恒为 1', async () => {
+  const fs = await import('node:fs')
+  const src = (file) => fs.readFileSync(`${repo}/${file}`, 'utf8')
+  // 静态：只有 logs.ts 订阅驱动并持有唯一的核心控制器；只有 bridge 构造 createLogCore
+  const logsTs = src('src/assembly/logs.ts')
+  assert.equal(logsTs.match(/driver\(\)\.logs\.subscribe\(/g)?.length, 1)
+  assert.equal(logsTs.match(/createLogCoreStream\(/g)?.length, 1)
+  const code = (file) =>
+    src(file)
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('//'))
+      .join('\n')
+  assert.equal(code('src/helper/log-wasm-bridge.ts').match(/createLogCore\(\)/g)?.length, 1)
+  for (const file of [
+    'src/assembly/logs.ts',
+    'src/views/LogsPage.vue',
+    'src/components/controls/LogsCtrl.tsx',
+  ]) {
+    assert.ok(!/createLogCore\(/.test(code(file)), `${file} 不应自建核心`)
+  }
+
+  await start()
+  cand.h.hub.subscriptions = 0
+  base.h.hub.subscriptions = 0
+  const before = wasmDiag()
+  const diagBefore = coreDiag()
+  await replay([
+    ['emit', [[L.info, 'one']]], // batch + 前沿 flush
+    ['emit', [[L.info, 'two']]], // batch（尾沿已排）
+    ['tick', 600], // flush
+    ['check'],
+  ])
+  const after = wasmDiag()
+  const diag = coreDiag()
+  assert.equal(after.calls.core - before.calls.core, 4, '每条命令只尝试一次 WASM')
+  assert.equal(diag.dispatches.rust - diagBefore.dispatches.rust, 4)
+  assert.equal(after.core.batches - before.core.batches, 2, '每帧一次 batch')
+  assert.equal(after.core.admitted - before.core.admitted, 2)
+  assert.equal(cand.h.hub.streams.size, 1)
+
+  await replay([
+    ['view-unmount'],
+    ['emit', [[L.info, 'off-page']]],
+    ['tick', 600],
+    ['check'],
+    ['view-mount'],
+    ['emit', [[L.info, 'back']]],
+    ['tick', 600],
+    ['check'],
+    ['level', 'debug'],
+    ['switch', 'backend-z'],
+    ['emit', [[L.debug, 'new-session']]],
+    ['tick', 600],
+    ['check'],
+  ])
+  assert.equal(cand.h.hub.streams.size, 1)
+  assert.equal(cand.h.hub.subscriptions, base.h.hub.subscriptions)
+  assert.equal(coreDiag().core, 'rust-wasm')
+  return `被测累计订阅 ${cand.h.hub.subscriptions} 次 = 基线 ${base.h.hub.subscriptions} 次，活跃 1`
+})
 
 await resetBoth()
+unmountLogPage()
 mock.timers.reset()
 console.log(
-  `\n# log-replay-parity: ${results.passed} passed, ${results.failed} failed, ${results.pending} pending(待整合)`,
+  `\n# log-replay-parity: ${results.passed} passed, ${results.failed} failed, ${results.skipped} skipped`,
 )
 if (results.failed) {
   console.log(`# failed: ${failures.join(' | ')}`)

@@ -1,10 +1,9 @@
 import { useStorage } from '@/composables/use-storage'
 import { LOG_LEVEL } from '@/constant'
 import {
-  createLogSession,
-  createPreferredLogCore,
-  type LogSession,
-  type LogSessionDiagnostics,
+  createLogCoreStream,
+  type LogCoreDiagnostics,
+  type LogCoreRecord,
 } from '@/helper/log-wasm-bridge'
 import { logRetentionLimit, sourceIPLabelList } from '@/store/settings'
 import { activeBackend } from '@/store/setup'
@@ -53,13 +52,17 @@ const createSourceIPMatchers = () => {
   return matchers
 }
 
-// 单一订阅源：每个后端会话 / 订阅级别只有一个 LogSession 和一条驱动订阅，由 session.ts 启停，
-// 与 LogsPage 的挂载无关（离页继续接收，回到页面直接显示已有历史）。
-// 数据处理委托给 LogCore：默认 beta.8 原 TS 逻辑；注册了 Rust 核心时优先用它，故障时无缝降级回 TS，
-// 不丢历史、不重号（接口与语义见 src/helper/log-wasm-bridge.ts 末尾）。
+// 单一订阅源：每个后端会话 / 订阅级别只有一条驱动订阅，由 session.ts 启停，与 LogsPage 的挂载无关
+// （离页继续接收，回到页面直接显示已有历史）。接纳、编号、待刷新、保留截取与发布时机全部交给
+// 统一 Rust 日志核心（createLogCore().dispatch，见 rust/LOG-CORE-CONTRACT.md）；WASM 未就绪或 trap 时
+// 核心内部由 TS 镜像无缝接管。页面搜索、隐藏、级别/类型筛选只作用于视图，不进核心。
+const stream = createLogCoreStream({
+  throttle,
+  maxRows: () => logRetentionLimit.value,
+  write: (next) => (logs.value = next),
+})
+
 let cancel: (() => void) | undefined
-let session: LogSession | undefined
-let lastDiagnostics: LogSessionDiagnostics | null = null
 
 export const initLogs = () => {
   stopLogs()
@@ -68,15 +71,8 @@ export const initLogs = () => {
   let active = true
   let matchers = createSourceIPMatchers()
 
-  const current = createLogSession({
-    wait: 500,
-    throttle,
-    isPaused: () => isPaused.value,
-    limit: () => logRetentionLimit.value,
-    write: (next) => (logs.value = next),
-    core: createPreferredLogCore(),
-  })
-  session = current
+  // 契约：新订阅先递增代次并发送 start，再注册传输回调
+  const session = stream.open(logLevel.value, isPaused.value)
 
   const stopWatch = watch(
     () => [sourceIPLabelList.value, activeBackend.value],
@@ -90,19 +86,25 @@ export const initLogs = () => {
     }
     return payload
   }
-  const now = () => dayjs().format('HH:mm:ss')
 
   const subscription = driver().logs.subscribe(logLevel.value, (batch: Log[], reset) => {
     if (!active) return
-    current.receive(batch, reset, label, now)
+    // 暂停期间的行只占号不入库，与 beta.8 一样不必打 IP 标签
+    const paused = isPaused.value
+    const time = dayjs().format('HH:mm:ss')
+    const rows: LogCoreRecord[] = batch.map((data) => ({
+      type: data.type,
+      payload: paused ? data.payload : label(data.payload),
+      time,
+      wireLevel: (data as Log & { wireLevel?: number }).wireLevel,
+    }))
+    session.push(rows, reset)
   })
 
   cancel = () => {
     active = false
     stopWatch()
-    lastDiagnostics = current.diagnostics()
-    current.stop()
-    if (session === current) session = undefined
+    session.close()
     subscription.close()
   }
 }
@@ -113,18 +115,17 @@ export const stopLogs = () => {
   logs.value = []
 }
 
-/** 清空：同时作废尚未显示的批次，不重启订阅、不通知内核 */
+/** 清空：同时作废尚未显示的批次，不重启订阅、不通知内核；序号延续 */
 export const clearLogs = () => {
-  session?.clear()
+  stream.clear()
   logs.value = []
 }
 
 /** 暂停立即冻结显示；恢复时补显示暂停前已收到的批次一次 */
 export const togglePaused = () => {
   isPaused.value = !isPaused.value
-  if (!isPaused.value) session?.resume()
+  stream.pause(isPaused.value)
 }
 
-/** 诊断：当前（或最近一次）会话使用的核心、降级次数、最后故障与下一个序号 */
-export const getLogSessionDiagnostics = (): LogSessionDiagnostics | null =>
-  session?.diagnostics() ?? lastDiagnostics
+/** 诊断：日志核心实际执行路径（'rust-wasm' / 'ts'）、代次、命令计数、trap 次数、当前行数与最大序号 */
+export const getLogSessionDiagnostics = (): LogCoreDiagnostics => stream.diagnostics()

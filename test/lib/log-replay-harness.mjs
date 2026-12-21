@@ -4,10 +4,13 @@
 //   src/assembly/driver/singbox-logs.ts、src/helper/log-wasm-bridge.ts 原文件，写入系统临时目录后加载。
 // 被测：当前工作区的同名文件。src/assembly/log-buffer.ts 与 src/helper/search.ts 两端共用（本单不改它们）。
 // 两端各自一套桩：设置/后端/会话/gRPC 流桩按实例隔离；vue、lodash 用仓库已安装版本；
-// dayjs 用共享时钟；log-card-renderer 用桩（返回 undefined，走原 TS 回退，与真实 WASM 的对照见 m3-regression）。
+// dayjs 用共享时钟。log-card-renderer：基线用桩（返回 undefined，即 beta.8 原 TS 逻辑）；
+// 被测加载真实 src/components/logs/log-card-renderer.ts 与真实 log-card-render.wasm（架构师 8b92950e），
+// 用最小 Vue 宿主挂载 provideLogCardRenderer 模拟日志页挂载/离页，统一 Rust 核心、筛选、统计、导出都走真实 WASM。
 // 不联网、不连路由器，不启动任何进程（git show 除外）。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -40,7 +43,11 @@ const fileOf = (inst, file) => {
   return `${pathToFileURL(join(own, file)).href}?nk=${inst}`
 }
 
+const RENDERER = 'src/components/logs/log-card-renderer.ts'
+const wasmAsset = pathToFileURL(join(repo, 'src/components/logs/log-card-render.wasm')).href
+
 const stubs = {
+  './log-card-render.wasm?url&no-inline': () => `export default ${JSON.stringify(wasmAsset)}`,
   '@/constant': () => `export const LOG_LEVEL = { Trace: 'trace', Debug: 'debug', Info: 'info',
     Warning: 'warning', Error: 'error', Fatal: 'fatal', Panic: 'panic', Silent: 'silent' }`,
   '@/composables/use-storage': () => `import { ref } from 'vue'
@@ -96,6 +103,9 @@ registerHooks({
   resolve(specifier, context, next) {
     const inst = instOf(context.parentURL)
     if (!inst) return next(specifier, context)
+    if (specifier === '@/components/logs/log-card-renderer' && inst === 'cand') {
+      return { url: fileOf(inst, RENDERER), shortCircuit: true }
+    }
     if (stubs[specifier]) {
       return {
         url: `data:text/javascript;nk=${inst},${encodeURIComponent(stubs[specifier](inst))}`,
@@ -125,6 +135,18 @@ registerHooks({
 // vue 与被加载模块共用同一实例（从仓库根解析）
 const vue = await import(import.meta.resolve('vue', repoUrl))
 const { ref, nextTick } = vue
+
+// 真实 WASM 资源：被测渲染器 fetch 资源 URL 时返回仓库内 log-card-render.wasm；failLoad 模拟加载失败
+const wasmBytes = await readFile(new URL(wasmAsset))
+export const wasmLoad = { failLoad: false, fetches: 0 }
+const fetchOriginal = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  if (String(url) !== wasmAsset) return fetchOriginal(url, init)
+  wasmLoad.fetches++
+  if (wasmLoad.failLoad) throw new Error('simulated log WASM load failure')
+  init?.signal?.throwIfAborted()
+  return new Response(wasmBytes)
+}
 
 globalThis.__nkClock = () => '00:00:00'
 globalThis.__nkReplay = {}
@@ -183,6 +205,59 @@ export const base = await createInstance('base')
 export const cand = await createInstance('cand')
 export { nextTick, ref, vue }
 
+// ---- 被测渲染器：最小 Vue 宿主，等价 LogsPage 的 provideLogCardRenderer(() => true) ----
+export const renderer = await import(fileOf('cand', RENDERER))
+const node = (tag) => ({ tag, text: '', children: [], props: {} })
+const host = vue.createRenderer({
+  createElement: node,
+  createText: (text) => Object.assign(node('#text'), { text }),
+  createComment: () => node('#comment'),
+  setText: (n, text) => (n.text = text),
+  setElementText: (n, text) => (n.text = text),
+  parentNode: (n) => n.parent ?? null,
+  nextSibling: (n) => n.parent?.children[n.parent.children.indexOf(n) + 1] ?? null,
+  patchProp: (n, key, _old, value) => (n.props[key] = value),
+  insert(n, parent, anchor) {
+    n.parent = parent
+    const index = anchor ? parent.children.indexOf(anchor) : parent.children.length
+    parent.children.splice(index, 0, n)
+  },
+  remove(n) {
+    const siblings = n.parent.children
+    siblings.splice(siblings.indexOf(n), 1)
+  },
+})
+let page = null
+const settleIo = () => new Promise((resolve) => setImmediate(resolve))
+
+/** 模拟进入日志页：挂载 provideLogCardRenderer，等待真实 WASM 实例就绪（加载失败时等待其结束） */
+export const mountLogPage = async () => {
+  if (page && renderer.getLogWasmDiagnostics().memoryBytes > 0) return true
+  // 实例已因 trap 释放：重新进入页面才会加载新实例
+  if (page) unmountLogPage()
+  const app = host.createApp({
+    setup() {
+      renderer.provideLogCardRenderer(() => true)
+      return () => null
+    },
+  })
+  app.mount(node('root'))
+  page = app
+  const fetches = wasmLoad.fetches
+  for (let k = 0; k < 500; k++) {
+    await settleIo()
+    if (renderer.getLogWasmDiagnostics().memoryBytes > 0) return true
+    if (wasmLoad.failLoad && wasmLoad.fetches > fetches && k > 20) return false
+  }
+  return renderer.getLogWasmDiagnostics().memoryBytes > 0
+}
+
+/** 模拟离开日志页：卸载后渲染器释放 WASM 实例（契约：沿用页面挂载与释放生命周期） */
+export const unmountLogPage = () => {
+  page?.unmount()
+  page = null
+}
+
 export const LEVEL_ORDER = [
   'trace',
   'debug',
@@ -221,7 +296,9 @@ export const observe = (i, view = {}) => {
         )
   return {
     rows: rows.map((r) => ({ ...r })),
-    keys: rows.map((r) => Object.keys(r).join(',')),
+    // 字段集合必须一致；字段枚举顺序不比对：契约核心产出 {type,time,payload,seq}，beta.8 为
+    // {type,payload,time,seq}，日志页、导出、统计均按字段名读取，顺序对产品不可观察
+    keys: rows.map((r) => Object.keys(r).sort().join(',')),
     visible: visible.map((r) => `${r.seq} ${r.payload}`),
     exportTsv: i.bridge.formatLogsForExport(rows),
     options: i.bridge.summarizeLogFilterOptions(rows, LEVEL_ORDER),

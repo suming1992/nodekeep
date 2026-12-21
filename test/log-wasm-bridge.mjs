@@ -16,6 +16,9 @@ const call = (name, args) => {
 export const filterLogIndicesWithWasm = (...args) => call('filter', args)
 export const summarizeLogTypesWithWasm = (...args) => call('summary', args)
 export const formatLogsForExportWithWasm = (...args) => call('format', args)
+export const LOG_CORE_REFRESH_MS = 500
+export const createLogCore = () => globalThis.__logCore()
+export const getLogWasmDiagnostics = () => globalThis.__logWasmDiag()
 `
 registerHooks({
   resolve(specifier, context, next) {
@@ -282,107 +285,151 @@ test('selectVisibleLogs 与 beta.8 LogsPage renderLogs 逐项一致（搜索/隐
   assert.equal(bridge.selectVisibleLogs(logs, '', '', ''), logs)
 })
 
-test('resolveSliceEnd 与 Array.prototype.slice(0, limit) 等价', () => {
-  for (const total of [0, 1, 5, 10]) {
-    for (const limit of [
-      0,
-      1,
-      3,
-      5,
-      10,
-      1000,
-      -1,
-      -3,
-      -20,
-      2.7,
-      -2.7,
-      NaN,
-      '4',
-      '',
-      Infinity,
-      -Infinity,
-    ]) {
-      const arr = Array.from({ length: total }, (_, k) => k)
-      assert.equal(
-        bridge.resolveSliceEnd(total, limit),
-        arr.slice(0, limit).length,
-        `${total} ${limit}`,
-      )
-    }
+// ---- 统一 Rust 日志核心控制器（createLogCoreStream）：契约调用顺序、代次、路径诊断 ----
+// 核心与 WASM 诊断用桩注入；真实 WASM 的端到端断言见 test/log-replay-parity.mjs 与 m3-regression。
+const fakeThrottle = (log) => (fn, wait) => {
+  assert.equal(wait, 500)
+  const t = () => {
+    log.push('schedule')
+    t.fn = fn
   }
-})
-
-const fakeThrottle = () => {
-  const t = Object.assign(() => (t.calls++, t.fn()), { calls: 0, cancel: () => {} })
-  return (fn) => ((t.fn = fn), t)
+  t.cancel = () => log.push('cancel')
+  t.fire = () => t.fn?.()
+  log.throttles.push(t)
+  return t
 }
-
-test('createLogSession：默认 TS 核心，暂停只占号、清空序号延续', () => {
-  let rows = []
-  let paused = false
-  const s = bridge.createLogSession({
-    wait: 500,
-    throttle: fakeThrottle(),
-    isPaused: () => paused,
-    limit: () => 1000,
-    write: (next) => (rows = next),
-  })
-  const label = (p) => p
-  const now = () => 't'
-  s.receive([{ type: 'info', payload: 'a' }], false, label, now)
-  paused = true
-  s.receive([{ type: 'info', payload: 'b' }], false, label, now)
-  paused = false
-  s.resume()
-  s.receive([{ type: 'info', payload: 'c' }], false, label, now)
-  assert.deepEqual(
-    rows.map((r) => `${r.seq}${r.payload}`),
-    ['3c', '1a'],
-  )
-  s.clear()
-  s.receive([{ type: 'info', payload: 'd' }], false, label, now)
-  assert.deepEqual(
-    rows.map((r) => `${r.seq}${r.payload}`),
-    ['4d'],
-  )
-  assert.equal(s.diagnostics().core, 'ts')
-  s.stop()
-})
-
-test('createLogSession：首选核心 trap 后降级 TS，历史与序号完整', () => {
-  let rows = []
-  let n = 0
-  const inner = bridge.createTsLogCore()
-  const core = {
-    ...inner,
-    kind: 'rust-sim',
-    ingest: (b) => {
-      if (++n === 3) throw new WebAssembly.RuntimeError('unreachable')
-      return inner.ingest(b)
+const fakeCore = (log, script) => {
+  const wasm = { calls: { core: 0 }, releases: 0 }
+  return {
+    wasm,
+    core: {
+      dispatch(command) {
+        log.push(`dispatch:${command.kind}@${command.generation}`)
+        const step = script(command) ?? {}
+        if (step.tried !== false) wasm.calls.core++
+        if (step.trap) wasm.releases++
+        return { rows: step.rows ?? [], changed: false, schedule: false, cancel: false, ...step }
+      },
     },
   }
-  const s = bridge.createLogSession({
-    wait: 500,
-    throttle: fakeThrottle(),
-    isPaused: () => false,
-    limit: () => 1000,
-    write: (next) => (rows = next),
-    core,
-  })
-  for (const p of ['a', 'b', 'c', 'd'])
-    s.receive(
-      [{ type: 'info', payload: p }],
-      false,
-      (x) => x,
-      () => 't',
-    )
-  assert.deepEqual(
-    rows.map((r) => `${r.seq}${r.payload}`),
-    ['4d', '3c', '2b', '1a'],
+}
+
+test('createLogCoreStream：start 先于回调、代次递增；结果按 cancel → changed → schedule 执行', () => {
+  const log = []
+  log.throttles = []
+  const writes = []
+  const rows = [{ type: 'info', payload: 'a', time: 't', seq: 1 }]
+  const { core, wasm } = fakeCore(log, (c) =>
+    c.kind === 'batch' ? { rows, changed: true, schedule: true, cancel: true } : {},
   )
-  assert.equal(s.diagnostics().core, 'ts')
-  assert.equal(s.diagnostics().fallbacks, 1)
-  bridge.setLogCoreProvider(null)
+  const stream = bridge.createLogCoreStream({
+    throttle: fakeThrottle(log),
+    maxRows: () => 7,
+    write: (next) => (log.push('write'), writes.push(next)),
+    core,
+    wasmDiagnostics: () => structuredClone(wasm),
+  })
+  const sub = stream.open('debug', false)
+  assert.equal(sub.generation, 1)
+  sub.push([{ type: 'info', payload: 'a', time: 't' }], false)
+  assert.deepEqual(
+    [...log],
+    ['dispatch:start@1', 'dispatch:batch@1', 'cancel', 'write', 'schedule'],
+  )
+  assert.equal(writes[0], rows)
+  assert.deepEqual(stream.diagnostics(), {
+    core: 'rust-wasm',
+    generation: 1,
+    active: true,
+    dispatches: { rust: 2, ts: 0 },
+    traps: 0,
+    rows: 1,
+    maxSeq: 1,
+  })
+  sub.close()
+  const next = stream.open('info', true)
+  assert.equal(next.generation, 2)
+  assert.ok(log.includes('dispatch:stop@1'))
+  assert.equal(log.at(-1), 'dispatch:start@2')
+})
+
+test('createLogCoreStream：节流回调发送 flush 并读取执行时的保留上限；暂停/清空只作用于当前代次', () => {
+  const log = []
+  log.throttles = []
+  const seen = []
+  let limit = 5
+  const { core, wasm } = fakeCore(log, (c) => {
+    seen.push(c)
+    return {}
+  })
+  const stream = bridge.createLogCoreStream({
+    throttle: fakeThrottle(log),
+    maxRows: () => limit,
+    write: () => {},
+    core,
+    wasmDiagnostics: () => structuredClone(wasm),
+  })
+  const first = stream.open('info', false)
+  const firstThrottle = log.throttles[0]
+  first.close()
+  stream.open('info', false)
+  limit = 9
+  log.throttles[1].fn = null
+  log.throttles[1]()
+  log.throttles[1].fire()
+  stream.pause(true)
+  stream.clear()
+  first.push([], true) // 旧代次回调：核心按契约忽略，控制器不把它计入路径统计
+  firstThrottle()
+  firstThrottle.fire() // 旧代次定时器带旧 generation
+  const kinds = seen.map(
+    (c) => `${c.kind}@${c.generation}${c.maxRows === undefined ? '' : `/${c.maxRows}`}`,
+  )
+  assert.deepEqual(kinds, [
+    'start@1',
+    'stop@1',
+    'start@2',
+    'flush@2/9',
+    'pause@2/9',
+    'clear@2',
+    'batch@1',
+    'flush@1/9',
+  ])
+  assert.equal(stream.diagnostics().dispatches.rust, 6)
+})
+
+test('createLogCoreStream：WASM 未加载或 trap 时诊断记为 TS 镜像接管并计 trap', () => {
+  const log = []
+  log.throttles = []
+  let mode = 'rust'
+  const { core, wasm } = fakeCore(log, () =>
+    mode === 'unloaded' ? { tried: false } : mode === 'trap' ? { trap: true } : {},
+  )
+  const stream = bridge.createLogCoreStream({
+    throttle: fakeThrottle(log),
+    maxRows: () => 1000,
+    write: () => {},
+    core,
+    wasmDiagnostics: () => structuredClone(wasm),
+  })
+  const sub = stream.open('info', false)
+  assert.equal(stream.diagnostics().core, 'rust-wasm')
+  mode = 'trap'
+  sub.push([], false)
+  assert.equal(stream.diagnostics().core, 'ts')
+  assert.equal(stream.diagnostics().traps, 1)
+  mode = 'unloaded'
+  sub.push([], false)
+  assert.deepEqual(stream.diagnostics().dispatches, { rust: 1, ts: 2 })
+  assert.equal(stream.diagnostics().traps, 1)
+  mode = 'rust'
+  sub.push([], false)
+  assert.equal(stream.diagnostics().core, 'rust-wasm')
+})
+
+test('统一核心入口与刷新间隔按契约再导出', () => {
+  assert.equal(bridge.LOG_CORE_REFRESH_MS, 500)
+  assert.equal(typeof bridge.createLogCore, 'function')
 })
 
 delete globalThis.__logWasm

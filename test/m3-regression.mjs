@@ -2230,6 +2230,38 @@ const LOG_WASM_MODULES = `Promise.all([
   import('/src/store/settings.ts'),
   import('/src/constant/index.ts'),
 ])`
+// #61 浏览器内统一 Rust 日志核心状态：WASM 诊断（calls.core / core.batches / core.admitted）、
+// 会话实际执行路径（'rust-wasm' / 'ts'）、当前行数与最大序号
+const logCoreState = (page) =>
+  page.evaluateJson(
+    `Promise.all([import('/src/components/logs/log-card-renderer.ts'), import('/src/assembly/logs.ts')])
+      .then(([renderer, assembly]) => JSON.stringify({
+        wasm: renderer.getLogWasmDiagnostics(),
+        session: assembly.getLogSessionDiagnostics(),
+        rows: assembly.logs.value.length,
+        maxSeq: assembly.logs.value[0]?.seq ?? 0,
+        seqs: assembly.logs.value.slice(0, 8).map((log) => log.seq),
+        payloads: assembly.logs.value.map((log) => log.payload),
+      }))`,
+  )
+const assertRustCore = (state, label) => {
+  assert.notEqual(state.session.core, 'ts', `${label}：会话核心不应为 ts`)
+  assert.equal(state.session.core, 'rust-wasm', label)
+  assert.ok(state.wasm.calls.core > 0, `${label}：calls.core > 0`)
+  assert.ok(state.wasm.core.batches > 0, `${label}：core.batches > 0`)
+  assert.ok(state.wasm.core.admitted > 0, `${label}：core.admitted > 0`)
+}
+const describeCore = (state) =>
+  JSON.stringify({
+    core: state.session.core,
+    callsCore: state.wasm.calls.core,
+    batches: state.wasm.core.batches,
+    admitted: state.wasm.core.admitted,
+    traps: state.session.traps,
+    rows: state.rows,
+    maxSeq: state.maxSeq,
+  })
+
 const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
   const inPage = (body) =>
     page.evaluateJson(
@@ -2303,6 +2335,10 @@ const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
   mock.pushLogs({ messages: [{ level: 4, message: 'wasm-diag table-row' }] })
   assert.notEqual(await waitForBodyIncludes(page, 'wasm-diag table-row'), null)
   const table = await diagnostics()
+  const tableCore = await logCoreState(page)
+  assertRustCore(tableCore, '表格视图')
+  assert.ok(table.core.batches > active.core.batches, '表格模式新帧经 Rust 核心提交')
+  assert.ok(table.core.admitted > active.core.admitted, '表格模式新行经 Rust 核心入队')
   await inPage(`settings.logDisplayStyle.value = constant.LIST_DISPLAY_STYLE.CARD; return true`)
   await waitProbe('document.querySelectorAll("[data-index] .base-container > div").length > 0')
   await waitProbe(
@@ -2319,6 +2355,7 @@ const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
     true,
     `instances=${switched.instances} memory=${switched.memoryBytes}`,
   )
+  check('表格视图新日志经统一 Rust 核心提交（core≠ts）', true, describeCore(tableCore))
 
   // 强制 trap：各入口回退原 TS 且结果一致、页面行不丢；清除后重新进入日志页恢复 WASM
   let expectedInstances = switched.instances
@@ -2357,6 +2394,48 @@ const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
     }
     check(`强制 ${operation} trap 回退 TS 一致、行不丢，清除后恢复 WASM`, true)
   }
+
+  // #61 统一核心运行中 trap（Rust 已处理命令、TS 尚未提交）：TS 镜像接管当批，不丢历史、不重号
+  const beforeCoreTrap = await logCoreState(page)
+  assertRustCore(beforeCoreTrap, '核心 trap 前')
+  await inPage(`renderer.setLogWasmForcedFailure('core'); return true`)
+  mock.pushLogs({
+    messages: [0, 1, 2].map((index) => ({ level: 4, message: `wasm-diag core-trap-${index}` })),
+  })
+  assert.notEqual(await waitForBodyIncludes(page, 'core-trap-2'), null)
+  await inPage('renderer.setLogWasmForcedFailure(null); return true')
+  const trapped = await logCoreState(page)
+  assert.equal(trapped.session.core, 'ts')
+  assert.equal(trapped.session.traps, beforeCoreTrap.session.traps + 1)
+  assert.equal(trapped.wasm.releases, beforeCoreTrap.wasm.releases + 1)
+  assert.equal(trapped.wasm.core.batches, beforeCoreTrap.wasm.core.batches, 'trap 批不计成功提交')
+  assert.equal(trapped.rows, beforeCoreTrap.rows + 3, '历史 + 当批 3 行')
+  assert.equal(trapped.maxSeq, beforeCoreTrap.maxSeq + 3, '序号连续')
+  assert.deepEqual(
+    trapped.seqs.slice(0, 4),
+    [3, 2, 1, 0].map((k) => beforeCoreTrap.maxSeq + k),
+  )
+  assert.deepEqual(
+    trapped.payloads.slice(0, 3),
+    [2, 1, 0].map((k) => `wasm-diag core-trap-${k}`),
+  )
+  assert.deepEqual(trapped.payloads.slice(3), beforeCoreTrap.payloads)
+  await navigate(page, '#/proxies')
+  await navigate(page, '#/logs')
+  await waitLoaded()
+  mock.pushLogs({ messages: [{ level: 4, message: 'wasm-diag core-recovered' }] })
+  assert.notEqual(await waitForBodyIncludes(page, 'core-recovered'), null)
+  const recoveredCore = await logCoreState(page)
+  assertRustCore(recoveredCore, '回页恢复')
+  assert.equal(recoveredCore.wasm.core.batches, trapped.wasm.core.batches + 1)
+  assert.equal(recoveredCore.maxSeq, trapped.maxSeq + 1)
+  assert.equal(recoveredCore.rows, trapped.rows + 1)
+  assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+  check(
+    '强制统一核心 trap：TS 镜像接管当批完整、历史不丢不重号，回页新实例从镜像恢复走 Rust',
+    true,
+    `trap ${describeCore(trapped)} → ${describeCore(recoveredCore)}`,
+  )
   await inPage(`store.logTypeFilter.value = ''; return true`)
 }
 
@@ -2543,6 +2622,42 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
     assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
     check('现有筛选、暂停、恢复和清空继续工作，订阅保留', true)
 
+    if (loadFailure && SOURCE_MODE) {
+      // #61 WASM 加载失败：统一核心整段由 TS 镜像运行，历史完整、序号连续（清空不回退序号）、单一订阅
+      const afterClear = await logCoreState(page)
+      mock.pushLogs({
+        messages: [0, 1, 2].map((index) => ({ level: 4, message: `fallback-${index}` })),
+      })
+      assert.notEqual(await waitForBodyIncludes(page, 'fallback-2'), null)
+      const fallbackCore = await logCoreState(page)
+      assert.equal(fallbackCore.wasm.memoryBytes, 0)
+      assert.equal(fallbackCore.wasm.calls.core, 0, '加载失败时不应尝试 WASM 核心')
+      assert.equal(fallbackCore.session.core, 'ts')
+      assert.equal(afterClear.rows, 0)
+      // 前序：4 行（1-4）、暂停占号 while-paused（5）、after-resume（6）、清空，序号从 7 续
+      assert.deepEqual(fallbackCore.seqs, [9, 8, 7])
+      await navigate(page, '#/proxies')
+      mock.pushLogs({ messages: [{ level: 4, message: 'fallback-off-page' }] })
+      await navigate(page, '#/logs')
+      assert.notEqual(await waitForBodyIncludes(page, 'fallback-off-page'), null)
+      const fallbackBack = await logCoreState(page)
+      assert.deepEqual(fallbackBack.seqs, [10, 9, 8, 7])
+      assert.deepEqual(fallbackBack.payloads, [
+        'fallback-off-page',
+        'fallback-2',
+        'fallback-1',
+        'fallback-0',
+      ])
+      assert.equal(fallbackBack.session.core, 'ts')
+      assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+      assert.equal(mock.activeSubscriptions('SubscribeLog'), 1)
+      check(
+        'WASM 加载失败：统一核心回退 TS 镜像，历史完整、序号连续、离页保持单一订阅',
+        true,
+        describeCore(fallbackBack),
+      )
+    }
+
     await navigate(page, '#/proxies')
     if (!loadFailure) {
       await page.evaluate('window.logCards.trap = false')
@@ -2577,32 +2692,55 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
       })()`)
       assert.notEqual(await waitForBodyIncludes(page, 'after-navigation'), null)
       check('滚动复用虚拟列表，按需显示较旧的 Rust 卡片', true)
+      const onPageCore = SOURCE_MODE ? await logCoreState(page) : null
+      if (onPageCore) {
+        assertRustCore(onPageCore, '卡片视图')
+        check(
+          '浏览器内卡片视图日志经统一 Rust 核心接纳编号（core≠ts）',
+          true,
+          describeCore(onPageCore),
+        )
+      }
       await navigate(page, '#/proxies')
       await waitProbe('window.logCards.releases === 3 && window.logCards.aborted === 3')
       assert.notEqual(await waitForBodyExcludes(page, 'after-navigation'), null)
       check('切页丢弃过期加载，往返恢复 Rust 渲染，离页释放实例和卡片 DOM', true)
 
       if (SOURCE_MODE) {
-        // #61 单一订阅源：离开日志页后会话仍持续接收，订阅不重建、不叠加；核心未注册时为 beta.8 TS 逻辑
+        // #61 单一订阅源：离开日志页后会话仍持续接收，订阅不重建、不叠加。离页时渲染器按契约释放
+        // WASM，核心由 TS 镜像运行；回页加载新实例后首条命令从镜像整批恢复并继续走 Rust
         mock.pushLogs({ messages: [{ level: 4, message: 'off-page-log' }] })
         await waitProbe(
           `import('/src/assembly/logs.ts').then((m) => m.logs.value.some((log) => log.payload === 'off-page-log'))`,
         )
-        const session = await page.evaluateJson(
-          `import('/src/assembly/logs.ts').then((m) => JSON.stringify(m.getLogSessionDiagnostics()))`,
-        )
-        assert.equal(session?.core, 'ts')
-        assert.equal(session?.fallbacks, 0)
+        const offPage = await logCoreState(page)
+        assert.equal(offPage.wasm.memoryBytes, 0)
+        assert.equal(offPage.session.core, 'ts')
+        assert.equal(offPage.maxSeq, onPageCore.maxSeq + 1)
+        assert.equal(offPage.rows, onPageCore.rows + 1)
+        assert.deepEqual(offPage.payloads.slice(1), onPageCore.payloads)
         assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
         assert.equal(mock.activeSubscriptions('SubscribeLog'), 1)
         await navigate(page, '#/logs')
         assert.notEqual(await waitForBodyIncludes(page, 'off-page-log'), null)
+        await waitProbe(
+          `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().memoryBytes > 0)`,
+        )
+        mock.pushLogs({ messages: [{ level: 4, message: 'back-on-page' }] })
+        assert.notEqual(await waitForBodyIncludes(page, 'back-on-page'), null)
+        const backOnPage = await logCoreState(page)
+        assertRustCore(backOnPage, '回页')
+        assert.ok(backOnPage.wasm.core.batches > onPageCore.wasm.core.batches)
+        assert.ok(backOnPage.wasm.core.admitted > onPageCore.wasm.core.admitted)
+        assert.equal(backOnPage.maxSeq, onPageCore.maxSeq + 2)
+        assert.deepEqual(backOnPage.payloads.slice(1), offPage.payloads)
         assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+        assert.equal(mock.activeSubscriptions('SubscribeLog'), 1)
         await navigate(page, '#/proxies')
         check(
-          '离页会话持续接收、回页直接显示，单一订阅不叠加（TS 核心）',
+          '离页会话持续接收（TS 镜像）、回页从镜像恢复继续走 Rust，单一订阅不叠加',
           true,
-          JSON.stringify(session),
+          `off ${describeCore(offPage)} → back ${describeCore(backOnPage)}`,
         )
         await runLogWasmDiagnostics({ page, mock, waitProbe })
       }

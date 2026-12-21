@@ -173,6 +173,8 @@ await test('beta.11 行为模型与真实 Rust 结果一致（模型仅作对照
 // ---- 3. beta.8 基线与被测路径 ----
 mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 const h = await import('./lib/log-replay-harness.mjs')
+// 被测路径挂载真实日志 WASM（等价进入日志页），接纳与编号由统一 Rust 核心完成
+assert.equal(await h.mountLogPage(), true, '真实日志 WASM 未就绪')
 const runProduct = async (i) => {
   await h.resetBoth()
   globalThis.__nkClock = () => TIME
@@ -194,7 +196,12 @@ await test('beta.8 基线（179e2c9 原文件）：显示与导出精确为「2 
 })
 
 await test('被测路径（当前工作区）：与 beta.8 逐字节一致，且不等于 beta.11 旧结果', async () => {
+  const before = h.renderer.getLogWasmDiagnostics()
   const cand = await runProduct(h.cand)
+  const after = h.renderer.getLogWasmDiagnostics()
+  assert.equal(h.cand.logs.getLogSessionDiagnostics().core, 'rust-wasm', '未走统一 Rust 核心')
+  assert.equal(after.core.batches - before.core.batches, 1)
+  assert.equal(after.core.admitted - before.core.admitted, 2) // A、C 入队，debug B 被 Rust 门槛拒绝
   assert.deepEqual(cand.visible, EXPECTED_BETA8.visible)
   assert.equal(Buffer.compare(Buffer.from(cand.exportTsv), Buffer.from(beta8.exportTsv)), 0)
   assert.notEqual(cand.exportTsv, EXPECTED_LEGACY.exportTsv)
@@ -216,6 +223,7 @@ await test('被测路径 + 全级别订阅（trace）：编号含 B 属正常（
   assert.ok(snaps[0].exportTsv.includes('debug  \tB')) // 全级别订阅时导出含 B，与页面筛选无关
 })
 
+h.unmountLogPage()
 mock.timers.reset()
 console.log(
   `\n# log-legacy-diff: ${results.passed} passed, ${results.failed} failed, ${results.skipped} skipped`,
