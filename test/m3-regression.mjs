@@ -2582,7 +2582,30 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
       assert.notEqual(await waitForBodyExcludes(page, 'after-navigation'), null)
       check('切页丢弃过期加载，往返恢复 Rust 渲染，离页释放实例和卡片 DOM', true)
 
-      if (SOURCE_MODE) await runLogWasmDiagnostics({ page, mock, waitProbe })
+      if (SOURCE_MODE) {
+        // #61 单一订阅源：离开日志页后会话仍持续接收，订阅不重建、不叠加；核心未注册时为 beta.8 TS 逻辑
+        mock.pushLogs({ messages: [{ level: 4, message: 'off-page-log' }] })
+        await waitProbe(
+          `import('/src/assembly/logs.ts').then((m) => m.logs.value.some((log) => log.payload === 'off-page-log'))`,
+        )
+        const session = await page.evaluateJson(
+          `import('/src/assembly/logs.ts').then((m) => JSON.stringify(m.getLogSessionDiagnostics()))`,
+        )
+        assert.equal(session?.core, 'ts')
+        assert.equal(session?.fallbacks, 0)
+        assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+        assert.equal(mock.activeSubscriptions('SubscribeLog'), 1)
+        await navigate(page, '#/logs')
+        assert.notEqual(await waitForBodyIncludes(page, 'off-page-log'), null)
+        assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+        await navigate(page, '#/proxies')
+        check(
+          '离页会话持续接收、回页直接显示，单一订阅不叠加（TS 核心）',
+          true,
+          JSON.stringify(session),
+        )
+        await runLogWasmDiagnostics({ page, mock, waitProbe })
+      }
     }
   } finally {
     page?.close()

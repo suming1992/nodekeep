@@ -22,6 +22,9 @@ registerHooks({
     if (specifier === '@/components/logs/log-card-renderer') {
       return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true }
     }
+    if (specifier === '@/helper/search') {
+      return { url: pathToFileURL(join(repo, 'src/helper/search.ts')).href, shortCircuit: true }
+    }
     return next(specifier, context)
   },
 })
@@ -239,6 +242,147 @@ test('TS 导出格式：制表符、填充、换行、Unicode 与原实现逐字
   assert.equal(text.split('\n')[0].slice(0, 6), '1    \t')
   assert.ok(text.includes('😀'))
   assert.equal(Buffer.from(text, 'utf8').equals(Buffer.from(originalExport(logs), 'utf8')), true)
+})
+
+// ---- beta.12 接入层：页面可见集与日志会话（单订阅源 + TS 降级）----
+const { toSearchRegex } = await import(pathToFileURL(join(repo, 'src/helper/search.ts')).href)
+// 179e2c9:src/views/LogsPage.vue 的 renderLogs 原实现
+const originalVisible = (list, type, search, hideEnabled, hide) => {
+  const typed = originalFilter(list, type)
+  const searchRegex = search ? toSearchRegex(search) : null
+  const hideRegex = hideEnabled && hide ? toSearchRegex(hide) : null
+  if (!searchRegex && !hideRegex) return typed
+  return typed.filter((log) => {
+    const fields = [log.payload, log.time, log.type]
+    if (searchRegex && !searchRegex.testAny(fields)) return false
+    return !hideRegex?.testAny(fields)
+  })
+}
+
+test('selectVisibleLogs 与 beta.8 LogsPage renderLogs 逐项一致（搜索/隐藏/类型/非法正则）', () => {
+  globalThis.__logWasm = {}
+  const cases = [
+    ['', '', false, ''],
+    ['', 'dns', false, ''],
+    ['', 'DNS lookup', false, ''],
+    ['', '(', false, ''],
+    ['', '', true, 'router'],
+    ['', '', false, 'router'],
+    ['info', '10:00', true, 'single'],
+    ['dns:', '', true, '('],
+  ]
+  for (const [type, search, hideEnabled, hide] of cases) {
+    const actual = bridge.selectVisibleLogs(logs, type, search, hideEnabled ? hide : '')
+    assert.deepEqual(
+      actual,
+      originalVisible(logs, type, search, hideEnabled, hide),
+      JSON.stringify({ type, search, hide }),
+    )
+  }
+  assert.equal(bridge.selectVisibleLogs(logs, '', '', ''), logs)
+})
+
+test('resolveSliceEnd 与 Array.prototype.slice(0, limit) 等价', () => {
+  for (const total of [0, 1, 5, 10]) {
+    for (const limit of [
+      0,
+      1,
+      3,
+      5,
+      10,
+      1000,
+      -1,
+      -3,
+      -20,
+      2.7,
+      -2.7,
+      NaN,
+      '4',
+      '',
+      Infinity,
+      -Infinity,
+    ]) {
+      const arr = Array.from({ length: total }, (_, k) => k)
+      assert.equal(
+        bridge.resolveSliceEnd(total, limit),
+        arr.slice(0, limit).length,
+        `${total} ${limit}`,
+      )
+    }
+  }
+})
+
+const fakeThrottle = () => {
+  const t = Object.assign(() => (t.calls++, t.fn()), { calls: 0, cancel: () => {} })
+  return (fn) => ((t.fn = fn), t)
+}
+
+test('createLogSession：默认 TS 核心，暂停只占号、清空序号延续', () => {
+  let rows = []
+  let paused = false
+  const s = bridge.createLogSession({
+    wait: 500,
+    throttle: fakeThrottle(),
+    isPaused: () => paused,
+    limit: () => 1000,
+    write: (next) => (rows = next),
+  })
+  const label = (p) => p
+  const now = () => 't'
+  s.receive([{ type: 'info', payload: 'a' }], false, label, now)
+  paused = true
+  s.receive([{ type: 'info', payload: 'b' }], false, label, now)
+  paused = false
+  s.resume()
+  s.receive([{ type: 'info', payload: 'c' }], false, label, now)
+  assert.deepEqual(
+    rows.map((r) => `${r.seq}${r.payload}`),
+    ['3c', '1a'],
+  )
+  s.clear()
+  s.receive([{ type: 'info', payload: 'd' }], false, label, now)
+  assert.deepEqual(
+    rows.map((r) => `${r.seq}${r.payload}`),
+    ['4d'],
+  )
+  assert.equal(s.diagnostics().core, 'ts')
+  s.stop()
+})
+
+test('createLogSession：首选核心 trap 后降级 TS，历史与序号完整', () => {
+  let rows = []
+  let n = 0
+  const inner = bridge.createTsLogCore()
+  const core = {
+    ...inner,
+    kind: 'rust-sim',
+    ingest: (b) => {
+      if (++n === 3) throw new WebAssembly.RuntimeError('unreachable')
+      return inner.ingest(b)
+    },
+  }
+  const s = bridge.createLogSession({
+    wait: 500,
+    throttle: fakeThrottle(),
+    isPaused: () => false,
+    limit: () => 1000,
+    write: (next) => (rows = next),
+    core,
+  })
+  for (const p of ['a', 'b', 'c', 'd'])
+    s.receive(
+      [{ type: 'info', payload: p }],
+      false,
+      (x) => x,
+      () => 't',
+    )
+  assert.deepEqual(
+    rows.map((r) => `${r.seq}${r.payload}`),
+    ['4d', '3c', '2b', '1a'],
+  )
+  assert.equal(s.diagnostics().core, 'ts')
+  assert.equal(s.diagnostics().fallbacks, 1)
+  bridge.setLogCoreProvider(null)
 })
 
 delete globalThis.__logWasm

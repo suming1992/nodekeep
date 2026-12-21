@@ -35,8 +35,7 @@ import { provideLogCardRenderer } from '@/components/logs/log-card-renderer'
 import LogsTable from '@/components/logs/LogsTable.vue'
 import { usePaddingForViews } from '@/composables/use-padding-for-views'
 import { LIST_DISPLAY_STYLE } from '@/constant'
-import { filterLogsByType } from '@/helper/log-wasm-bridge'
-import { toSearchRegex } from '@/helper/search'
+import { selectVisibleLogs } from '@/helper/log-wasm-bridge'
 import { logFilter, logFilterEnabled, logFilterRegex, logTypeFilter } from '@/store/logs'
 import { logDisplayStyle } from '@/store/settings'
 import type { LogWithSeq } from '@/types'
@@ -51,19 +50,13 @@ const { padding } = usePaddingForViews({
 })
 
 // 类型/级别筛选走 WASM 索引（不可用时回退原 TS），正则搜索与隐藏保留在 JS，并合并为一次遍历。
-// 无任何筛选时直接复用 logs 数组，不做拷贝。
-const renderLogs = computed(() => {
-  const typed = filterLogsByType(logs.value, logTypeFilter.value)
-  const searchRegex = logFilter.value ? toSearchRegex(logFilter.value) : null
-  const hideRegex =
-    logFilterEnabled.value && logFilterRegex.value ? toSearchRegex(logFilterRegex.value) : null
-
-  if (!searchRegex && !hideRegex) return typed
-
-  return typed.filter((log) => {
-    const fields = [log.payload, log.time, log.type]
-    if (searchRegex && !searchRegex.testAny(fields)) return false
-    return !hideRegex?.testAny(fields)
-  })
-})
+// 无任何筛选时直接复用 logs 数组，不做拷贝。只影响页面可见集，不影响缓冲与全量导出。
+const renderLogs = computed(() =>
+  selectVisibleLogs(
+    logs.value,
+    logTypeFilter.value,
+    logFilter.value,
+    logFilterEnabled.value ? logFilterRegex.value : '',
+  ),
+)
 </script>

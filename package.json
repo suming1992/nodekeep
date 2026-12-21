@@ -18,7 +18,8 @@
     "lint": "eslint . --fix",
     "prepare": "husky",
     "preview": "vite preview",
-    "test:unit": "node test/brand.mjs && node test/panel-update.mjs && node test/version-compare.mjs && node test/cache-order.mjs && node test/log-buffer.mjs && node test/log-wasm-bridge.mjs && node test/language-fallback.mjs",
+    "test:log-parity": "node test/log-replay-parity.mjs && node test/log-legacy-diff.mjs",
+    "test:unit": "node test/brand.mjs && node test/panel-update.mjs && node test/version-compare.mjs && node test/cache-order.mjs && node test/log-buffer.mjs && node test/log-wasm-bridge.mjs && node test/log-replay-parity.mjs && node test/language-fallback.mjs",
     "type-check": "vue-tsc --build --force"
   },
   "dependencies": {
