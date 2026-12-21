@@ -1,4 +1,4 @@
-- The existing Vue log view now runs on a unified headless Rust log core (single shared WASM instance for card/table filtering, category counts, full export, and card rendering), keeping beta.8 data and export behavior with safe TypeScript fallback.
+- The Rust log core now computes log category counts directly from committed log history, avoiding re-packing full log bodies for summaries while keeping existing features and full TypeScript fallback.
 
 This pre-release is for testing only. Keep it separate from your stable installation.
 

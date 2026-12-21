@@ -22,9 +22,11 @@ const ARCHITECT_FILES = [
   'rust',
   'src/components/logs/log-card-render.wasm',
   'src/components/logs/log-card-renderer.ts',
-  'public/THIRD_PARTY_NOTICES.md',
   'test/log-wasm-ops.mjs',
 ]
+// 声明文件守卫基准（#76 beta.14）：仅同步 log-card-render.wasm 字节数与 SHA-256 的独立提交
+const NOTICES_COMMIT = '419c3696a4106fc8eb20949ec6948019ee0746d6'
+const NOTICES_FILES = ['public/THIRD_PARTY_NOTICES.md']
 const ARCHITECT_WASM = {
   path: 'src/components/logs/log-card-render.wasm',
   bytes: 46_031,
@@ -563,6 +565,13 @@ await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 bet
   for (const file of ARCHITECT_FILES.filter((f) => f !== 'rust')) {
     assert.ok(git('ls-files', '--', file) === file, `${file} 必须仍被跟踪`)
   }
+  const noticesDrift = git('diff', '--name-only', NOTICES_COMMIT, '--', ...NOTICES_FILES)
+  assert.equal(noticesDrift, '', `声明文件漂移：${noticesDrift}`)
+  const noticesUntracked = git('ls-files', '--others', '--exclude-standard', '--', ...NOTICES_FILES)
+  assert.equal(noticesUntracked, '', `声明文件出现未跟踪文件：${noticesUntracked}`)
+  for (const file of NOTICES_FILES) {
+    assert.ok(git('ls-files', '--', file) === file, `${file} 必须仍被跟踪`)
+  }
   const fs = await import('node:fs')
   const { createHash } = await import('node:crypto')
   const bytes = fs.readFileSync(`${repo}/${ARCHITECT_WASM.path}`)
@@ -573,7 +582,7 @@ await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 bet
   assert.equal(mode, ARCHITECT_WASM.mode, 'log-card-render.wasm Git 模式')
   assert.equal(blob, git('rev-parse', `${ARCHITECT_COMMIT}:${ARCHITECT_WASM.path}`), 'WASM blob')
   assert.equal((fs.statSync(`${repo}/${ARCHITECT_WASM.path}`).mode & 0o111) === 0, true, '不可执行')
-  return `零漂移 @${ARCHITECT_COMMIT.slice(0, 8)}；WASM ${bytes.length} B ${mode} sha256 ${sha256.slice(0, 12)}…`
+  return `零漂移 @${ARCHITECT_COMMIT.slice(0, 8)}（声明 @${NOTICES_COMMIT.slice(0, 8)}）；WASM ${bytes.length} B ${mode} sha256 ${sha256.slice(0, 12)}…`
 })
 
 await test('视图不持有订阅：LogsPage/LogsCard/LogsCtrl 不在挂载/卸载钩子中启停日志会话', async () => {
