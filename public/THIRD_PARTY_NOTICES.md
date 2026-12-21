@@ -53,8 +53,8 @@ The license texts and LLVM exception are included in the same directory.
 - Connection card sort WASM SHA-256: `9363b6eb9fb4654b1a37d8f0cfde62c15e6d7a819dad5399970ad4f36e0776f5`.
 - Active connection aggregation WASM SHA-256: `2bcfd28ecdecf57fd398c7da8d3a67f66df1ec3719197dcfcf642155d714d741`.
 - Log WASM module (log ingestion and buffering, card rendering, filtering, type
-  summaries, and export formatting): 45,118 bytes, SHA-256
-  `f4c43df19bc8f51ba5fab9836f984dd649ba50aa8628c6e79724700eb95f1540`.
+  summaries, and export formatting): 46,031 bytes, SHA-256
+  `6ca760b50e33f9150cd795e821de64cca9674d073ec1216f667c4712f79a4ca6`.
   The headless log core shares its source with the native Cargo crate and adds
   no third-party crates. See [the log core contract](../rust/LOG-CORE-CONTRACT.md).
 
