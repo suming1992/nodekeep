@@ -1,7 +1,8 @@
+import lodash from 'lodash'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
-import { setImmediate } from 'node:timers/promises'
+import { setImmediate, setTimeout } from 'node:timers/promises'
 import { computed, createRenderer, h, nextTick } from 'vue'
 
 const root = new URL('../src/', import.meta.url)
@@ -23,6 +24,8 @@ const hooks = registerHooks({
 })
 const {
   LogCardRenderer,
+  LOG_CORE_REFRESH_MS,
+  createLogCore,
   provideLogCardRenderer,
   filterLogIndicesWithWasm: filter,
   summarizeLogTypesWithWasm: summarize,
@@ -146,8 +149,15 @@ const assertUnavailable = () => {
   assert.equal(diagnostics().memoryBytes, 0)
 }
 
+const timed = (type, payload, wireLevel) => ({ type, payload, wireLevel, time: '12:00:00' })
+const mixedBatch = [timed('info', 'A'), timed('debug', 'B'), timed('info', 'C')]
+const keys = (result) => result.rows.map(({ seq, payload }) => [seq, payload])
+
 try {
   assertUnavailable()
+  const core = createLogCore()
+  const dispatch = (command) => core.dispatch({ generation: 1, ...command })
+  dispatch({ kind: 'start' })
   const view = mount()
   assert.equal(flatten(view.container), 'Vue fallback')
   const indices = computed(() => filter(logs, 'info'))
@@ -198,6 +208,45 @@ try {
   assert.ok(active.calls.export > 3, 'large export uses bounded batches')
   assert.ok(active.memoryBytes > 0 && active.memoryBytes <= 16 * 1024 * 1024)
 
+  assert.equal(LOG_CORE_REFRESH_MS, 500)
+  let published
+  const refresh = lodash.throttle(() => {
+    published = dispatch({ kind: 'flush' })
+  }, LOG_CORE_REFRESH_MS)
+  try {
+    const first = dispatch({ kind: 'batch', rows: mixedBatch })
+    assert.deepEqual(keys(first), [])
+    assert.equal(first.schedule, true)
+    refresh()
+    assert.deepEqual(keys(published), [
+      [2, 'C'],
+      [1, 'A'],
+    ])
+    assert.deepEqual(
+      Buffer.from(format(published.rows)),
+      Buffer.from('2    \t12:00:00\tinfo   \tC\n1    \t12:00:00\tinfo   \tA'),
+    )
+    assert.deepEqual(summarize(published.rows).types, ['A', 'C'])
+    assert.deepEqual(filter(published.rows, 'C'), [0])
+    assert.equal(dispatch({ kind: 'batch', rows: [timed('info', 'later')] }).schedule, true)
+    refresh()
+    assert.deepEqual(keys(published), [
+      [2, 'C'],
+      [1, 'A'],
+    ])
+    await setTimeout(LOG_CORE_REFRESH_MS + 15)
+    assert.deepEqual(keys(published), [
+      [3, 'later'],
+      [2, 'C'],
+      [1, 'A'],
+    ])
+    assert.deepEqual(diagnostics().core, { batches: 2, admitted: 3 })
+    assert.equal(diagnostics().calls.core, 4)
+    assert.equal(diagnostics().instances, 1)
+  } finally {
+    refresh.cancel()
+  }
+
   view.unmount()
   assert.equal(view.signal.aborted, true)
   assertUnavailable()
@@ -233,16 +282,80 @@ try {
   await settle()
   assertUnavailable()
 
+  // Stay in TS during initial load, resume from the committed snapshot in Rust,
+  // then trap after Rust has applied the batch and before the TS mirror commits.
+  const recovery = createLogCore()
+  const step = (command) => recovery.dispatch({ generation: 1, ...command })
+  step({ kind: 'start', level: 'info' })
+  step({ kind: 'batch', rows: mixedBatch })
+  assert.deepEqual(keys(step({ kind: 'flush' })), [
+    [2, 'C'],
+    [1, 'A'],
+  ])
+  step({ kind: 'batch', rows: [timed('info', 'pending before WASM')] })
+  const faultView = mount()
+  await settle()
+  step({ kind: 'pause', paused: true })
+  assert.equal(step({ kind: 'flush' }).changed, false)
+  step({ kind: 'batch', rows: [timed('panic', 'paused'), timed('trace', 'rejected')] })
+  const beforeTrap = diagnostics()
+  forceFailure('core')
+  const resume = step({ kind: 'pause', paused: false, maxRows: 2 })
+  forceFailure(null)
+  assert.equal(resume.cancel, true)
+  assert.deepEqual(keys(resume), [
+    [3, 'pending before WASM'],
+    [2, 'C'],
+  ])
+  assertUnavailable()
+  assert.equal(diagnostics().calls.core, beforeTrap.calls.core + 1)
+  assert.deepEqual(diagnostics().core, beforeTrap.core)
+  faultView.unmount()
+
+  const reloadedView = mount()
+  await settle()
+  step({ kind: 'batch', rows: [timed('info', 'pending before trap')] })
+  const beforeBatchTrap = diagnostics()
+  forceFailure('core')
+  assert.equal(step({ kind: 'batch', rows: [timed('info', 'faulting batch')] }).schedule, true)
+  forceFailure(null)
+  assertUnavailable()
+  assert.deepEqual(diagnostics().core, beforeBatchTrap.core)
+  assert.deepEqual(keys(step({ kind: 'flush' })), [
+    [6, 'faulting batch'],
+    [5, 'pending before trap'],
+    [3, 'pending before WASM'],
+    [2, 'C'],
+  ])
+  reloadedView.unmount()
+
   failLoad = true
   const brokenLoad = mount()
   await settle()
   assert.equal(flatten(brokenLoad.container), 'Vue fallback')
   assertUnavailable()
+  step({ kind: 'batch', rows: [timed('info', 'discard on reconnect')] })
+  const reconnect = step({
+    kind: 'batch',
+    reset: true,
+    rows: [timed('info', 'first packet')],
+  })
+  assert.equal(reconnect.cancel, true)
+  assert.deepEqual(keys(reconnect), [])
+  assert.deepEqual(keys(step({ kind: 'flush' })), [[8, 'first packet']])
+  step({ kind: 'start', generation: 2, level: 'warning' })
+  assert.equal(step({ kind: 'batch', reset: true, rows: mixedBatch }).changed, false)
+  step({
+    kind: 'batch',
+    generation: 2,
+    rows: [timed('info', 'numeric passes', -1), timed('warning', 'numeric rejects', 100)],
+  })
+  assert.deepEqual(keys(step({ kind: 'flush', generation: 2 })), [[1, 'numeric passes']])
   brokenLoad.unmount()
   console.log(
     'ok - card, filter, summary and export match their Vue/JS equivalents and share one WASM instance',
   )
-  console.log('ok - Unicode, exact export bytes, loading, release and forced traps')
+  console.log('ok - Unicode, exact export bytes, batching, loading, recovery and forced traps')
 } finally {
   forceFailure(null)
   globalThis.fetch = fetchAsset

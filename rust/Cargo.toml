@@ -1,0 +1,8 @@
+[package]
+name = "nodekeep-log-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "log-core.rs"

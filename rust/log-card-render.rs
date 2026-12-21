@@ -1,8 +1,13 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+#[path = "log-core.rs"]
+mod log_core;
+
+pub use log_core::{LogCore, REFRESH_MS};
+use log_core::{append_tsv, level_rank, summarize, Command, Record, Row};
 
 thread_local! {
     static INPUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+    static CORE: RefCell<LogCore> = RefCell::new(LogCore::default());
     static OUTPUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -19,15 +24,6 @@ const DIV: u32 = 0;
 const SPAN: u32 = 1;
 const MARK: u32 = 2;
 const MUTED: &str = "text-base-content/40 text-xs tabular-nums";
-const LEVELS: [&str; 8] = ["trace", "debug", "info", "warning", "error", "fatal", "panic", "silent"];
-
-fn level_rank(level: &[u16]) -> usize {
-    LEVELS
-        .iter()
-        .position(|name| level.iter().copied().eq(name.bytes().map(u16::from)))
-        .unwrap_or(LEVELS.len())
-}
-
 fn node(tag: u32, class: &str, min_width: usize, children: impl FnOnce()) {
     unsafe { open_node(tag, class.as_ptr(), class.len(), min_width) };
     children();
@@ -162,65 +158,25 @@ pub extern "C" fn filter_log_indices() -> usize {
 #[no_mangle]
 pub extern "C" fn summarize_log_types() -> usize {
     run_operation(|input, output| {
-        let mut types = BTreeSet::new();
-        let mut counts = BTreeMap::new();
-        let mut levels = Vec::new();
-        for _ in 0..input.number() {
-            let level = input.text();
-            let payload = input.text();
-            let category = payload
-                .split(|&unit| unit == u16::from(b' '))
-                .next()
-                .unwrap();
-            if !category.is_empty() {
-                types.insert(category);
-            }
-            if !level.is_empty() {
-                let count = counts.entry(level).or_insert_with(|| {
-                    levels.push((level_rank(level), level));
-                    0
-                });
-                *count += 1;
-            }
-        }
-        // Stable for unknown levels, matching the order in which they appeared.
-        levels.sort_by_key(|&(rank, _)| rank);
+        let (types, counts) = summarize((0..input.number()).map(|_| (input.text(), input.text())));
         write_number(output, types.len());
         for category in types {
             write_text(output, category);
         }
-        write_number(output, levels.len());
-        for (_, level) in levels {
+        write_number(output, counts.len());
+        for (level, count) in counts {
             write_text(output, level);
-            write_number(output, counts[level]);
+            write_number(output, count);
         }
     })
-}
-
-fn write_padded(output: &mut Vec<u16>, text: &[u16], width: usize) {
-    output.extend_from_slice(text);
-    output.extend(std::iter::repeat_n(
-        u16::from(b' '),
-        width.saturating_sub(text.len()),
-    ));
 }
 
 #[no_mangle]
 pub extern "C" fn format_logs_for_export() -> usize {
     run_operation(|input, output| {
-        let tab = u16::from(b'\t');
         let continued = input.take(1)[0] != 0;
         for index in 0..input.number() {
-            if continued || index != 0 {
-                output.push(u16::from(b'\n'));
-            }
-            write_padded(output, input.text(), 5);
-            output.push(tab);
-            output.extend_from_slice(input.text());
-            output.push(tab);
-            write_padded(output, input.text(), 7);
-            output.push(tab);
-            output.extend_from_slice(input.text());
+            append_tsv(output, continued || index != 0, input.text(), input.text(), input.text(), input.text());
         }
     })
 }
@@ -232,6 +188,88 @@ pub extern "C" fn fail_log_operation() {
 
 #[no_mangle]
 pub extern "C" fn release_log_cards() {
+    CORE.with_borrow_mut(|core| *core = LogCore::default());
     INPUT.with_borrow_mut(|input| *input = Vec::new());
     OUTPUT.with_borrow_mut(|output| *output = Vec::new());
+}
+
+impl Input<'_> {
+    fn flag(&mut self) -> bool {
+        self.take(1)[0] != 0
+    }
+
+    fn sequence(&mut self) -> u64 {
+        self.number() as u64 | ((self.number() as u64) << 32)
+    }
+
+    fn record(&mut self, has_wire_level: bool) -> Record {
+        let level = self.text().to_vec();
+        let time = self.text().to_vec();
+        let payload = self.text().to_vec();
+        let wire_level = (has_wire_level && self.flag()).then(|| self.number() as i32);
+        Record { level, payload, time, wire_level }
+    }
+
+    fn rows(&mut self) -> std::collections::VecDeque<Row> {
+        (0..self.number())
+            .map(|_| Row { seq: self.sequence(), record: self.record(false) })
+            .collect()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn restore_log_core(generation: f64) {
+    run_operation(|input, _| {
+        let core = LogCore {
+            generation: generation as u64,
+            active: input.flag(),
+            paused: input.flag(),
+            level: input.text().to_vec(),
+            max_seq: input.sequence(),
+            pending: input.rows(),
+            history: input.rows(),
+        };
+        CORE.with_borrow_mut(|state| *state = core);
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn apply_log_core(kind: u32, generation: f64, limit: f64, has_limit: u32) -> usize {
+    let max_rows = (has_limit != 0).then_some(limit);
+    run_operation(|input, output| {
+        let command = match kind {
+            0 => Command::Start { paused: input.flag(), level: input.text().to_vec() },
+            1 => Command::Batch {
+                reset: input.flag(),
+                rows: (0..input.number()).map(|_| input.record(true)).collect(),
+            },
+            2 => Command::Flush { max_rows },
+            3 => Command::Pause { paused: input.flag(), max_rows },
+            4 => Command::Clear,
+            5 => Command::Stop,
+            _ => unreachable!(),
+        };
+        CORE.with_borrow_mut(|core| {
+            let change = core.apply(generation as u64, command);
+            output.extend([
+                u16::from(change.dropped),
+                u16::from(change.schedule),
+                u16::from(change.cancel),
+                u16::from(change.published.is_some()),
+            ]);
+            let seq = core.max_sequence();
+            write_number(output, seq as usize);
+            write_number(output, (seq >> 32) as usize);
+            write_number(output, change.published.unwrap_or(0));
+            let count = change.admitted.len();
+            // The batch carries the committed sequence for every pending row.
+            for (index, row) in change.admitted.into_iter().zip(
+                core.pending.iter().skip(core.pending.len() - count)
+            ) {
+                write_number(output, index);
+                write_number(output, row.seq as usize);
+                write_number(output, (row.seq >> 32) as usize);
+            }
+        });
+    })
 }

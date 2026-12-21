@@ -1,5 +1,5 @@
 import { getSearchTextParts } from '@/helper/search'
-import type { LogWithSeq } from '@/types'
+import type { Log, LogWithSeq } from '@/types'
 import {
   createTextVNode,
   defineComponent,
@@ -23,6 +23,8 @@ type Exports = {
   summarize_log_types: () => number
   format_logs_for_export: () => number
   log_operation_output: () => number
+  restore_log_core: (generation: number) => void
+  apply_log_core: (kind: number, generation: number, limit: number, hasLimit: number) => number
   fail_log_operation: () => never
 }
 
@@ -30,11 +32,13 @@ type Renderer = {
   render: (log: LogWithSeq, filter: string) => VNode
   wasm: Exports
   release: () => void
+  coreOwner?: symbol
 }
 
-type Operation = 'render' | 'filter' | 'summarize' | 'export'
+type Operation = 'render' | 'filter' | 'summarize' | 'export' | 'core'
 const current = shallowRef<Renderer>()
-const calls: Record<Operation, number> = { render: 0, filter: 0, summarize: 0, export: 0 }
+const calls: Record<Operation, number> = { render: 0, filter: 0, summarize: 0, export: 0, core: 0 }
+const coreCounts = { batches: 0, admitted: 0 }
 let instances = 0
 let releases = 0
 let forcedFailure: Operation | null = null
@@ -43,6 +47,7 @@ export const getLogWasmDiagnostics = () => ({
   instances,
   releases,
   calls: { ...calls },
+  core: { ...coreCounts },
   memoryBytes: current.value?.wasm.memory.buffer.byteLength ?? 0,
 })
 
@@ -182,9 +187,13 @@ const releaseRenderer = (renderer: Renderer | undefined) => {
 const withRenderer = <T>(operation: Operation, run: (renderer: Renderer) => T): T | null => {
   const renderer = current.value
   if (!renderer) return null
+  if (operation === 'core') calls.core++
   try {
-    if (forcedFailure === operation) renderer.wasm.fail_log_operation()
-    return run(renderer)
+    if (forcedFailure === operation && operation !== 'core') renderer.wasm.fail_log_operation()
+    const result = run(renderer)
+    // For the core, trap after Rust applied the command but before the TS commit.
+    if (forcedFailure === operation && operation === 'core') renderer.wasm.fail_log_operation()
+    return result
   } catch {
     releaseRenderer(renderer)
     return null
@@ -299,6 +308,271 @@ export const formatLogsForExportWithWasm = (logs: readonly LogWithSeq[]): string
     } while (start < logs.length)
     return chunks.join('')
   })
+
+export const LOG_CORE_REFRESH_MS = 500
+const DEFAULT_MAX_ROWS = 1000
+const CORE_LEVELS = ['panic', 'fatal', 'error', 'warning', 'info', 'debug', 'trace']
+
+export type LogCoreRecord = Readonly<Log & { time: string; wireLevel?: number }>
+export type LogCoreCommand = { generation: number } & (
+  | { kind: 'start'; level?: string; paused?: boolean }
+  | { kind: 'batch'; rows: readonly LogCoreRecord[]; reset?: boolean }
+  | { kind: 'flush'; maxRows?: number }
+  | { kind: 'pause'; paused: boolean; maxRows?: number }
+  | { kind: 'clear' }
+  | { kind: 'stop' }
+)
+
+export type LogCoreResult = {
+  rows: LogWithSeq[]
+  changed: boolean
+  schedule: boolean
+  cancel: boolean
+}
+
+type LogCoreSnapshot = {
+  generation: number
+  active: boolean
+  paused: boolean
+  level: string
+  maxSeq: number
+  // Oldest first for cheap append. Only a publish constructs the newest-first view.
+  pending: LogWithSeq[]
+  rows: LogWithSeq[]
+}
+
+type CoreDelta = {
+  dropped: boolean
+  schedule: boolean
+  cancel: boolean
+  retained: number | null
+  maxSeq: number
+  admitted: LogWithSeq[]
+}
+
+const coreCommandId = { start: 0, batch: 1, flush: 2, pause: 3, clear: 4, stop: 5 }
+const rowWords = ({ type, time, payload }: LogCoreRecord) =>
+  6 + type.length + time.length + payload.length
+
+type CoreInput = ReturnType<typeof prepareInput>
+const packRow = (input: CoreInput, row: LogCoreRecord) => {
+  input.text(row.type)
+  input.text(row.time)
+  input.text(row.payload)
+}
+
+const packSequence = (input: CoreInput, seq: number) => {
+  input.number(seq)
+  input.number(Math.floor(seq / 2 ** 32))
+}
+
+const restoreCore = (wasm: Exports, snapshot: LogCoreSnapshot) => {
+  let words = 12 + snapshot.level.length
+  for (const rows of [snapshot.pending, snapshot.rows]) {
+    for (const row of rows) words += 4 + rowWords(row)
+  }
+  const input = prepareInput(wasm, words)
+  input.flag(snapshot.active)
+  input.flag(snapshot.paused)
+  input.text(snapshot.level)
+  packSequence(input, snapshot.maxSeq)
+  for (const rows of [snapshot.pending, snapshot.rows]) {
+    input.number(rows.length)
+    for (const row of rows) {
+      packSequence(input, row.seq)
+      packRow(input, row)
+    }
+  }
+  wasm.restore_log_core(snapshot.generation)
+}
+
+const toLogRow = ({ type, time, payload }: LogCoreRecord, seq: number): LogWithSeq => ({
+  type,
+  time,
+  payload,
+  seq,
+})
+
+const runCore = (wasm: Exports, command: LogCoreCommand): CoreDelta => {
+  switch (command.kind) {
+    case 'start': {
+      const level = command.level ?? 'info'
+      const input = prepareInput(wasm, 3 + level.length)
+      input.flag(command.paused ?? false)
+      input.text(level)
+      break
+    }
+    case 'batch': {
+      let words = 3
+      for (const row of command.rows) {
+        words += rowWords(row) + (row.wireLevel === undefined ? 1 : 3)
+      }
+      const input = prepareInput(wasm, words)
+      input.flag(command.reset ?? false)
+      input.number(command.rows.length)
+      for (const row of command.rows) {
+        packRow(input, row)
+        input.flag(row.wireLevel !== undefined)
+        if (row.wireLevel !== undefined) input.number(row.wireLevel)
+      }
+      break
+    }
+    case 'pause':
+      prepareInput(wasm, 1).flag(command.paused)
+      break
+    default:
+      prepareInput(wasm, 0)
+  }
+  const limit = 'maxRows' in command ? command.maxRows : undefined
+  const words = wasm.apply_log_core(
+    coreCommandId[command.kind],
+    command.generation,
+    limit ?? 0,
+    Number(limit !== undefined),
+  )
+  if (words < 10 || (words - 10) % 6 !== 0) throw new Error('Invalid log core delta')
+  const result = operationOutput(wasm, words)
+  const number = (offset: number) => result[offset]! + result[offset + 1]! * 65536
+  const sequence = (offset: number) => number(offset) + number(offset + 2) * 2 ** 32
+  const admitted: LogWithSeq[] = []
+  for (let offset = 10; offset < words; offset += 6) {
+    const row = command.kind === 'batch' && command.rows[number(offset)]
+    if (!row) throw new Error('Invalid log core row index')
+    admitted.push(toLogRow(row, sequence(offset + 2)))
+  }
+  return {
+    dropped: result[0] === 1,
+    schedule: result[1] === 1,
+    cancel: result[2] === 1,
+    retained: result[3] === 1 ? number(8) : null,
+    maxSeq: sequence(4),
+    admitted,
+  }
+}
+
+const runCoreFallback = (snapshot: LogCoreSnapshot, command: LogCoreCommand): CoreDelta => {
+  const delta: CoreDelta = {
+    dropped: false,
+    schedule: false,
+    cancel: false,
+    retained: null,
+    maxSeq: snapshot.maxSeq,
+    admitted: [],
+  }
+  switch (command.kind) {
+    case 'start':
+    case 'clear':
+    case 'stop':
+      delta.dropped = delta.cancel = true
+      if (command.kind === 'start') delta.maxSeq = 0
+      break
+    case 'batch': {
+      delta.dropped = delta.cancel = delta.schedule = command.reset ?? false
+      const level = snapshot.level.toLowerCase()
+      if (level === 'silent') break
+      const threshold = level === 'warn' ? 3 : CORE_LEVELS.indexOf(level)
+      for (const row of command.rows) {
+        const rank = CORE_LEVELS.indexOf(row.type)
+        const wire = row.wireLevel === undefined ? (rank < 0 ? 4 : rank) : row.wireLevel | 0
+        if (wire > (threshold < 0 ? 4 : threshold)) continue
+        if (row.wireLevel === undefined && row.type === 'silent') continue
+        delta.schedule = true
+        delta.maxSeq = Math.min(delta.maxSeq + 1, Number.MAX_SAFE_INTEGER)
+        if (!snapshot.paused) delta.admitted.push(toLogRow(row, delta.maxSeq))
+      }
+      break
+    }
+    case 'pause':
+    case 'flush': {
+      if (command.kind === 'pause') {
+        if (command.paused || !snapshot.paused) break
+        delta.cancel = true
+      } else if (snapshot.paused) break
+      const total = snapshot.rows.length + snapshot.pending.length
+      const limit = Math.trunc(command.maxRows ?? DEFAULT_MAX_ROWS) || 0
+      delta.retained = limit < 0 ? Math.max(0, total + limit) : Math.min(total, limit)
+      break
+    }
+  }
+  return delta
+}
+
+export const createLogCore = (): { dispatch(command: LogCoreCommand): LogCoreResult } => {
+  const owner = Symbol()
+  const snapshot: LogCoreSnapshot = {
+    generation: 0,
+    active: false,
+    paused: false,
+    level: 'info',
+    maxSeq: 0,
+    pending: [],
+    rows: [],
+  }
+  return {
+    dispatch(command) {
+      const { generation, kind } = command
+      if (
+        !Number.isSafeInteger(generation) ||
+        (kind === 'start'
+          ? generation <= snapshot.generation
+          : !snapshot.active || generation !== snapshot.generation)
+      ) {
+        return { rows: snapshot.rows, changed: false, schedule: false, cancel: false }
+      }
+      // Only the current synchronous command can be in doubt. The mirror still contains
+      // the last good commit while Rust runs, including while its result is decoded.
+      const committed = withRenderer('core', (renderer) => {
+        if (renderer.coreOwner !== owner) {
+          restoreCore(renderer.wasm, snapshot)
+          renderer.coreOwner = owner
+        }
+        return runCore(renderer.wasm, command)
+      })
+      const delta = committed ?? runCoreFallback(snapshot, command)
+      if (kind === 'start') {
+        snapshot.generation = generation
+        snapshot.active = true
+        snapshot.level = command.level ?? 'info'
+        snapshot.paused = command.paused ?? false
+      } else if (kind === 'stop') {
+        snapshot.active = false
+      } else if (kind === 'pause') {
+        snapshot.paused = command.paused
+      }
+      snapshot.maxSeq = delta.maxSeq
+      if (delta.dropped) {
+        snapshot.pending = []
+        snapshot.rows = []
+      }
+      for (const row of delta.admitted) snapshot.pending.push(row)
+      if (delta.retained !== null) {
+        const rows = []
+        for (
+          let index = snapshot.pending.length - 1;
+          index >= 0 && rows.length < delta.retained;
+          index--
+        ) {
+          rows.push(snapshot.pending[index]!)
+        }
+        for (let index = 0; rows.length < delta.retained; index++) {
+          rows.push(snapshot.rows[index]!)
+        }
+        snapshot.pending = []
+        snapshot.rows = rows
+      }
+      if (committed && kind === 'batch') {
+        coreCounts.batches++
+        coreCounts.admitted += delta.admitted.length
+      }
+      return {
+        rows: snapshot.rows,
+        changed: delta.dropped || delta.retained !== null,
+        schedule: delta.schedule,
+        cancel: delta.cancel,
+      }
+    },
+  }
+}
 
 export const provideLogCardRenderer = (enabled: () => boolean) => {
   watch(
