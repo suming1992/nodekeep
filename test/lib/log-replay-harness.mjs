@@ -138,12 +138,18 @@ const { ref, nextTick } = vue
 
 // 真实 WASM 资源：被测渲染器 fetch 资源 URL 时返回仓库内 log-card-render.wasm；failLoad 模拟加载失败
 const wasmBytes = await readFile(new URL(wasmAsset))
+const realPerformanceNow = performance.now.bind(performance)
+const MOUNT_TIMEOUT_MS = 5000
 export const wasmLoad = { failLoad: false, fetches: 0 }
+let failedLoads = 0
 const fetchOriginal = globalThis.fetch
 globalThis.fetch = async (url, init) => {
   if (String(url) !== wasmAsset) return fetchOriginal(url, init)
   wasmLoad.fetches++
-  if (wasmLoad.failLoad) throw new Error('simulated log WASM load failure')
+  if (wasmLoad.failLoad) {
+    failedLoads++
+    throw new Error('simulated log WASM load failure')
+  }
   init?.signal?.throwIfAborted()
   return new Response(wasmBytes)
 }
@@ -241,13 +247,17 @@ export const mountLogPage = async () => {
       return () => null
     },
   })
+  const failures = failedLoads
   app.mount(node('root'))
   page = app
-  const fetches = wasmLoad.fetches
-  for (let k = 0; k < 500; k++) {
+  const deadline = realPerformanceNow() + MOUNT_TIMEOUT_MS
+  while (realPerformanceNow() < deadline) {
     await settleIo()
     if (renderer.getLogWasmDiagnostics().memoryBytes > 0) return true
-    if (wasmLoad.failLoad && wasmLoad.fetches > fetches && k > 20) return false
+    if (failedLoads > failures) {
+      await settleIo()
+      return renderer.getLogWasmDiagnostics().memoryBytes > 0
+    }
   }
   return renderer.getLogWasmDiagnostics().memoryBytes > 0
 }
