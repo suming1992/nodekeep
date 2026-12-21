@@ -15,7 +15,7 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 const h = await import('./lib/log-replay-harness.mjs')
 const { base, cand, both, observe, resetBoth, nextTick, BASELINE_COMMIT, repo } = h
 const { renderer, mountLogPage, unmountLogPage, wasmLoad } = h
-const ARCHITECT_COMMIT = '8b92950e1288343625ce75b8a9388cf4468d4874'
+const ARCHITECT_COMMIT = '92a1770cf386d1db84276a5cd00c99207c9c18e9'
 const wasmDiag = () => renderer.getLogWasmDiagnostics()
 const coreDiag = () => cand.logs.getLogSessionDiagnostics()
 
