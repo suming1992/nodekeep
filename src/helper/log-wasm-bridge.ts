@@ -5,6 +5,7 @@ import {
   createLogCore,
   filterLogIndicesWithWasm as filterLogIndicesExport,
   formatLogsForExportWithWasm as formatLogsForExportExport,
+  getLogSummarySnapshot as getLogSummarySnapshotExport,
   getLogWasmDiagnostics,
   LOG_CORE_REFRESH_MS,
   summarizeLogTypesWithWasm as summarizeLogTypesExport,
@@ -29,7 +30,20 @@ const guard =
   }
 
 export const filterLogIndicesWithWasm = guard(filterLogIndicesExport)
+// token 可选：缺省或失配（非已发布数组、伪造、陈旧、跨代、跨实例）时渲染器内部走原 type/payload 打包路径，
+// 加载未就绪、实例已释放或 trap 时返回 null 由下方 TS 承接
 export const summarizeLogTypesWithWasm = guard(summarizeLogTypesExport)
+const getLogSummarySnapshot = guard(getLogSummarySnapshotExport)
+
+/**
+ * beta.14 直读快照凭证（契约「已发布历史的类型与级别摘要」）：对调用方传入的数组当场取证，
+ * 与同一数组引用一起交给 WASM 摘要。只有核心最近一次发布、且被活跃实例绑定的那个冻结数组
+ * 才能取到凭证（凭证只随发布签发，pending 与暂停期间占号的行从不在发布数组里）；
+ * 筛选结果、拷贝、stop/清空后另建的空数组、离页后新实例尚未发布前取不到凭证，按原样走打包路径。
+ * 取证与摘要在同一次同步调用内完成，中间不经过任何核心命令，凭证不会跨发布复用。
+ */
+const summarizePublishedLogTypes = (logs: readonly LogWithSeq[]) =>
+  summarizeLogTypesWithWasm(logs, getLogSummarySnapshot(logs) ?? undefined)
 export const formatLogsForExportWithWasm = guard(formatLogsForExportExport)
 
 // ---- 原 TS 逻辑（回退路径，语义与 beta.7 相同）----
@@ -130,13 +144,13 @@ export const summarizeLogTypes = (
   logs: readonly LogWithSeq[],
   levelOrder: readonly string[],
 ): LogTypeSummary => {
-  const summary = summarizeLogTypesWithWasm(logs)
+  const summary = summarizePublishedLogTypes(logs)
   return isSummary(summary) ? summary : summarizeLogTypesTs(logs, levelOrder)
 }
 
 // 下拉框选项：类型字典序、级别按给定顺序（未知级别按首次出现排最后），与 beta.7 一致
 export const summarizeLogFilterOptions = (logs: LogWithSeq[], levelOrder: readonly string[]) => {
-  const summary = summarizeLogTypesWithWasm(logs)
+  const summary = summarizePublishedLogTypes(logs)
   if (!isSummary(summary)) {
     const { types, levels } = summarizeTs(logs, levelOrder)
     return { levels, types }

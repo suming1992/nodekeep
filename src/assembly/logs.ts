@@ -118,7 +118,9 @@ export const stopLogs = () => {
 /** 清空：同时作废尚未显示的批次，不重启订阅、不通知内核；序号延续 */
 export const clearLogs = () => {
   stream.clear()
-  logs.value = []
+  // 活动订阅时核心已发布清空后的冻结空数组（带摘要凭证），保留它以便摘要继续直读；
+  // 无活动订阅等未发布的情形仍置空，结果与 beta.8 相同
+  if (logs.value.length) logs.value = []
 }
 
 /** 暂停立即冻结显示；恢复时补显示暂停前已收到的批次一次 */

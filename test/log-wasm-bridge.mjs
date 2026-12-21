@@ -15,6 +15,7 @@ const call = (name, args) => {
 }
 export const filterLogIndicesWithWasm = (...args) => call('filter', args)
 export const summarizeLogTypesWithWasm = (...args) => call('summary', args)
+export const getLogSummarySnapshot = (...args) => call('snapshot', args)
 export const formatLogsForExportWithWasm = (...args) => call('format', args)
 export const LOG_CORE_REFRESH_MS = 500
 export const createLogCore = () => globalThis.__logCore()
@@ -192,6 +193,61 @@ test('WASM counts 无原型对象（含 __proto__ 级别）合法，按迭代顺
     '__proto__',
   ])
   assert.equal(bridge.summarizeLogTypes(logs, LEVEL_ORDER).counts, counts)
+})
+
+test('#72 直读快照凭证：对同一数组当场取证，把同一数组引用与凭证一起交给 WASM 摘要', () => {
+  const token = Symbol('published')
+  const seen = []
+  globalThis.__logWasm = {
+    snapshot: (list) => (seen.push(['snapshot', list]), list === logs ? token : undefined),
+    summary: (list, tok) => (
+      seen.push(['summary', list, tok]),
+      { types: ['a'], counts: { info: 1 } }
+    ),
+  }
+  bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER)
+  bridge.summarizeLogTypes(logs, LEVEL_ORDER)
+  assert.deepEqual(seen, [
+    ['snapshot', logs],
+    ['summary', logs, token],
+    ['snapshot', logs],
+    ['summary', logs, token],
+  ])
+  // 非已发布数组（拷贝/筛选结果）取不到凭证：不传凭证，由渲染器走原打包路径
+  seen.length = 0
+  const copy = [...logs]
+  bridge.summarizeLogTypes(copy, LEVEL_ORDER)
+  assert.deepEqual(seen, [
+    ['snapshot', copy],
+    ['summary', copy, undefined],
+  ])
+})
+
+test('#72 取证缺失/返回 null/抛异常时不传凭证；摘要失败仍回退 TS，结果与原实现一致', () => {
+  for (const snapshot of [
+    undefined,
+    () => null,
+    () => {
+      throw new Error('snapshot trap')
+    },
+  ]) {
+    const tokens = []
+    globalThis.__logWasm = { snapshot, summary: (_list, tok) => (tokens.push(tok), null) }
+    assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER), originalOptions(logs))
+    assert.deepEqual(
+      bridge.summarizeLogTypes(logs, LEVEL_ORDER),
+      bridge.summarizeLogTypesTs(logs, LEVEL_ORDER),
+    )
+    assert.deepEqual(tokens, [undefined, undefined])
+  }
+  const token = Symbol('published')
+  globalThis.__logWasm = {
+    snapshot: () => token,
+    summary: () => {
+      throw new Error('summarize trap')
+    },
+  }
+  assert.deepEqual(bridge.summarizeLogFilterOptions(logs, LEVEL_ORDER), originalOptions(logs))
 })
 
 test('TS 分类统计：类型字典序去重，counts 为按级别顺序的级别计数', () => {

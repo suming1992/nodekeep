@@ -2439,6 +2439,230 @@ const runLogWasmDiagnostics = async ({ page, mock, waitProbe }) => {
   await inPage(`store.logTypeFilter.value = ''; return true`)
 }
 
+// #72 浏览器内直读快照凭证：LogsCtrl 下拉统计对已发布数组取证直读（summarizeDirectHits 递增、打包 0 次 0 字节），
+// 与同一输入「不传凭证走原路径」的打包次数/字节对照；暂停/清空/切页与伪造凭证的失配准确退回原路径
+const runLogSummaryDirect = async ({ page, mock, waitProbe }) => {
+  const inPage = (body) =>
+    page.evaluateJson(
+      `${LOG_WASM_MODULES}.then(([renderer, bridge, assembly, store, settings, constant]) =>
+        JSON.stringify((() => { ${body} })()))`,
+    )
+  const summaryDiag = () =>
+    inPage(`const d = renderer.getLogWasmDiagnostics();
+      return { direct: d.summarizeDirectHits, packed: d.summarizePackedCalls,
+        bytes: d.summarizePackedBytes, mismatch: d.summarizeMismatches, calls: d.calls.summarize };`)
+  const delta = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]))
+  const settle = () =>
+    page.evaluate(
+      'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+    )
+  // 页面可能保留着前序场景的搜索条件：以已发布数组为准等待新行
+  const waitPublished = (text) =>
+    waitProbe(
+      `import('/src/assembly/logs.ts').then((m) => m.logs.value.some((log) => log.payload.includes(${JSON.stringify(text)})))`,
+    )
+  const ORDER = `['trace', 'debug', 'info', 'warning', 'error', 'fatal', 'panic', 'silent']`
+  const canon = `(s) => JSON.stringify({ types: s.types, counts: Object.entries(s.counts) })`
+  const tsMatches = `(rows, s) => (${canon})(s) === (${canon})(bridge.summarizeLogTypesTs(rows, ${ORDER}))`
+  const optionsMatch = `(rows) => {
+    const o = bridge.summarizeLogFilterOptions(rows, ${ORDER});
+    const ts = bridge.summarizeLogTypesTs(rows, ${ORDER});
+    return JSON.stringify(o) === JSON.stringify({ levels: Object.keys(ts.counts), types: ts.types });
+  }`
+
+  await navigate(page, '#/logs')
+  await waitProbe(
+    `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().memoryBytes > 0)`,
+  )
+  await inPage(`assembly.clearLogs(); window.__nk72 = []; return true`)
+  await settle()
+
+  // 1 页面实测：同一组 6 帧输入逐帧推送，LogsCtrl 在每次发布后的渲染中直读
+  const cats = ['dns:', 'router:', 'inbound/tun[tun-in]:', 'outbound/direct:', '__proto__', '中文']
+  const frames = Array.from({ length: 6 }, (_, f) =>
+    Array.from({ length: 10 }, (_, k) => ({
+      level: [4, 3, 2, 4, 1, 3][(f + k) % 6],
+      message: `${cats[(f * 10 + k) % cats.length]} summary-direct f${f} r${k} 😀`,
+    })),
+  )
+  const perFrame = []
+  let lastDirect = (await summaryDiag()).direct
+  for (const [f, messages] of frames.entries()) {
+    const before = await summaryDiag()
+    mock.pushLogs({ messages })
+    await waitPublished(`summary-direct f${f} r9`)
+    await settle()
+    const after = await summaryDiag()
+    const d = delta(before, after)
+    assert.ok(d.direct > 0, `第 ${f} 帧 LogsCtrl 直读 ${JSON.stringify(d)}`)
+    assert.ok(after.direct > lastDirect, '直读计数递增')
+    lastDirect = after.direct
+    assert.equal(d.packed, 0, `第 ${f} 帧不应打包 ${JSON.stringify(d)}`)
+    assert.equal(d.bytes, 0)
+    assert.equal(d.mismatch, 0)
+    // 同一已发布数组按原路径（不传凭证）重做同样次数的摘要，得到原路径打包次数与字节
+    const original = await inPage(`
+      const rows = assembly.logs.value; window.__nk72.push(rows);
+      const token = renderer.getLogSummarySnapshot(rows);
+      const before = renderer.getLogWasmDiagnostics();
+      let equal = true;
+      for (let i = 0; i < ${d.direct}; i++) {
+        const s = renderer.summarizeLogTypesWithWasm(rows);
+        equal = equal && (${tsMatches})(rows, s);
+      }
+      const after = renderer.getLogWasmDiagnostics();
+      return { rows: rows.length, token: typeof token === 'symbol', frozen: Object.isFrozen(rows), equal,
+        options: (${optionsMatch})(rows),
+        packed: after.summarizePackedCalls - before.summarizePackedCalls,
+        bytes: after.summarizePackedBytes - before.summarizePackedBytes };`)
+    assert.ok(
+      original.token && original.frozen && original.equal && original.options,
+      JSON.stringify(original),
+    )
+    assert.equal(original.packed, d.direct)
+    perFrame.push({
+      frame: f,
+      rows: original.rows,
+      direct: d.direct,
+      origPacked: original.packed,
+      origBytes: original.bytes,
+    })
+  }
+  const sum = (key) => perFrame.reduce((n, item) => n + item[key], 0)
+  check(
+    '浏览器直读：LogsCtrl 摘要对已发布快照取证直读，summarizeDirectHits 逐帧递增、打包 0 次 0 B，结果与 TS 逐项一致',
+    true,
+    `6 帧 直读 ${sum('direct')} 次/打包 0 次 0 B｜同输入原路径打包 ${sum('origPacked')} 次 ${sum('origBytes')} B｜${JSON.stringify(perFrame)}`,
+  )
+
+  // 2 同一最终数组：直读 1 次 vs 原路径 1 次；伪造凭证 / 拷贝数组失配退回原路径
+  const compare = await inPage(`
+    const rows = assembly.logs.value;
+    const snap = () => { const d = renderer.getLogWasmDiagnostics();
+      return [d.summarizeDirectHits, d.summarizePackedCalls, d.summarizePackedBytes, d.summarizeMismatches]; };
+    const run = (fn) => { const a = snap(); const s = fn(); const b = snap();
+      return { d: b.map((v, i) => v - a[i]), ok: (${tsMatches})(rows, s) }; };
+    return {
+      rows: rows.length,
+      direct: run(() => bridge.summarizeLogTypes(rows, ${ORDER})),
+      original: run(() => renderer.summarizeLogTypesWithWasm(rows)),
+      forged: run(() => renderer.summarizeLogTypesWithWasm(rows, Symbol('forged'))),
+      copy: run(() => bridge.summarizeLogTypes([...rows], ${ORDER})),
+      staleArray: (() => {
+        const old = window.__nk72[0]; const a = snap();
+        const s = renderer.summarizeLogTypesWithWasm(old, renderer.getLogSummarySnapshot(rows));
+        const b = snap(); return { d: b.map((v, i) => v - a[i]), ok: (${tsMatches})(old, s) };
+      })(),
+    };`)
+  assert.deepEqual(compare.direct.d, [1, 0, 0, 0], JSON.stringify(compare))
+  assert.equal(compare.original.d[1], 1)
+  assert.ok(compare.original.d[2] > 0)
+  assert.deepEqual([compare.forged.d[0], compare.forged.d[1], compare.forged.d[3]], [0, 1, 1])
+  assert.deepEqual([compare.copy.d[0], compare.copy.d[1], compare.copy.d[3]], [0, 1, 0])
+  assert.deepEqual(
+    [compare.staleArray.d[0], compare.staleArray.d[1], compare.staleArray.d[3]],
+    [0, 1, 1],
+  )
+  for (const key of ['direct', 'original', 'forged', 'copy', 'staleArray']) {
+    assert.ok(compare[key].ok, `${key} 摘要应与 TS 一致`)
+  }
+  check(
+    '浏览器同输入对照：直读 1 次 0 B vs 原路径打包 1 次；伪造凭证、拷贝数组、旧数组失配准确退回原路径且摘要正确',
+    true,
+    `${compare.rows} 行：直读 ${JSON.stringify(compare.direct.d)}｜原路径 ${JSON.stringify(compare.original.d)}｜伪造 ${JSON.stringify(compare.forged.d)}｜拷贝 ${JSON.stringify(compare.copy.d)}｜旧数组 ${JSON.stringify(compare.staleArray.d)}（[直读, 打包次数, 打包字节, 失配]）`,
+  )
+
+  // 3 暂停：pending 不混入；暂停期间凭证不变、LogsCtrl 不重算；恢复发布换新凭证并直读
+  const paused = await inPage(`
+    assembly.togglePaused();
+    const rows = assembly.logs.value;
+    window.__nk72pause = { rows, token: renderer.getLogSummarySnapshot(rows) };
+    return { paused: assembly.isPaused.value, rows: rows.length };`)
+  assert.equal(paused.paused, true)
+  const beforePause = await summaryDiag()
+  mock.pushLogs({ messages: [{ level: 2, message: 'paused-only-row x' }] })
+  await new Promise((resolve) => setTimeout(resolve, 700)) // 暂停行送达（恢复后用序号跳位核实）
+  await settle()
+  const duringPause = await inPage(`
+    const rows = assembly.logs.value; const p = window.__nk72pause;
+    const s = bridge.summarizeLogTypes(rows, ${ORDER});
+    return { same: rows === p.rows, token: renderer.getLogSummarySnapshot(rows) === p.token && typeof p.token === 'symbol',
+      leaked: s.types.includes('paused-only-row'), ok: (${tsMatches})(rows, s) };`)
+  const pauseDelta = delta(beforePause, await summaryDiag())
+  assert.deepEqual(duringPause, { same: true, token: true, leaked: false, ok: true })
+  assert.deepEqual([pauseDelta.direct, pauseDelta.packed, pauseDelta.mismatch], [1, 0, 0])
+  const beforeResume = await summaryDiag()
+  await inPage(`assembly.togglePaused(); return true`)
+  await settle()
+  const resumed = await inPage(`
+    const rows = assembly.logs.value; const p = window.__nk72pause;
+    const token = renderer.getLogSummarySnapshot(rows);
+    const s = bridge.summarizeLogTypes(rows, ${ORDER});
+    return { fresh: typeof token === 'symbol' && token !== p.token, oldGone: renderer.getLogSummarySnapshot(p.rows) === undefined,
+      leaked: s.types.includes('paused-only-row'), ok: (${tsMatches})(rows, s) };`)
+  const resumeDelta = delta(beforeResume, await summaryDiag())
+  assert.deepEqual(resumed, { fresh: true, oldGone: true, leaked: false, ok: true })
+  // 暂停行确已到达并只占号：恢复后的新行序号跳过 1 位，且已发布数组与摘要都不含暂停行
+  mock.pushLogs({ messages: [{ level: 4, message: 'after-resume-probe x' }] })
+  await waitPublished('after-resume-probe')
+  const gap = await inPage(`const rows = assembly.logs.value;
+    return { seq: rows[0].seq, pausedMax: window.__nk72pause.rows[0]?.seq ?? 0,
+      leaked: rows.some((log) => log.payload.includes('paused-only-row')) ||
+        bridge.summarizeLogTypes(rows, ${ORDER}).types.includes('paused-only-row') };`)
+  assert.deepEqual(gap, { seq: gap.pausedMax + 2, pausedMax: gap.pausedMax, leaked: false })
+  assert.ok(resumeDelta.direct >= 1)
+  assert.equal(resumeDelta.packed, 0)
+  check(
+    '浏览器暂停/恢复：暂停行不混入摘要，暂停保留凭证，恢复发布换新凭证并直读',
+    true,
+    JSON.stringify({ pauseDelta, resumeDelta }),
+  )
+
+  // 4 清空：保留核心发布的冻结空数组，LogsCtrl 继续直读
+  const beforeClear = await summaryDiag()
+  await inPage(`assembly.clearLogs(); return true`)
+  await settle()
+  const cleared = await inPage(`const rows = assembly.logs.value;
+    return { rows: rows.length, frozen: Object.isFrozen(rows), token: typeof renderer.getLogSummarySnapshot(rows) === 'symbol' };`)
+  const clearDelta = delta(beforeClear, await summaryDiag())
+  assert.deepEqual(cleared, { rows: 0, frozen: true, token: true })
+  assert.ok(clearDelta.direct >= 1, JSON.stringify(clearDelta))
+  assert.equal(clearDelta.packed, 0)
+
+  // 5 切页：新实例首次发布前 LogsCtrl 走原打包路径（准确退回），发布后恢复直读
+  mock.pushLogs({ messages: [{ level: 4, message: 'before-leave x' }] })
+  await waitPublished('before-leave')
+  await navigate(page, '#/proxies')
+  await navigate(page, '#/logs')
+  await waitProbe(
+    `import('/src/components/logs/log-card-renderer.ts').then((m) => m.getLogWasmDiagnostics().memoryBytes > 0)`,
+  )
+  // LogsCtrl 的 computed 只随 logs.value 重算；此处用它的同一入口对当前数组摘要一次
+  const beforeReturn = await summaryDiag()
+  const returned =
+    await inPage(`return { token: renderer.getLogSummarySnapshot(assembly.logs.value) === undefined,
+    options: (${optionsMatch})(assembly.logs.value) };`)
+  const returnDelta = delta(beforeReturn, await summaryDiag())
+  assert.deepEqual(returned, { token: true, options: true })
+  assert.equal(returnDelta.direct, 0, JSON.stringify(returnDelta))
+  assert.equal(returnDelta.packed, 1, JSON.stringify(returnDelta))
+  assert.equal(returnDelta.mismatch, 0)
+  const beforePublish = await summaryDiag()
+  mock.pushLogs({ messages: [{ level: 4, message: 'after-return x' }] })
+  await waitPublished('after-return')
+  await settle()
+  const publishDelta = delta(beforePublish, await summaryDiag())
+  assert.ok(publishDelta.direct >= 1, JSON.stringify(publishDelta))
+  assert.equal(publishDelta.packed, 0)
+  assert.equal(mock.subscriptionTotal('SubscribeLog'), 1)
+  check(
+    '浏览器清空与切页：清空后空数组直读；回页新实例首次发布前退回打包、发布后恢复直读，单订阅',
+    true,
+    JSON.stringify({ clearDelta, returnDelta, publishDelta }),
+  )
+  await inPage(`delete window.__nk72; delete window.__nk72pause; return true`)
+}
+
 const runLogCardScenario = async ({ appUrl, browser }) => {
   section('日志卡片：Rust WASM、纯文本、无空白回退及生命周期')
   const mock = await createSingboxMockServer({ authToken: 'test-secret' })
@@ -2656,6 +2880,31 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
         true,
         describeCore(fallbackBack),
       )
+      // #72 加载失败：取不到凭证，LogsCtrl 摘要由 TS 承接，两条 WASM 摘要路径均未尝试
+      const summaryFallback = await page.evaluateJson(
+        `${LOG_WASM_MODULES}.then(([renderer, bridge, assembly]) => {
+          const rows = assembly.logs.value;
+          const order = ['trace', 'debug', 'info', 'warning', 'error', 'fatal', 'panic', 'silent'];
+          const o = bridge.summarizeLogFilterOptions(rows, order);
+          const ts = bridge.summarizeLogTypesTs(rows, order);
+          const d = renderer.getLogWasmDiagnostics();
+          return JSON.stringify({
+            token: renderer.getLogSummarySnapshot(rows) === undefined,
+            equal: JSON.stringify(o) === JSON.stringify({ levels: Object.keys(ts.counts), types: ts.types }),
+            types: o.types.length,
+            wasm: [d.calls.summarize, d.summarizeDirectHits, d.summarizePackedCalls, d.summarizePackedBytes],
+          });
+        })`,
+      )
+      assert.deepEqual(summaryFallback.wasm, [0, 0, 0, 0], JSON.stringify(summaryFallback))
+      assert.equal(summaryFallback.token, true)
+      assert.equal(summaryFallback.equal, true)
+      assert.ok(summaryFallback.types > 0)
+      check(
+        'WASM 加载失败：摘要无凭证、由 TS 承接且与 TS 一致，WASM 摘要路径 0 调用',
+        true,
+        JSON.stringify(summaryFallback),
+      )
     }
 
     await navigate(page, '#/proxies')
@@ -2743,6 +2992,7 @@ const runLogCardScenario = async ({ appUrl, browser }) => {
           `off ${describeCore(offPage)} → back ${describeCore(backOnPage)}`,
         )
         await runLogWasmDiagnostics({ page, mock, waitProbe })
+        await runLogSummaryDirect({ page, mock, waitProbe })
       }
     }
   } finally {

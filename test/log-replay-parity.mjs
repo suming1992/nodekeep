@@ -2,7 +2,8 @@
 // #61 同源回放：同一份日志输入同时喂给 beta.8 基线（git show 179e2c9 的原文件）与当前被测路径，
 // 在每个检查点逐项比对：保留行（含字段顺序）、页面可见集、统计/下拉选项、全量 TSV 导出（逐字节）、
 // 暂停状态、活跃订阅数。
-// 被测路径加载真实 log-card-renderer.ts 与真实 log-card-render.wasm（架构师 8b92950e 统一 Rust 日志核心），
+// 被测路径加载真实 log-card-renderer.ts 与真实 log-card-render.wasm（架构师 350f8a61：统一 Rust 日志核心 +
+// 已发布历史直读摘要凭证），
 // 接纳、编号、待刷新、保留截取与发布时机都由真实 Rust 核心决定；另对真实 WASM 注入 trap
 // （setLogWasmForcedFailure('core')：Rust 已处理命令、TS 尚未提交时）、加载失败与离页释放，
 // 证明 TS 镜像接管不丢历史、不重号、不漏当批。没有「待定/跳过」项。
@@ -15,7 +16,23 @@ mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
 const h = await import('./lib/log-replay-harness.mjs')
 const { base, cand, both, observe, resetBoth, nextTick, BASELINE_COMMIT, repo } = h
 const { renderer, mountLogPage, unmountLogPage, wasmLoad } = h
-const ARCHITECT_COMMIT = '92a1770cf386d1db84276a5cd00c99207c9c18e9'
+// 架构师文件守卫基准（#72 beta.14）：350f8a61 = beta.12 b5523900 + 已发布历史直读摘要
+const ARCHITECT_COMMIT = '350f8a6147f073f13c8774a4aedd0b26923ded63'
+const ARCHITECT_FILES = [
+  'rust',
+  'src/components/logs/log-card-render.wasm',
+  'src/components/logs/log-card-renderer.ts',
+  'public/THIRD_PARTY_NOTICES.md',
+  'test/log-wasm-ops.mjs',
+]
+const ARCHITECT_WASM = {
+  path: 'src/components/logs/log-card-render.wasm',
+  bytes: 46_031,
+  sha256: '6ca760b50e33f9150cd795e821de64cca9674d073ec1216f667c4712f79a4ca6',
+  mode: '100644',
+}
+const BETA12_COMMIT = 'b55239009bfada15fdb74f63eb04a1379707d1fe'
+const BETA12_WASM_SHA256 = 'f4c43df19bc8f51ba5fab9836f984dd649ba50aa8628c6e79724700eb95f1540'
 const wasmDiag = () => renderer.getLogWasmDiagnostics()
 const coreDiag = () => cand.logs.getLogSessionDiagnostics()
 
@@ -526,7 +543,7 @@ await test('统计与下拉选项、全量 TSV 导出逐字节（Unicode/制表�
   return `${checks[0].rows.length} 行，${Buffer.byteLength(checks[0].exportTsv)} B`
 })
 
-await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 beta.8 未改动；渲染器与 WASM 与架构师 8b92950e 一致', async () => {
+await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 beta.8 未改动；渲染器与 WASM 与架构师 350f8a61 零漂移（字节数/SHA-256/模式）', async () => {
   const files = [
     'src/helper/search.ts',
     'src/components/common/HighlightText.vue',
@@ -538,15 +555,25 @@ await test('高亮、搜索工具、卡片/表格组件与 log-buffer 相对 bet
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
   const diff = git('diff', '--name-only', BASELINE_COMMIT, '--', ...files)
   assert.equal(diff, '', diff)
-  const architect = [
-    'rust',
-    'src/components/logs/log-card-render.wasm',
-    'src/components/logs/log-card-renderer.ts',
-    'public/THIRD_PARTY_NOTICES.md',
-    'test/log-wasm-ops.mjs',
-  ]
-  const drift = git('diff', '--name-only', ARCHITECT_COMMIT, '--', ...architect)
-  assert.equal(drift, '', drift)
+  // 工作区（含未提交改动、模式变化）对照架构师提交零漂移，且架构师目录下无未跟踪的新文件
+  const drift = git('diff', '--name-only', ARCHITECT_COMMIT, '--', ...ARCHITECT_FILES)
+  assert.equal(drift, '', `架构师文件漂移：${drift}`)
+  const untracked = git('ls-files', '--others', '--exclude-standard', '--', ...ARCHITECT_FILES)
+  assert.equal(untracked, '', `架构师目录出现未跟踪文件：${untracked}`)
+  for (const file of ARCHITECT_FILES.filter((f) => f !== 'rust')) {
+    assert.ok(git('ls-files', '--', file) === file, `${file} 必须仍被跟踪`)
+  }
+  const fs = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const bytes = fs.readFileSync(`${repo}/${ARCHITECT_WASM.path}`)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  assert.equal(bytes.length, ARCHITECT_WASM.bytes, 'log-card-render.wasm 字节数')
+  assert.equal(sha256, ARCHITECT_WASM.sha256, 'log-card-render.wasm SHA-256')
+  const [mode, blob] = git('ls-files', '-s', '--', ARCHITECT_WASM.path).split(/\s+/)
+  assert.equal(mode, ARCHITECT_WASM.mode, 'log-card-render.wasm Git 模式')
+  assert.equal(blob, git('rev-parse', `${ARCHITECT_COMMIT}:${ARCHITECT_WASM.path}`), 'WASM blob')
+  assert.equal((fs.statSync(`${repo}/${ARCHITECT_WASM.path}`).mode & 0o111) === 0, true, '不可执行')
+  return `零漂移 @${ARCHITECT_COMMIT.slice(0, 8)}；WASM ${bytes.length} B ${mode} sha256 ${sha256.slice(0, 12)}…`
 })
 
 await test('视图不持有订阅：LogsPage/LogsCard/LogsCtrl 不在挂载/卸载钩子中启停日志会话', async () => {
@@ -912,6 +939,414 @@ await test('单订阅：每帧只派发一次核心命令（无双算），离�
   assert.equal(coreDiag().core, 'rust-wasm')
   return `被测累计订阅 ${cand.h.hub.subscriptions} 次 = 基线 ${base.h.hub.subscriptions} 次，活跃 1`
 })
+
+// ---- #72 beta.14：已发布快照凭证直读摘要（契约「已发布历史的类型与级别摘要」）----
+const { LEVEL_ORDER } = h
+const sDiag = () => {
+  const d = wasmDiag()
+  return {
+    direct: d.summarizeDirectHits,
+    packed: d.summarizePackedCalls,
+    bytes: d.summarizePackedBytes,
+    mismatch: d.summarizeMismatches,
+    calls: d.calls.summarize,
+  }
+}
+const sDelta = (a, b = sDiag()) => Object.fromEntries(Object.keys(a).map((k) => [k, b[k] - a[k]]))
+// 逐项等价：类型顺序 + 级别键迭代顺序与计数
+const canon = (s) => s && JSON.stringify({ types: s.types, counts: Object.entries(s.counts) })
+const tsCanon = (rows) => canon(cand.bridge.summarizeLogTypesTs(rows, LEVEL_ORDER))
+const rowsOf = () => cand.logs.logs.value
+const snapshotOf = (rows) => renderer.getLogSummarySnapshot(rows)
+const original = (rows) => renderer.summarizeLogTypesWithWasm(rows) // 不传凭证：beta.12 原调用形态
+
+// beta.12 真实对照：b5523900 的 log-card-renderer.ts + log-card-render.wasm（45,118 B）独立实例
+const beta12 = await (async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const { pathToFileURL } = await import('node:url')
+  const { createHash } = await import('node:crypto')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nk72-beta12-'))
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+  const show = (file) =>
+    execFileSync('git', ['show', `${BETA12_COMMIT}:${file}`], { cwd: repo, maxBuffer: 1 << 26 })
+  const file = path.join(dir, 'log-card-renderer.ts')
+  fs.writeFileSync(file, show('src/components/logs/log-card-renderer.ts'))
+  const bytes = show('src/components/logs/log-card-render.wasm')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), BETA12_WASM_SHA256)
+  const asset = pathToFileURL(path.join(repo, 'src/components/logs/log-card-render.wasm')).href
+  const mod = await import(`${pathToFileURL(file).href}?nk=b12`)
+  const harnessFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) =>
+    String(url) === asset ? new Response(bytes) : harnessFetch(url, init)
+  const scope = h.vue.effectScope()
+  const warn = console.warn
+  console.warn = () => {} // provide() 在组件外调用的开发期告警
+  try {
+    scope.run(() => mod.provideLogCardRenderer(() => true))
+  } finally {
+    console.warn = warn
+  }
+  const deadline = performance.now() + 5000
+  while (mod.getLogWasmDiagnostics().memoryBytes === 0 && performance.now() < deadline) {
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  globalThis.fetch = harnessFetch
+  assert.ok(mod.getLogWasmDiagnostics().memoryBytes > 0, 'beta.12 WASM 未就绪')
+  return {
+    summarize: (rows) => {
+      const before = mod.getLogWasmDiagnostics().calls.summarize
+      const result = mod.summarizeLogTypesWithWasm(rows)
+      assert.equal(mod.getLogWasmDiagnostics().calls.summarize, before + 1, 'beta.12 摘要未走 WASM')
+      return result
+    },
+    stop: () => scope.stop(),
+  }
+})()
+
+/** 同一行数组上：直读结果 = beta.12 WASM = TS = 不传凭证的原打包路径 */
+const assertEquivalent = (rows, summary, label) => {
+  const expected = tsCanon(rows)
+  assert.equal(canon(summary), expected, `${label} 直读 vs TS`)
+  assert.equal(canon(beta12.summarize(rows)), expected, `${label} vs beta.12`)
+}
+
+await test('直读 × 全场景同源回放：在页检查点摘要全部直读（direct 每点 +2 递增，打包 0 次 0 字节），与 beta.8、beta.12、TS、原打包路径逐项等价；同输入原路径打包次数与字节对照', async () => {
+  const lines = []
+  const total = { direct: 0, directPacked: 0, directBytes: 0, origPacked: 0, origBytes: 0 }
+  const all = { ...scenarios, search: [...searchData, ...views.map((view) => ['check', view])] }
+  for (const [name, steps] of Object.entries(all)) {
+    await start()
+    let prev = sDiag()
+    let lastDirect = prev.direct
+    const sum = { checks: 0, ts: 0, direct: 0, packed: 0, bytes: 0, origPacked: 0, origBytes: 0 }
+    await replay(steps, {
+      onCheck: (left, right) => {
+        const d = sDelta(prev)
+        const rows = rowsOf()
+        sum.checks++
+        if (wasmDiag().memoryBytes > 0) {
+          assert.deepEqual(d, { direct: 2, packed: 0, bytes: 0, mismatch: 0, calls: 2 }, name)
+          assert.ok(prev.direct + d.direct > lastDirect, `${name} direct 递增`)
+          lastDirect = prev.direct + d.direct
+          // 同一输入、同样两次调用（下拉选项 + 统计）改走原打包路径做对照
+          const o = sDiag()
+          assert.equal(canon(original(rows)), canon(right.summary), `${name} 原路径`)
+          assert.equal(canon(original(rows)), canon(right.summary), `${name} 原路径`)
+          const od = sDelta(o)
+          assert.equal(od.packed, 2)
+          assert.equal(od.direct, 0)
+          sum.origPacked += od.packed
+          sum.origBytes += od.bytes
+        } else {
+          assert.deepEqual(d, { direct: 0, packed: 0, bytes: 0, mismatch: 0, calls: 0 }, name)
+          sum.ts++ // 离页：渲染器未就绪，bridge 回退 TS
+        }
+        sum.direct += d.direct
+        sum.packed += d.packed
+        sum.bytes += d.bytes
+        assert.equal(canon(right.summary), canon(left.summary), `${name} vs beta.8`)
+        assertEquivalent(rows, right.summary, name)
+        prev = sDiag()
+      },
+    })
+    for (const key of ['direct', 'origPacked', 'origBytes']) total[key] += sum[key]
+    total.directPacked += sum.packed
+    total.directBytes += sum.bytes
+    lines.push(
+      `${name}: ${sum.checks} 点 直读 ${sum.direct} 次/打包 ${sum.packed} 次 ${sum.bytes} B｜原路径打包 ${sum.origPacked} 次 ${sum.origBytes} B${sum.ts ? `｜离页 TS ${sum.ts} 点` : ''}`,
+    )
+  }
+  assert.equal(total.directPacked, 0)
+  assert.equal(total.directBytes, 0)
+  console.log(`  # ${lines.join('\n  # ')}`)
+  return `合计 直读 ${total.direct} 次、打包 ${total.directPacked} 次 ${total.directBytes} B；原路径打包 ${total.origPacked} 次 ${total.origBytes} B`
+})
+
+await test('直读 vs 原路径：同一份 180 行发布历史（7 级、Unicode、数字/原型键分类）打包次数与字节对照，结果与 beta.12 逐项等价', async () => {
+  await start({ level: 'trace' })
+  const words = ['dns:', 'router:', '__proto__', 'constructor', 'toString', '12', '2', '中文', '😀']
+  const many = Array.from({ length: 180 }, (_, k) => [
+    k % 7,
+    `${words[k % words.length]} 内容 ${k}\t${'长'.repeat(k % 30)} \ud800`,
+  ])
+  await replay([['emit', many], ['tick', 600], ['check']])
+  const rows = rowsOf()
+  assert.equal(rows.length, 180)
+  const a = sDiag()
+  const direct = cand.bridge.summarizeLogTypes(rows, LEVEL_ORDER)
+  const d = sDelta(a)
+  const b = sDiag()
+  const packed = original(rows)
+  const p = sDelta(b)
+  assert.deepEqual(d, { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  assert.equal(p.packed, 1)
+  assert.equal(p.direct, 0)
+  assert.ok(p.bytes > 10_000, `原路径字节 ${p.bytes}`)
+  assert.equal(canon(packed), canon(direct))
+  assertEquivalent(rows, direct, '180 行')
+  assert.equal(
+    canon(direct),
+    canon(base.bridge.summarizeLogTypes(base.logs.logs.value, LEVEL_ORDER)),
+  )
+  return `直读 ${d.direct} 次 打包 ${d.packed} 次 ${d.bytes} B；原路径 打包 ${p.packed} 次 ${p.bytes} B`
+})
+
+await test('类型与级别、计数排序：数字/原型键、未知分类、空 payload 的迭代顺序与计数与 beta.12、TS 逐项一致（直读）', async () => {
+  await start({ level: 'trace' })
+  await replay([
+    [
+      'emit',
+      [
+        [L.error, '12 numeric first'],
+        [L.trace, 'constructor x'],
+        [L.info, '__proto__ y'],
+        [L.warn, ''],
+        [L.debug, 'toString z'],
+        [L.panic, 'b-cat'],
+        [L.fatal, 'a-cat tail'],
+        [L.info, '2 two'],
+        [L.info, ' leading'],
+      ],
+    ],
+    ['tick', 600],
+    ['check'],
+  ])
+  const rows = rowsOf()
+  const a = sDiag()
+  const options = cand.bridge.summarizeLogFilterOptions(rows, LEVEL_ORDER)
+  const summary = cand.bridge.summarizeLogTypes(rows, LEVEL_ORDER)
+  assert.equal(sDelta(a).direct, 2)
+  assert.equal(sDelta(a).packed, 0)
+  assertEquivalent(rows, summary, '排序')
+  assert.deepEqual(
+    options,
+    base.bridge.summarizeLogFilterOptions(base.logs.logs.value, LEVEL_ORDER),
+  )
+  return `levels=${options.levels.join(',')} types=${summary.types.join(',')}`
+})
+
+await test('暂停/恢复：pending 与暂停期间占号的行不混入摘要；暂停保留同一凭证，恢复发布后换新凭证', async () => {
+  await start()
+  await replay([
+    [
+      'emit',
+      [
+        [L.info, 'pub-a one'],
+        [L.warn, 'pub-b two'],
+      ],
+    ],
+    ['tick', 100], // 前沿已发布；下一帧在节流窗口内只入 pending
+    ['emit', [[L.error, 'pending-c three']]],
+    ['check'],
+  ])
+  const published = rowsOf()
+  const token = snapshotOf(published)
+  assert.ok(token, '已发布数组应有凭证')
+  const has = (summary, type) => summary.types.includes(type)
+  let a = sDiag()
+  let summary = cand.bridge.summarizeLogTypes(published, LEVEL_ORDER)
+  assert.equal(sDelta(a).direct, 1)
+  assert.ok(!has(summary, 'pending-c'), 'pending 混入摘要')
+  assert.equal(summary.counts.error, undefined)
+  assertEquivalent(published, summary, 'pending')
+  await replay([['pause'], ['emit', [[L.fatal, 'paused-d four']]], ['tick', 600], ['check']])
+  assert.equal(rowsOf(), published, '暂停期间发布数组不变')
+  assert.equal(snapshotOf(published), token, '暂停保留凭证')
+  a = sDiag()
+  summary = cand.bridge.summarizeLogTypes(published, LEVEL_ORDER)
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  assert.ok(!has(summary, 'pending-c') && !has(summary, 'paused-d'))
+  await replay([['pause'], ['check']]) // 恢复：发布暂停前的 pending-c，暂停期间的 paused-d 只占号
+  const resumed = rowsOf()
+  assert.notEqual(resumed, published)
+  const fresh = snapshotOf(resumed)
+  assert.ok(fresh && fresh !== token, '恢复发布应签发新凭证')
+  assert.equal(snapshotOf(published), undefined, '旧数组不再可取证')
+  a = sDiag()
+  summary = cand.bridge.summarizeLogTypes(resumed, LEVEL_ORDER)
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  assert.ok(has(summary, 'pending-c') && !has(summary, 'paused-d'))
+  assertEquivalent(resumed, summary, '恢复')
+  // 旧凭证 + 旧数组 → 失配，准确退回原路径
+  a = sDiag()
+  const stale = renderer.summarizeLogTypesWithWasm(published, token)
+  assert.deepEqual(sDelta(a), {
+    direct: 0,
+    packed: 1,
+    bytes: sDelta(a).bytes,
+    mismatch: 1,
+    calls: 1,
+  })
+  assertEquivalent(published, stale, '旧凭证')
+  return `暂停前 ${published.length} 行 → 恢复后 ${resumed.length} 行，旧凭证失配退回打包 ${sDelta(a).bytes} B`
+})
+
+await test('清空与跨限淘汰：清空后保留核心发布的冻结空数组（可直读）；淘汰行不计入摘要', async () => {
+  await start()
+  await replay([['limit', 5], ['emit', mixed('x')], ['emit', mixed('y')], ['tick', 600], ['check']])
+  const kept = rowsOf()
+  assert.equal(kept.length, 5)
+  let a = sDiag()
+  const summary = cand.bridge.summarizeLogTypes(kept, LEVEL_ORDER)
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  assert.equal(
+    Object.values(summary.counts).reduce((x, y) => x + y, 0),
+    5,
+    '淘汰行混入摘要',
+  )
+  assertEquivalent(kept, summary, '淘汰')
+  await replay([['clear'], ['check']])
+  const cleared = rowsOf()
+  assert.equal(cleared.length, 0)
+  assert.ok(Object.isFrozen(cleared) && snapshotOf(cleared), '清空后应为核心发布的数组')
+  a = sDiag()
+  assertEquivalent(cleared, cand.bridge.summarizeLogTypes(cleared, LEVEL_ORDER), '清空')
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  assert.equal(snapshotOf(kept), undefined)
+  await replay([['limit', 1000]])
+  return `保留 ${kept.length} 行直读；清空后空数组直读`
+})
+
+await test('重连、切级别与切后端：换代/重置后旧凭证失配退回原路径，不串数据；新发布直读', async () => {
+  await start()
+  const probe = async (step, label) => {
+    await replay([['emit', [[L.info, `${label}-old 1`]]], ['tick', 600], ['check']])
+    const oldRows = rowsOf()
+    const token = snapshotOf(oldRows)
+    assert.ok(token)
+    await replay([...step, ['emit', [[L.warn, `${label}-new 2`]]], ['tick', 600], ['check']])
+    const rows = rowsOf()
+    assert.notEqual(rows, oldRows)
+    assert.equal(snapshotOf(oldRows), undefined, `${label} 旧数组仍可取证`)
+    let a = sDiag()
+    const viaOld = renderer.summarizeLogTypesWithWasm(rows, token)
+    const d = sDelta(a)
+    assert.deepEqual({ ...d, bytes: 0 }, { direct: 0, packed: 1, bytes: 0, mismatch: 1, calls: 1 })
+    assertEquivalent(rows, viaOld, `${label} 旧凭证 + 新数组`)
+    a = sDiag()
+    const current = cand.bridge.summarizeLogTypes(rows, LEVEL_ORDER)
+    assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+    assertEquivalent(rows, current, label)
+    assert.ok(!current.types.includes(`${label}-old`), `${label} 旧代数据串入`)
+    return `${label}: 失配打包 ${d.bytes} B`
+  }
+  const out = [
+    await probe([['emit', [], { reset: true }]], 'reset'),
+    await probe([['emit', [[L.info, 'first-after']], { reconnect: true }]], 'reconnect'),
+    await probe([['level', 'debug']], 'level'),
+    await probe([['switch', 'backend-q']], 'backend'),
+  ]
+  return out.join('；')
+})
+
+await test('切页释放与回页恢复：离页 TS、回页新实例首次发布前走打包、发布后直读；跨实例旧凭证失配', async () => {
+  await start()
+  await replay([['emit', mixed('on')], ['tick', 600], ['check']])
+  const onPage = rowsOf()
+  const token = snapshotOf(onPage)
+  assert.ok(token)
+  await replay([['view-unmount'], ['emit', [[L.info, 'off 1']]], ['tick', 600], ['check']])
+  assert.equal(snapshotOf(rowsOf()), undefined, '离页无凭证')
+  let a = sDiag()
+  assertEquivalent(rowsOf(), cand.bridge.summarizeLogTypes(rowsOf(), LEVEL_ORDER), '离页')
+  assert.deepEqual(sDelta(a), { direct: 0, packed: 0, bytes: 0, mismatch: 0, calls: 0 })
+  await replay([['view-mount']])
+  const before = rowsOf()
+  assert.equal(snapshotOf(before), undefined, '新实例在首次有效发布前不签发凭证')
+  a = sDiag()
+  assertEquivalent(before, cand.bridge.summarizeLogTypes(before, LEVEL_ORDER), '回页未发布')
+  const packed = sDelta(a)
+  assert.equal(packed.packed, 1)
+  assert.equal(packed.direct, 0)
+  a = sDiag()
+  assertEquivalent(onPage, renderer.summarizeLogTypesWithWasm(onPage, token), '跨实例旧凭证')
+  assert.equal(sDelta(a).mismatch, 1)
+  assert.equal(sDelta(a).packed, 1)
+  await replay([['emit', [[L.info, 'back 1']]], ['tick', 600], ['check']])
+  a = sDiag()
+  assertEquivalent(rowsOf(), cand.bridge.summarizeLogTypes(rowsOf(), LEVEL_ORDER), '回页发布后')
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  return `回页首次发布前打包 ${packed.bytes} B，发布后直读`
+})
+
+await test('伪造凭证、拷贝与筛选结果：失配准确退回原路径（打包计数增加、摘要仍正确）', async () => {
+  await start()
+  await replay([...searchData, ['check']])
+  const rows = rowsOf()
+  const token = snapshotOf(rows)
+  const cases = [
+    ['伪造 Symbol', rows, Symbol('forged'), 1],
+    ['拷贝数组 + 真凭证', [...rows], token, 1],
+    ['筛选结果 + 真凭证', cand.bridge.selectVisibleLogs(rows, 'dns:', '', ''), token, 1],
+    ['拷贝数组（bridge 取证）', [...rows], undefined, 0],
+  ]
+  const out = []
+  for (const [label, input, tok, mismatch] of cases) {
+    const a = sDiag()
+    const summary =
+      tok === undefined
+        ? cand.bridge.summarizeLogTypes(input, LEVEL_ORDER)
+        : renderer.summarizeLogTypesWithWasm(input, tok)
+    const d = sDelta(a)
+    assert.equal(d.direct, 0, label)
+    assert.equal(d.packed, 1, label)
+    assert.equal(d.mismatch, mismatch, label)
+    assert.ok(d.bytes > 0, label)
+    assertEquivalent(input, summary, label)
+    out.push(`${label} 打包 +${d.packed} ${d.bytes} B`)
+  }
+  const a = sDiag()
+  cand.bridge.summarizeLogTypes(rows, LEVEL_ORDER)
+  assert.deepEqual(sDelta(a), { direct: 1, packed: 0, bytes: 0, mismatch: 0, calls: 1 })
+  return out.join('；')
+})
+
+await test('故障回退：强制 summarize trap 与 core trap → 释放实例、TS 承接摘要，不丢历史；回页发布后恢复直读', async () => {
+  await start()
+  await replay([['emit', mixed('h')], ['tick', 600], ['check']])
+  const rows = rowsOf()
+  const releases = wasmDiag().releases
+  renderer.setLogWasmForcedFailure('summarize')
+  let summary
+  try {
+    summary = cand.bridge.summarizeLogTypes(rows, LEVEL_ORDER)
+  } finally {
+    renderer.setLogWasmForcedFailure(null)
+  }
+  assert.equal(wasmDiag().releases, releases + 1, 'summarize trap 未释放实例')
+  assertEquivalent(rows, summary, 'summarize trap → TS')
+  await replay([['emit', [[L.info, 'after-summarize-trap 1']]], ['tick', 600], ['check']])
+  assert.equal(rowsOf().length, rows.length + 1, '历史丢失')
+  assert.equal(coreDiag().core, 'ts')
+  // 回页：新实例恢复镜像，首次发布后直读
+  await replay([['view-mount'], ['emit', [[L.warn, 'remount 1']]], ['tick', 600], ['check']])
+  let a = sDiag()
+  assertEquivalent(rowsOf(), cand.bridge.summarizeLogTypes(rowsOf(), LEVEL_ORDER), '回页直读')
+  assert.equal(sDelta(a).direct, 1)
+  // core trap：Rust 已处理、TS 未提交时释放实例，TS 镜像重跑；摘要随之走 TS
+  const trap = { fired: false }
+  const beforeTrap = rowsOf().length
+  await replay([['emit', [[L.error, 'core-trap 1']]], ['tick', 600], ['check']], {
+    armAt: 0,
+    trap,
+  })
+  assert.ok(trap.fired, 'core trap 未触发')
+  const after = rowsOf()
+  assert.equal(after.length, beforeTrap + 1)
+  assert.equal(snapshotOf(after), undefined, '释放后无凭证')
+  a = sDiag()
+  assertEquivalent(after, cand.bridge.summarizeLogTypes(after, LEVEL_ORDER), 'core trap → TS')
+  assert.equal(sDelta(a).calls, 0)
+  await replay([['view-mount'], ['emit', [[L.info, 'recovered 1']]], ['tick', 600], ['check']])
+  a = sDiag()
+  assertEquivalent(rowsOf(), cand.bridge.summarizeLogTypes(rowsOf(), LEVEL_ORDER), '恢复直读')
+  assert.equal(sDelta(a).direct, 1)
+  return `summarize trap 与 core trap 后 TS 承接，历史 ${rowsOf().length} 行完整，回页恢复直读`
+})
+
+beta12.stop()
 
 await resetBoth()
 unmountLogPage()
