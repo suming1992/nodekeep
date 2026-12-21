@@ -29,6 +29,7 @@ const {
   provideLogCardRenderer,
   filterLogIndicesWithWasm: filter,
   summarizeLogTypesWithWasm: summarize,
+  getLogSummarySnapshot: snapshotFor,
   formatLogsForExportWithWasm: format,
   getLogWasmDiagnostics: diagnostics,
   setLogWasmForcedFailure: forceFailure,
@@ -74,6 +75,7 @@ const logs = [
   { seq: 100_006, time: '', type: '12', payload: 'numeric level' },
   { seq: 100_007, time: '', type: '2', payload: 'numeric level' },
   { seq: Number.MAX_SAFE_INTEGER, time: '\udc00', type: 'constructor', payload: 'constructor' },
+  { seq: 100_008, time: '', type: 'toString', payload: 'toString' },
   ...levels.map((type, index) => ({ seq: index + 101, time: '', type, payload: 'prefix detail' })),
 ]
 const large = [
@@ -85,6 +87,33 @@ const large = [
     payload: '哨\t𐐷\r\n'.repeat(index * 2),
   })),
 ]
+
+// Exercise the Rust-side guard independently of the JS identity check.
+const { instance: abi } = await WebAssembly.instantiate(bytes, {
+  env: { open_node() {}, close_node() {}, literal_text() {}, log_text() {} },
+})
+const raw = abi.exports
+const rawInput = (words) => {
+  const pointer = raw.prepare_log_card(words.length)
+  new Uint16Array(raw.memory.buffer, pointer, words.length).set(words)
+}
+const rawLevel = [4, 0, ...Array.from('info', (char) => char.charCodeAt(0))]
+const rawGeneration = 2 ** 32 + 1
+rawInput([0, ...rawLevel])
+raw.apply_log_core(0, rawGeneration, 0, 0)
+rawInput([0xffff]) // Invalid packed summary input. The history export must ignore it.
+assert.equal(raw.summarize_log_history(rawGeneration, 1n), 4)
+assert.equal(raw.summarize_log_history(1, 1n), 0)
+assert.equal(raw.summarize_log_history(rawGeneration, 1n + (1n << 32n)), 0)
+rawInput([1, 0, ...rawLevel, 0, 0, 0, 0, 0, 0, 0, 0])
+raw.restore_log_core(rawGeneration)
+assert.equal(raw.summarize_log_history(rawGeneration, 1n), 0)
+rawInput([])
+raw.apply_log_core(2, rawGeneration, 0, 0)
+assert.equal(raw.summarize_log_history(rawGeneration, 1n), 0)
+assert.equal(raw.summarize_log_history(rawGeneration, 2n), 4)
+raw.release_log_cards()
+assert.equal(raw.summarize_log_history(rawGeneration, 2n), 0)
 
 const element = (tag, text = '') => ({ tag, text, children: [], props: {} })
 const host = createRenderer({
@@ -328,6 +357,161 @@ try {
     [2, 'C'],
   ])
   reloadedView.unmount()
+
+  const summaryCore = createLogCore()
+  const send = (command) => summaryCore.dispatch({ generation: 1, ...command })
+  const summaryView = mount()
+  await settle()
+  send({ kind: 'start', level: 'trace' })
+  send({
+    kind: 'batch',
+    rows: large.map((row) => ({ ...row, wireLevel: 0 })),
+  })
+  const history = send({ kind: 'flush' }).rows
+  const snapshot = snapshotFor(history)
+  assert.equal(typeof snapshot, 'symbol')
+  assert.ok(Object.isFrozen(history) && history.every(Object.isFrozen))
+  const assertSummary = (result, rows) => {
+    const expected = originalSummary(rows)
+    assert.deepEqual(result.types, expected.types)
+    assert.deepEqual(Object.entries(result.counts), expected.counts)
+    assert.equal(Object.getPrototypeOf(result.counts), null)
+    for (const [level, count] of expected.counts) {
+      assert.equal(result.counts[level], count)
+      assert.equal(Object.hasOwn(result.counts, level), true)
+    }
+  }
+  const beforePacked = diagnostics()
+  const packed = summarize(history)
+  const afterPacked = diagnostics()
+  const packedBytes =
+    2 * history.reduce((words, row) => words + 4 + row.type.length + row.payload.length, 2)
+  assert.equal(afterPacked.summarizePackedBytes - beforePacked.summarizePackedBytes, packedBytes)
+  assert.equal(afterPacked.summarizePackedCalls - beforePacked.summarizePackedCalls, 1)
+  assert.equal(afterPacked.calls.summarize - beforePacked.calls.summarize, 1)
+  const direct = summarize(history, snapshot)
+  const afterDirect = diagnostics()
+  assertSummary(packed, history)
+  assertSummary(direct, history)
+  assert.deepEqual(direct.types, packed.types)
+  assert.deepEqual(Object.entries(direct.counts), Object.entries(packed.counts))
+  assert.equal(afterDirect.calls.summarize - afterPacked.calls.summarize, 1)
+  assert.equal(afterDirect.summarizeDirectHits - afterPacked.summarizeDirectHits, 1)
+  assert.equal(afterDirect.summarizePackedCalls, afterPacked.summarizePackedCalls)
+  assert.equal(afterDirect.summarizePackedBytes, afterPacked.summarizePackedBytes)
+  console.log(
+    `summary comparison (${history.length} rows): packed 1 call / ${packedBytes} bytes; direct 1 call / 0 bytes`,
+  )
+
+  const expectPacked = (rows, token) => {
+    const before = diagnostics()
+    assertSummary(summarize(rows, token), rows)
+    const after = diagnostics()
+    assert.equal(after.summarizeMismatches - before.summarizeMismatches, 1)
+    assert.equal(after.summarizePackedCalls - before.summarizePackedCalls, 1)
+    assert.equal(after.summarizeDirectHits, before.summarizeDirectHits)
+  }
+  const expectDirect = (rows, token = snapshotFor(rows)) => {
+    assert.equal(typeof token, 'symbol')
+    const before = diagnostics()
+    assertSummary(summarize(rows, token), rows)
+    const after = diagnostics()
+    assert.equal(after.summarizeDirectHits - before.summarizeDirectHits, 1)
+    assert.equal(after.summarizePackedCalls, before.summarizePackedCalls)
+    assert.equal(after.summarizePackedBytes, before.summarizePackedBytes)
+    assert.equal(after.summarizeMismatches, before.summarizeMismatches)
+    return token
+  }
+  assert.equal(snapshotFor([...history]), undefined)
+  expectPacked([...history], snapshot)
+  expectPacked(history, Symbol())
+  send({ kind: 'batch', rows: [timed('info', 'pending')] })
+  send({ kind: 'pause', paused: true })
+  send({ kind: 'batch', rows: [timed('info', 'consumes only sequence')] })
+  assert.equal(send({ kind: 'flush' }).rows, history)
+  assert.equal(snapshotFor(history), snapshot)
+  expectDirect(history, snapshot)
+  const resumed = send({ kind: 'pause', paused: false, maxRows: history.length }).rows
+  assert.equal(resumed.length, history.length)
+  assert.equal(resumed[0].payload, 'pending')
+  assert.ok(!resumed.some((row) => row.payload === 'consumes only sequence'))
+  expectPacked(history, snapshot)
+  const resumedToken = expectDirect(resumed)
+  assert.notEqual(resumedToken, snapshot)
+
+  const empty = send({ kind: 'clear' }).rows
+  assert.deepEqual(empty, [])
+  const emptyToken = expectDirect(empty)
+  expectPacked(resumed, resumedToken)
+  const reset = send({ kind: 'batch', reset: true, rows: [timed('info', 'reconnect')] }).rows
+  assert.deepEqual(reset, [])
+  assert.notEqual(expectDirect(reset), emptyToken)
+  expectPacked(reset, emptyToken)
+  const reconnected = send({ kind: 'flush' }).rows
+  assert.deepEqual(keys({ rows: reconnected }), [[history.length + 3, 'reconnect']])
+  const reconnectToken = expectDirect(reconnected)
+  const swapped = send({ kind: 'start', generation: 2 }).rows
+  const swappedToken = expectDirect(swapped)
+  assert.notEqual(swappedToken, reconnectToken)
+  expectPacked(swapped, reconnectToken)
+  assert.equal(send({ kind: 'clear' }).rows, swapped)
+  assert.equal(snapshotFor(swapped), swappedToken)
+  send({ kind: 'batch', generation: 2, rows: mixedBatch })
+  summaryView.unmount()
+  assert.equal(snapshotFor(swapped), undefined)
+  assert.equal(summarize(swapped, swappedToken), null)
+
+  const restoredView = mount()
+  await settle()
+  expectPacked(swapped, swappedToken)
+  const quiet = send({ kind: 'pause', generation: 2, paused: false })
+  assert.equal(quiet.rows, swapped)
+  assert.equal(snapshotFor(swapped), undefined)
+  expectPacked(swapped, swappedToken)
+  const restored = send({ kind: 'flush', generation: 2 })
+  assert.deepEqual(keys(restored), [
+    [2, 'C'],
+    [1, 'A'],
+  ])
+  const restoredToken = expectDirect(restored.rows)
+
+  // Restore a different controller on the same instance, then switch back
+  // without a publish. Neither restore may reissue the old token.
+  const other = createLogCore()
+  other.dispatch({ kind: 'start', generation: 2 })
+  expectPacked(restored.rows, restoredToken)
+  send({ kind: 'pause', generation: 2, paused: false })
+  assert.equal(snapshotFor(restored.rows), undefined)
+  const newPublication = send({ kind: 'flush', generation: 2 })
+  const newToken = expectDirect(newPublication.rows)
+  expectPacked(newPublication.rows, restoredToken)
+  forceFailure('summarize')
+  assert.equal(summarize(newPublication.rows, newToken), null)
+  forceFailure(null)
+  assertUnavailable()
+  assert.equal(snapshotFor(newPublication.rows), undefined)
+  send({ kind: 'batch', generation: 2, rows: [timed('info', 'after summary trap')] })
+  assert.deepEqual(keys(send({ kind: 'flush', generation: 2 })), [
+    [3, 'after summary trap'],
+    [2, 'C'],
+    [1, 'A'],
+  ])
+  restoredView.unmount()
+
+  const coreTrapView = mount()
+  await settle()
+  const beforeCoreTrap = send({ kind: 'flush', generation: 2 })
+  const beforeCoreTrapToken = expectDirect(beforeCoreTrap.rows)
+  forceFailure('core')
+  const trappedClear = send({ kind: 'clear', generation: 2 })
+  forceFailure(null)
+  assert.deepEqual(trappedClear.rows, [])
+  assert.equal(snapshotFor(trappedClear.rows), undefined)
+  assert.equal(snapshotFor(beforeCoreTrap.rows), undefined)
+  assert.equal(summarize(beforeCoreTrap.rows, beforeCoreTrapToken), null)
+  send({ kind: 'batch', generation: 2, rows: [timed('info', 'after core trap')] })
+  assert.deepEqual(keys(send({ kind: 'flush', generation: 2 })), [[4, 'after core trap']])
+  coreTrapView.unmount()
 
   failLoad = true
   const brokenLoad = mount()

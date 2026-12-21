@@ -43,6 +43,54 @@ Rust 决定订阅接纳、序号、待刷新队列、保留截取和发布时机
 
 新 WASM ABI 复用 `prepare_log_card` 和 `log_operation_output`。 `restore_log_core(generation)` 写入完整镜像，`apply_log_core(kind, generation, limit, hasLimit)` 应用一条命令并返回增量字数。文本以 UTF-16 原码元传输；u32 用两个小端 u16 字，序号用四个字。调用方使用上述 TypeScript API，避免依赖二进制布局。
 
+## 已发布历史的类型与级别摘要
+
+```ts
+getLogSummarySnapshot(logs: readonly LogWithSeq[]): symbol | undefined
+summarizeLogTypesWithWasm(
+  logs: readonly LogWithSeq[],
+  token?: symbol,
+): { types: string[]; counts: Record<string, number> } | null
+```
+
+在消费端取实际发布的数组，用同一个数组调用两处接口，例如
+`summarizeLogTypesWithWasm(rows, getLogSummarySnapshot(rows))`。取证和摘要应在同一次同步计算内，
+在 `changed` 的结果已经交给视图之后执行。沿用原始只读数组身份，例如从 `shallowRef` 取值。
+筛选、拷贝、响应式代理或另建的空数组走旧打包路径。接入层需把可选参数传到 WASM 摘要接口，
+并保留当前返回 `null` 时的 TS 摘要、级别排序和视图处理。切页重新挂载后，从当前数组重新取证；
+在新实例完成一次有效发布前，摘要仍走打包或 TS。当前前端调用均可继续省略凭证。
+
+凭证是 JS 新建的唯一 `Symbol()`；活跃渲染器内部持有该凭证和确切的数组引用、代次与 Rust
+发布版本。发布数组与行在运行时冻结。核心命令使用同步、稳定的值记录，调用方按只读契约消费
+结果。普通 batch 只改变 pending 和序号，暂停也保留最近的已发布历史与凭证。恢复发布、flush、
+清空、重连首包 reset、start 都在提交新的数组时作废上一凭证。stop 作废凭证，停订阅的结果不
+签发新凭证。释放或更换实例以及切换核心控制器时立即作废；`restore_log_core` 恢复历史和 pending，
+但不会签发凭证，也不推进发布版本。恢复后需等下一次有效发布。
+
+`apply_log_core` 增量的第 10–13 个 u16 字（下标从零开始）是小端 u64 发布版本，随后是每行
+6 字的索引和序号。0 表示无发布。实例内版本只在 Rust 产生发布增量时推进，跨 restore 和
+start 继续递增，溢出触发 trap。Rust 运行及解码完成，并通过强制 core trap 检查后，TS 才提交镜像
+并绑定新凭证。旧凭证不会指向已变更但尚未由 TS 提交的 history。若 core trap，释放实例，从故障前
+的 TS 镜像应用同一命令，继续历史及序号。
+
+JS 同时验证活跃实例上的凭证和确切数组身份。WASM ABI
+`summarize_log_history(generation: f64, revision: u64) -> usize` 在 JS 调用时对应
+`(generation: number, revision: bigint) => number`。Rust 只在活动代次及本实例当前可用的
+发布版本均匹配时读取 `history`，返回与 `summarize_log_types()` 相同格式的输出字数。
+直读无输入缓冲写入，仅传两个标量，pending 不参与。Rust 返回 0 表示拒绝。缺省、伪造、
+陈旧、跨代、跨实例或数组身份不匹配的凭证均走旧 `type`/`payload` 打包路径。
+加载未就绪、实例已释放或摘要 trap 时返回 `null` 供 TS 承接，强制 `summarize` trap
+仍覆盖两个入口并释放实例。两条 WASM 路径共用 Rust 聚合、输出编码和 TS 解码，以保留
+UTF-16 分类排序、级别顺序、未知级别首次出现顺序及数字键和 `__proto__`、
+`constructor`、`toString` 的自有键语义。
+
+`getLogWasmDiagnostics()` 保留原有字段，新增四个顶层累计计数。 `summarizeDirectHits` 计
+Rust 接受凭证并返回输出的次数；`summarizePackedCalls` 计完成摘要打包并调用旧入口的次数；
+`summarizePackedBytes` 计这一路径实际写入的字节（含行数及字符串长度字段）；
+`summarizeMismatches` 计带凭证请求在活动实例的 JS 或 Rust 校验被拒的次数。
+`calls.summarize` 计两个 WASM 摘要入口的调用总数。Node 用同一份 180 行发布历史实测，
+打包路径调用 1 次，写入 308,024 字节；直读调用 1 次，输入打包 0 字节，输出逐项一致。
+
 ## 复建与检查
 
 在仓库根目录运行，使用已安装 wasm32-unknown-unknown 目标的 Rust 1.100.1。
@@ -60,12 +108,12 @@ cmp "$build_dir/first.wasm" "$build_dir/second.wasm" &&
 wc -c src/components/logs/log-card-render.wasm
 shasum -a 256 src/components/logs/log-card-render.wasm
 git ls-files -s src/components/logs/log-card-render.wasm
-cargo +1.100.1 test --manifest-path rust/Cargo.toml
+cargo +1.100.1 test --offline --manifest-path rust/Cargo.toml
 node test/log-wasm-ops.mjs
 pnpm type-check
 pnpm exec eslint .
 ```
 
-候选产物为 45,118 字节，SHA-256 为 `f4c43df19bc8f51ba5fab9836f984dd649ba50aa8628c6e79724700eb95f1540`。WASM Git 文件模式为 `100644`。
+候选产物为 46,031 字节（beta.12 为 45,118 字节），SHA-256 为 `6ca760b50e33f9150cd795e821de64cca9674d073ec1216f667c4712f79a4ca6`。WASM Git 文件模式为 `100644`。
 
 `rust/tests/old_numbering.rs` 独立复现 grayling `bba84f97` 原型先编号再筛选的旧行为。默认 info 的 A/debug B/C 输入显示 3 C、1 A，TSV 含 2 B。Cargo 和 WASM 测试用同一输入验证 beta.8 结果显示并导出 2 C、1 A。

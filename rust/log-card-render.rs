@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[path = "log-core.rs"]
 mod log_core;
 
@@ -8,6 +8,8 @@ use log_core::{append_tsv, level_rank, summarize, Command, Record, Row};
 thread_local! {
     static INPUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
     static CORE: RefCell<LogCore> = RefCell::new(LogCore::default());
+    // Preserve the counter across restores and starts on this instance.
+    static PUBLICATION: Cell<(u64, bool)> = const { Cell::new((0, false)) };
     static OUTPUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -155,19 +157,46 @@ pub extern "C" fn filter_log_indices() -> usize {
     })
 }
 
+#[inline(never)]
+fn write_summary<'a>(
+    output: &mut Vec<u16>,
+    records: &mut dyn Iterator<Item = (&'a [u16], &'a [u16])>,
+) {
+    let (types, counts) = summarize(records);
+    write_number(output, types.len());
+    for category in types {
+        write_text(output, category);
+    }
+    write_number(output, counts.len());
+    for (level, count) in counts {
+        write_text(output, level);
+        write_number(output, count);
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn summarize_log_types() -> usize {
     run_operation(|input, output| {
-        let (types, counts) = summarize((0..input.number()).map(|_| (input.text(), input.text())));
-        write_number(output, types.len());
-        for category in types {
-            write_text(output, category);
+        write_summary(output, &mut (0..input.number()).map(|_| (input.text(), input.text())));
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn summarize_log_history(generation: f64, revision: u64) -> usize {
+    CORE.with_borrow(|core| {
+        if !core.active
+            || generation != core.generation as f64
+            || PUBLICATION.get() != (revision, true)
+        {
+            return 0;
         }
-        write_number(output, counts.len());
-        for (level, count) in counts {
-            write_text(output, level);
-            write_number(output, count);
-        }
+        OUTPUT.with_borrow_mut(|output| {
+            output.clear();
+            write_summary(output, &mut core.rows().iter().map(|row| {
+                (row.record.level.as_slice(), row.record.payload.as_slice())
+            }));
+            output.len()
+        })
     })
 }
 
@@ -189,6 +218,7 @@ pub extern "C" fn fail_log_operation() {
 #[no_mangle]
 pub extern "C" fn release_log_cards() {
     CORE.with_borrow_mut(|core| *core = LogCore::default());
+    PUBLICATION.update(|(revision, _)| (revision, false));
     INPUT.with_borrow_mut(|input| *input = Vec::new());
     OUTPUT.with_borrow_mut(|output| *output = Vec::new());
 }
@@ -230,6 +260,7 @@ pub extern "C" fn restore_log_core(generation: f64) {
             history: input.rows(),
         };
         CORE.with_borrow_mut(|state| *state = core);
+        PUBLICATION.update(|(revision, _)| (revision, false));
     });
 }
 
@@ -261,6 +292,15 @@ pub extern "C" fn apply_log_core(kind: u32, generation: f64, limit: f64, has_lim
             write_number(output, seq as usize);
             write_number(output, (seq >> 32) as usize);
             write_number(output, change.published.unwrap_or(0));
+            let revision = if change.dropped || change.published.is_some() {
+                let revision = PUBLICATION.get().0.checked_add(1).expect("log publication exhausted");
+                PUBLICATION.set((revision, core.active));
+                revision
+            } else {
+                0
+            };
+            write_number(output, revision as usize);
+            write_number(output, (revision >> 32) as usize);
             let count = change.admitted.len();
             // The batch carries the committed sequence for every pending row.
             for (index, row) in change.admitted.into_iter().zip(

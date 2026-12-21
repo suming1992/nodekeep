@@ -21,6 +21,7 @@ type Exports = {
   release_log_cards: () => void
   filter_log_indices: () => number
   summarize_log_types: () => number
+  summarize_log_history: (generation: number, revision: bigint) => number
   format_logs_for_export: () => number
   log_operation_output: () => number
   restore_log_core: (generation: number) => void
@@ -28,17 +29,31 @@ type Exports = {
   fail_log_operation: () => never
 }
 
+type LogSummaryPublication = {
+  token: symbol
+  rows: readonly LogWithSeq[]
+  generation: number
+  revision: bigint
+}
+
 type Renderer = {
   render: (log: LogWithSeq, filter: string) => VNode
   wasm: Exports
   release: () => void
   coreOwner?: symbol
+  publication?: LogSummaryPublication
 }
 
 type Operation = 'render' | 'filter' | 'summarize' | 'export' | 'core'
 const current = shallowRef<Renderer>()
 const calls: Record<Operation, number> = { render: 0, filter: 0, summarize: 0, export: 0, core: 0 }
 const coreCounts = { batches: 0, admitted: 0 }
+const summaryCounts = {
+  summarizeDirectHits: 0,
+  summarizePackedCalls: 0,
+  summarizePackedBytes: 0,
+  summarizeMismatches: 0,
+}
 let instances = 0
 let releases = 0
 let forcedFailure: Operation | null = null
@@ -48,6 +63,7 @@ export const getLogWasmDiagnostics = () => ({
   releases,
   calls: { ...calls },
   core: { ...coreCounts },
+  ...summaryCounts,
   memoryBytes: current.value?.wasm.memory.buffer.byteLength ?? 0,
 })
 
@@ -175,6 +191,7 @@ const loadRenderer = async (signal: AbortSignal): Promise<Renderer> => {
 
 const releaseRenderer = (renderer: Renderer | undefined) => {
   if (!renderer) return
+  renderer.publication = undefined
   if (current.value === renderer) current.value = undefined
   releases++
   try {
@@ -214,6 +231,7 @@ const packLogTypes = (wasm: Exports, logs: readonly LogWithSeq[], selected?: str
     text(log.type)
     text(log.payload)
   }
+  return words * Uint16Array.BYTES_PER_ELEMENT
 }
 
 export const filterLogIndicesWithWasm = (
@@ -231,13 +249,32 @@ export const filterLogIndicesWithWasm = (
     return indices
   })
 
+export const getLogSummarySnapshot = (logs: readonly LogWithSeq[]): symbol | undefined => {
+  const publication = current.value?.publication
+  return publication?.rows === logs ? publication.token : undefined
+}
+
 export const summarizeLogTypesWithWasm = (
   logs: readonly LogWithSeq[],
+  token?: symbol,
 ): { types: string[]; counts: Record<string, number> } | null =>
-  withRenderer('summarize', ({ wasm }) => {
-    packLogTypes(wasm, logs)
-    calls.summarize++
-    const result = operationOutput(wasm, wasm.summarize_log_types())
+  withRenderer('summarize', ({ wasm, publication }) => {
+    let words = 0
+    if (token !== undefined) {
+      if (publication?.token === token && publication.rows === logs) {
+        calls.summarize++
+        words = wasm.summarize_log_history(publication.generation, publication.revision)
+      }
+      if (words === 0) summaryCounts.summarizeMismatches++
+      else summaryCounts.summarizeDirectHits++
+    }
+    if (words === 0) {
+      summaryCounts.summarizePackedBytes += packLogTypes(wasm, logs)
+      summaryCounts.summarizePackedCalls++
+      calls.summarize++
+      words = wasm.summarize_log_types()
+    }
+    const result = operationOutput(wasm, words)
     let offset = 0
     const number = () => {
       const value = result[offset]! + result[offset + 1]! * 65536
@@ -348,6 +385,7 @@ type CoreDelta = {
   retained: number | null
   maxSeq: number
   admitted: LogWithSeq[]
+  revision: bigint
 }
 
 const coreCommandId = { start: 0, batch: 1, flush: 2, pause: 3, clear: 4, stop: 5 }
@@ -386,12 +424,8 @@ const restoreCore = (wasm: Exports, snapshot: LogCoreSnapshot) => {
   wasm.restore_log_core(snapshot.generation)
 }
 
-const toLogRow = ({ type, time, payload }: LogCoreRecord, seq: number): LogWithSeq => ({
-  type,
-  time,
-  payload,
-  seq,
-})
+const toLogRow = ({ type, time, payload }: LogCoreRecord, seq: number): LogWithSeq =>
+  Object.freeze({ type, time, payload, seq })
 
 const runCore = (wasm: Exports, command: LogCoreCommand): CoreDelta => {
   switch (command.kind) {
@@ -430,12 +464,12 @@ const runCore = (wasm: Exports, command: LogCoreCommand): CoreDelta => {
     limit ?? 0,
     Number(limit !== undefined),
   )
-  if (words < 10 || (words - 10) % 6 !== 0) throw new Error('Invalid log core delta')
+  if (words < 14 || (words - 14) % 6 !== 0) throw new Error('Invalid log core delta')
   const result = operationOutput(wasm, words)
   const number = (offset: number) => result[offset]! + result[offset + 1]! * 65536
   const sequence = (offset: number) => number(offset) + number(offset + 2) * 2 ** 32
   const admitted: LogWithSeq[] = []
-  for (let offset = 10; offset < words; offset += 6) {
+  for (let offset = 14; offset < words; offset += 6) {
     const row = command.kind === 'batch' && command.rows[number(offset)]
     if (!row) throw new Error('Invalid log core row index')
     admitted.push(toLogRow(row, sequence(offset + 2)))
@@ -446,6 +480,7 @@ const runCore = (wasm: Exports, command: LogCoreCommand): CoreDelta => {
     cancel: result[2] === 1,
     retained: result[3] === 1 ? number(8) : null,
     maxSeq: sequence(4),
+    revision: BigInt(number(10)) | (BigInt(number(12)) << 32n),
     admitted,
   }
 }
@@ -458,6 +493,7 @@ const runCoreFallback = (snapshot: LogCoreSnapshot, command: LogCoreCommand): Co
     retained: null,
     maxSeq: snapshot.maxSeq,
     admitted: [],
+    revision: 0n,
   }
   switch (command.kind) {
     case 'start':
@@ -523,12 +559,17 @@ export const createLogCore = (): { dispatch(command: LogCoreCommand): LogCoreRes
       // the last good commit while Rust runs, including while its result is decoded.
       const committed = withRenderer('core', (renderer) => {
         if (renderer.coreOwner !== owner) {
+          renderer.publication = undefined
           restoreCore(renderer.wasm, snapshot)
           renderer.coreOwner = owner
         }
-        return runCore(renderer.wasm, command)
+        const delta = runCore(renderer.wasm, command)
+        const publishes = delta.dropped || delta.retained !== null
+        if (publishes !== (delta.revision !== 0n)) throw new Error('Invalid log core publication')
+        if (publishes) renderer.publication = undefined
+        return { renderer, delta }
       })
-      const delta = committed ?? runCoreFallback(snapshot, command)
+      const delta = committed?.delta ?? runCoreFallback(snapshot, command)
       if (kind === 'start') {
         snapshot.generation = generation
         snapshot.active = true
@@ -560,13 +601,26 @@ export const createLogCore = (): { dispatch(command: LogCoreCommand): LogCoreRes
         snapshot.pending = []
         snapshot.rows = rows
       }
+      const changed = delta.dropped || delta.retained !== null
+      if (changed) {
+        // A token attests to the exact contents as well as the identity of this array.
+        Object.freeze(snapshot.rows)
+        if (committed && snapshot.active) {
+          committed.renderer.publication = {
+            token: Symbol(),
+            rows: snapshot.rows,
+            generation,
+            revision: delta.revision,
+          }
+        }
+      }
       if (committed && kind === 'batch') {
         coreCounts.batches++
         coreCounts.admitted += delta.admitted.length
       }
       return {
         rows: snapshot.rows,
-        changed: delta.dropped || delta.retained !== null,
+        changed,
         schedule: delta.schedule,
         cancel: delta.cancel,
       }
