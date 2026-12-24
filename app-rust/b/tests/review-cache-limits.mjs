@@ -345,6 +345,74 @@ async function migrate(legacy, prior, current) {
   await unchanged(migrated, current)
 }
 
+async function recoverRollover(oldReleases, next, completed) {
+  const [first, second, third, interrupted] = oldReleases
+  deployment = first
+  await start()
+  const sibling = await openVue()
+  const checkIsolation = await seedUnrelated(sibling)
+  const tabs = [await openRust(first)]
+  await tabs[0].waitFor('navigator.serviceWorker.controller?.state === "activated"')
+  for (const pkg of [second, third]) {
+    await update(tabs.at(-1), pkg)
+    tabs.push(await openRust(pkg))
+  }
+  let active = third
+  if (completed) {
+    await update(tabs.at(-1), interrupted, 'waiting')
+    await rememberRegistration(sibling)
+    for (const tab of tabs) await tab.close()
+    await waitForActivation(sibling)
+    active = interrupted
+    tabs.splice(0, tabs.length, await openRust(active))
+  }
+  await rememberRegistration(sibling)
+  const previous = await cacheSnapshot(sibling, [scopePrefix])
+  const stagedKey = scopePrefix + 'verified:' + interrupted.id
+  const assetPath = `assets/${interrupted.id}/boot.js`
+  await evaluate(sibling, async (key, base, file, bytes, complete) => {
+    const cache = await caches.open(key)
+    if (!complete) {
+      await cache.put(new URL(file, base), new Response(Uint8Array.from(atob(bytes), byte => byte.charCodeAt(0)),
+        { headers: { 'content-type': 'text/javascript' } }))
+    }
+    await cache.put(new URL('.offline-rollover', base), new Response())
+  }, stagedKey, rust, assetPath, (await readFile(join(interrupted.dir, assetPath))).toString('base64'), completed)
+  const seeded = await cacheSnapshot(sibling, [scopePrefix])
+  const stagedFiles = seeded.find(([key]) => key === stagedKey)[1]
+  assert(stagedFiles.some(([url]) => url.endsWith('/.offline-rollover')))
+  assert.equal(stagedFiles.some(([url]) => url === rust + 'index.html'), completed)
+  assert.equal(await sibling.evaluate('window.reg.active?.state'), 'activated')
+  assert.equal(await sibling.evaluate('window.reg.waiting === null && window.reg.installing === null'), true)
+  result.observations.push({ label: 'interrupted cache before an ordinary update', active: active.id, seeded })
+
+  deployment = next
+  const beforeSwitch = await openRust(active, '?ordinary-rollover-recovery')
+  if (completed) {
+    await waitForActivation(sibling)
+    await cacheList(sibling, 'leftover marker on a committed release does not block Y', [interrupted, next])
+    const retained = (await cacheSnapshot(sibling, [scopePrefix])).find(([key]) => key === stagedKey)
+    assert.deepEqual(retained, seeded.find(([key]) => key === stagedKey))
+    await stop()
+    await unchanged(tabs[0], interrupted)
+  } else {
+    await sibling.waitFor('window.reg.waiting?.state === "installed"')
+    await cacheList(sibling, 'incomplete X reclaimed before Y occupies the temporary slot', [first, second, third, next])
+    const retained = (await cacheSnapshot(sibling, [scopePrefix])).filter(([key]) => !key.endsWith(next.id))
+    assert.deepEqual(retained, previous)
+    await stop()
+    const offlineOld = await openRust(active, '?offline-while-Y-waits')
+    await unchanged(offlineOld, active)
+    for (const [position, tab] of tabs.entries()) await unchanged(tab, oldReleases[position])
+    for (const tab of [...tabs, beforeSwitch, offlineOld]) await tab.close()
+    await waitForActivation(sibling)
+    await cacheList(sibling, 'Y activates offline and reclaims the three outgoing releases', [next])
+  }
+  const offline = await openRust(next, '?offline-recovery')
+  await unchanged(offline, next)
+  await checkIsolation()
+}
+
 try {
   checkWindow()
   profile = await mkdtemp(join(process.env.NODEKEEP_EVIDENCE, `profile-${mode}-`))
@@ -353,6 +421,9 @@ try {
   result.browser = edge.version
   if (mode === 'rolling') {
     await rolling(await Promise.all(fixture.releases.map(packageAt)), await packageAt(fixture.configOnly), await packageAt(fixture.collision))
+  } else if (mode === 'recovery-orphan' || mode === 'recovery-active') {
+    await recoverRollover(await Promise.all(fixture.rolloverBase.map(packageAt)),
+      await packageAt(fixture.releases[0]), mode === 'recovery-active')
   } else {
     assert.equal(mode, 'migration')
     await migrate(await packageAt(fixture.legacy), await Promise.all(fixture.prior.map(packageAt)), await packageAt(fixture.releases[0]))

@@ -32,15 +32,23 @@ async function verify(path, response, expected) {
 }
 
 async function install() {
-  if (self.registration.waiting || self.registration.active?.state === 'activating') {
-    throw new Error('NodeKeep is waiting for an earlier update')
+  const registration = self.registration
+  const { active, installing } = registration
+  function checkInstallTurn() {
+    if (registration.waiting || (active && active.state !== 'activated') ||
+        registration.active !== active || registration.installing !== installing ||
+        installing?.state !== 'installing') {
+      throw new Error('NodeKeep is waiting for an earlier update')
+    }
   }
+  checkInstallTurn()
+
   const existing = await releaseCaches()
   if (existing.includes(prefix + release)) throw new Error('NodeKeep release collides with a legacy cache')
-  const others = existing.filter(key => key !== name)
-  const pending = await Promise.all(others.filter(key => key.startsWith(verifiedPrefix)).map(cacheName =>
-    caches.match(rollover, { cacheName })))
-  if (pending.some(Boolean)) throw new Error('NodeKeep is waiting for an earlier cache rollover')
+  const incomplete = new Set((await Promise.all(existing.filter(key => key.startsWith(verifiedPrefix)).map(
+    async cacheName => (await caches.match(index, { cacheName })) ? null : cacheName,
+  ))).filter(Boolean))
+  const others = existing.filter(key => key !== name && !incomplete.has(key))
 
   // Check every network response and any existing entries before making changes.
   // A rollback may reuse identical entries, but cannot overwrite a live release.
@@ -48,12 +56,21 @@ async function install() {
     const url = new URL(path, scope).href
     const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
     await verify(path, response, hash)
-    const cached = await caches.match(url, { cacheName: name })
+    const cached = incomplete.has(name) ? null : await caches.match(url, { cacheName: name })
     if (cached) await verify(path, cached, hash)
     return [url, cached ? null : response]
   })))
 
-  const waitForClients = others.length >= cacheLimit || await caches.match(rollover, { cacheName: name })
+  const waitForClients = others.length >= cacheLimit ||
+    (!incomplete.has(name) && await caches.match(rollover, { cacheName: name }))
+
+  // Install jobs for this registration are serialized by the browser. Keep an
+  // actual waiting/activating worker intact and recheck after the async reads.
+  checkInstallTurn()
+  // Verified workers write the entry last. An entryless verified cache is an
+  // abandoned write once the earlier worker can no longer be in transition.
+  // A complete cache may still serve an old tab, even with a rollover marker.
+  await Promise.all([...incomplete].map(key => caches.delete(key)))
   const cache = await caches.open(name)
   try {
     if (waitForClients) await cache.put(rollover, new Response())
@@ -63,7 +80,7 @@ async function install() {
     const entry = files.get(index)
     if (entry) await cache.put(index, entry)
   } catch (error) {
-    if (!existing.includes(name)) await caches.delete(name)
+    if (!existing.includes(name) || incomplete.has(name)) await caches.delete(name)
     throw error
   }
   if (!waitForClients) await self.skipWaiting()

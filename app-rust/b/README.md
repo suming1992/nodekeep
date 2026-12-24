@@ -88,9 +88,14 @@ that parent registration.
   their icons. This also brings inherited collections of more than three
   caches back to one. A waiting update blocks additional candidates. The
   wait survives a worker restart and works with older tabs that cannot report
-  their release. If the browser stops while writing the staged cache, retry
-  that same release to finish the install. The rollover leaves bypassed,
-  uncontrolled pages alone. Browser storage quota and eviction still apply.
+  their release. After an interrupted write, a later verified release can
+  reclaim a staged cache that lacks its final HTML entry once the registration
+  has no earlier worker waiting or activating. A complete cache with a
+  leftover marker still counts toward the limit and remains available to
+  older tabs. If an interruption leaves extra complete caches, the next
+  rollover collects them when the outgoing worker releases its clients.
+  The rollover leaves bypassed, uncontrolled pages alone. Browser storage
+  quota and eviction still apply.
 - Cleanup recognizes the exact Rust cache name formats for this scope,
   including the format used by `e47b3e2` and earlier builds. Other scopes
   and sibling Vue caches stay separate. A cached release can be reused only
