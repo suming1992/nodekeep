@@ -1,0 +1,287 @@
+use crate::{browser::Listener, logs::Logs, transport::{self, Connection}, wire};
+use js_sys::{ArrayBuffer, Date};
+use prost::Message;
+use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Phase { Idle, Connecting, Online, Retrying, Rejected }
+
+#[derive(Clone, Copy)]
+pub struct Traffic {
+    pub second: u32,
+    pub upload: u64,
+    pub download: u64,
+}
+
+#[derive(Default)]
+pub struct Data {
+    pub connections: BTreeMap<String, wire::ConnectionRow>,
+    pub logs: Logs,
+    pub groups: Vec<wire::Group>,
+    pub samples: VecDeque<Traffic>,
+    pub traffic_available: bool,
+    pub revisions: [u64; 4],
+    pub source_redaction: String,
+}
+
+fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T, JsValue> {
+    T::decode(bytes).map_err(|_| JsValue::from_str("Invalid sing-box response"))
+}
+
+impl Data {
+    fn accept(&mut self, stream: Stream, bytes: &[u8]) -> Result<(), JsValue> {
+        match stream {
+            Stream::Logs => {
+                let batch: wire::Log = decode(bytes)?;
+                if batch.reset { self.logs.retained.clear(); }
+                let clock = Date::new_0().to_iso_string().as_string().unwrap_or_default();
+                self.logs.accept(batch, 6, clock.get(11..19).unwrap_or(""), |line| {
+                    if self.source_redaction.is_empty() { line }
+                    else { line.replace(&self.source_redaction, "[redacted]") }
+                });
+                self.logs.publish(|_| {});
+            }
+            Stream::Connections => {
+                let batch: wire::ConnectionEvents = decode(bytes)?;
+                if batch.reset { self.connections.clear(); }
+                for event in batch.events {
+                    match event.kind {
+                        0 => {
+                            if let Some(mut connection) = event.connection {
+                                connection.id = event.id;
+                                self.connections.insert(connection.id.clone(), connection);
+                            }
+                        }
+                        1 => {
+                            if let Some(row) = self.connections.get_mut(&event.id) {
+                                row.upload = row.upload.saturating_add(event.upload);
+                                row.download = row.download.saturating_add(event.download);
+                            }
+                        }
+                        2 => { self.connections.remove(&event.id); }
+                        _ => {}
+                    }
+                }
+            }
+            Stream::Groups => self.groups = decode::<wire::Groups>(bytes)?.groups,
+            Stream::Status => {
+                let status: wire::Status = decode(bytes)?;
+                self.traffic_available = status.traffic_available;
+                if status.traffic_available {
+                    let second = self.samples.back().map_or(0, |last| last.second + 1);
+                    self.samples.push_back(Traffic { second, upload: status.upload, download: status.download });
+                    if self.samples.len() > 60 { self.samples.pop_front(); }
+                }
+            }
+        }
+        self.revisions[stream as usize] = self.revisions[stream as usize].wrapping_add(1);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stream { Groups, Status, Connections, Logs }
+
+impl Stream {
+    const ALL: [Self; 4] = [Self::Groups, Self::Status, Self::Connections, Self::Logs];
+    fn method(self) -> &'static str {
+        match self {
+            Self::Groups => "SubscribeGroups", Self::Status => "SubscribeStatus",
+            Self::Connections => "SubscribeConnections", Self::Logs => "SubscribeLog",
+        }
+    }
+}
+
+struct Active {
+    stream: Stream,
+    transport: Connection,
+    _listeners: [Listener; 2],
+    seen: bool,
+    bad: bool,
+}
+
+struct Profile { endpoint: String, password: String }
+
+struct Probe {
+    controller: AbortController,
+    done: Option<Result<(), String>>,
+}
+
+pub struct Session {
+    pub phase: Phase,
+    pub data: Data,
+    pub attempts: u32,
+    pub wanted: bool,
+    profile: Option<Profile>,
+    streams: Vec<Active>,
+    closing: Vec<WebSocket>,
+    probe: Option<Probe>,
+    generation: u64,
+    retry_at: f64,
+    opened_at: f64,
+    delay: f64,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            phase: Phase::Idle, data: Data::default(), attempts: 0, wanted: false,
+            profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
+            generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
+        }
+    }
+}
+
+impl Session {
+    pub fn configure(&mut self, endpoint: String, password: String) {
+        self.stop();
+        if self.profile.as_ref().is_none_or(|old| old.endpoint != endpoint || old.password != password) {
+            self.data = Data { source_redaction: password.clone(), ..Data::default() };
+        }
+        self.profile = Some(Profile { endpoint, password });
+        self.wanted = true;
+        self.phase = Phase::Connecting;
+    }
+
+    fn close_streams(&mut self) {
+        for active in self.streams.drain(..) {
+            let socket = active.transport.socket.clone();
+            drop(active);
+            let _ = socket.close();
+            self.closing.push(socket);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.generation += 1;
+        self.wanted = false;
+        self.phase = Phase::Idle;
+        if let Some(probe) = self.probe.take() { probe.controller.abort(); }
+        self.close_streams();
+        self.retry_at = 0.0;
+        self.delay = 500.0;
+    }
+
+    fn retry(&mut self, now: f64) {
+        self.close_streams();
+        self.phase = Phase::Retrying;
+        self.retry_at = now + self.delay;
+        self.delay = (self.delay * 2.0).min(8_000.0);
+    }
+
+    pub fn tick(handle: &Rc<RefCell<Self>>, window: &Window) {
+        let now = Date::now();
+        let mut state = handle.borrow_mut();
+        state.closing.retain(|socket| socket.ready_state() != WebSocket::CLOSED);
+        if !state.wanted || !state.closing.is_empty() { return; }
+
+        if !state.streams.is_empty() {
+            let rejected = state.streams.iter().any(|stream| matches!(stream.transport.terminal, Some(7 | 16)));
+            let failed = state.streams.iter().any(|stream| {
+                stream.bad || stream.transport.terminal.is_some() || stream.transport.socket.ready_state() >= WebSocket::CLOSING
+            });
+            if rejected {
+                state.stop();
+                state.phase = Phase::Rejected;
+            } else if failed || (state.phase != Phase::Online && now - state.opened_at > 10_000.0) {
+                state.retry(now);
+            } else if state.streams.iter().all(|stream| {
+                stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
+            }) {
+                state.phase = Phase::Online;
+                state.delay = 500.0;
+            }
+            return;
+        }
+
+        if let Some(probe) = &mut state.probe {
+            let Some(result) = probe.done.take() else { return; };
+            state.probe = None;
+            match result {
+                Ok(()) => {
+                    state.opened_at = now;
+                    for kind in Stream::ALL {
+                        let profile = state.profile.as_ref().expect("active profile");
+                        match open_stream(handle, profile, kind) {
+                            Ok(socket) => state.streams.push(socket),
+                            Err(_) => { state.retry(now); break; }
+                        }
+                    }
+                }
+                Err(error) if matches!(error.as_str(), "GetVersion gRPC status 16" | "GetVersion gRPC status 7" | "GetVersion HTTP status 401" | "GetVersion HTTP status 403") => {
+                    state.wanted = false;
+                    state.phase = Phase::Rejected;
+                }
+                Err(_) => state.retry(now),
+            }
+            return;
+        }
+
+        if now < state.retry_at { return; }
+        let Some(profile) = &state.profile else { return; };
+        let endpoint = profile.endpoint.clone();
+        let password = profile.password.clone();
+        let Ok(controller) = AbortController::new() else { state.retry(now); return; };
+        let weak = Rc::downgrade(handle);
+        let generation = state.generation;
+        let window = window.clone();
+        state.attempts += 1;
+        state.probe = Some(Probe { controller: controller.clone(), done: None });
+        spawn_local(async move {
+            let result = transport::probe(&window, &endpoint, &password, controller).await;
+            if let Some(session) = weak.upgrade() {
+                let mut session = session.borrow_mut();
+                if session.generation == generation && let Some(probe) = &mut session.probe {
+                    probe.done = Some(result);
+                }
+            }
+        });
+    }
+}
+
+fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Profile, stream: Stream) -> Result<Active, JsValue> {
+    let rest = profile.endpoint.strip_prefix("http").ok_or("Invalid backend URL")?;
+    let url = format!("ws{rest}{}/{}", wire::SERVICE, stream.method());
+    let socket = WebSocket::new_with_str(&url, "grpc-websockets")?;
+    socket.set_binary_type(BinaryType::Arraybuffer);
+    let callbacks = (|| {
+        let weak = Rc::downgrade(handle);
+        let open = Listener::new(&socket, "open", move |_| {
+            if let Some(session) = weak.upgrade() {
+                let mut session = session.borrow_mut();
+                let Session { streams, profile, .. } = &mut *session;
+                if let Some(active) = streams.iter_mut().find(|item| item.stream == stream)
+                    && let Some(profile) = profile
+                {
+                    active.bad = active.transport.send_request(&profile.password).is_err();
+                }
+            }
+        })?;
+        let weak = Rc::downgrade(handle);
+        let message = Listener::new(&socket, "message", move |event| {
+            if let Some(session) = weak.upgrade() {
+                let mut session = session.borrow_mut();
+                let Session { data, streams, .. } = &mut *session;
+                if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
+                    let event: MessageEvent = event.unchecked_into();
+                    active.bad |= match event.data().dyn_into::<ArrayBuffer>() {
+                        Ok(bytes) => active.transport.receive(bytes, |payload| {
+                            data.accept(stream, payload)?;
+                            active.seen = true;
+                            Ok(())
+                        }).is_err(),
+                        Err(_) => true,
+                    };
+                }
+            }
+        })?;
+        Ok([open, message])
+    })();
+    match callbacks {
+        Ok(_listeners) => Ok(Active { stream, transport: Connection::new(socket), _listeners, seen: false, bad: false }),
+        Err(error) => { let _ = socket.close(); Err(error) }
+    }
+}

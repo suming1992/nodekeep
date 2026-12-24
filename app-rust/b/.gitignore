@@ -1,0 +1,4 @@
+/dist/
+/target/
+# Keep prose out of the Vue product's automatic Tailwind source scan.
+/README.md
