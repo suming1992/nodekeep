@@ -58,9 +58,12 @@ that parent registration.
   stores the imported values in its own preference record.
 - A service worker can install on HTTPS or trusted loopback. It uses the Rust
   application path as its scope and incorporates that scope in its cache
-  names. The build fingerprints the program and style paths. An update
-  activates after caching the matching HTML and every program asset. On
-  ordinary HTTP the app runs online with no service worker.
+  names. The release fingerprint covers the program, styles, manifest and all
+  nine icons. An update activates after caching the matching HTML and each
+  release asset. On ordinary HTTP the app runs online without a service worker.
+- The PWA manifest resolves its start URL and scope to the Rust directory. Its
+  effective app ID defaults to that start URL, so sibling Vue and prefixed Rust
+  deployments have their own identities.
 
 The chart publishes `data-chart-canvas`, `data-chart-timer`,
 `data-chart-observer` and `data-chart-listeners` on `<html>`. Each counter is

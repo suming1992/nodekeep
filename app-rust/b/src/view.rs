@@ -45,7 +45,7 @@ pub fn Shell(vue_path: String) -> impl IntoView {
     }
 }
 
-pub fn page(route: Route, prefs: &Preferences) -> impl IntoView + use<> {
+pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + use<> {
     let lang = prefs.language;
     let body = match route {
         Route::Proxies => view! { <ul id="groups"></ul> }.into_any(),
@@ -107,5 +107,8 @@ pub fn page(route: Route, prefs: &Preferences) -> impl IntoView + use<> {
             }.into_any()
         }
     };
-    view! { <h1>{route.title(lang)}</h1>{body} }
+    let brand = matches!(route, Route::Setup | Route::Settings).then(|| view! {
+        <img class="brand-icon" src=logo alt="" width="40" height="40" />
+    });
+    view! { <h1>{brand}{route.title(lang)}</h1>{body} }
 }

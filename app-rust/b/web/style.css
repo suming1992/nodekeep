@@ -39,6 +39,7 @@ input, select, button { border: 1px solid var(--border); border-radius: 0.3rem; 
 form, .settings { display: grid; gap: 0.65rem; align-items: start; max-width: 28rem; margin-bottom: 0.75rem; }
 label { display: grid; gap: 0.25rem; }
 h1 { margin-block: 0.8rem; font-size: 1.55rem; }
+.brand-icon { vertical-align: middle; margin-inline-end: 0.65rem; }
 main { background: var(--panel); border: 1px solid var(--border); padding: 0.75rem; }
 #feedback:empty { display: none; }
 [hidden] { display: none !important; }

@@ -124,7 +124,10 @@ impl App {
             }
         }
         let prefs = self.prefs.clone();
-        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs));
+        let release = self.document.document_element().and_then(|root| root.get_attribute("data-release"))
+            .ok_or("Missing release fingerprint")?;
+        let logo = format!("./assets/{release}/icons/icon.svg");
+        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo));
         if route == Route::Setup {
             self.setup_options(self.prefs.active_id.as_deref().unwrap_or_default())?;
             self.setup_fields()?;

@@ -31,28 +31,33 @@ def vue_return_path() -> str:
 def package(bindings: Path, output: Path) -> None:
     vue_path = vue_return_path()
     web = Path(__file__).resolve().parent / "web"
-    templates = sorted(web.iterdir())
-    generated = sorted(path for path in bindings.rglob("*") if path.is_file())
+    files = {
+        path.relative_to(base): path
+        for base in (bindings, web)
+        for path in base.rglob("*")
+        if path.is_file()
+    }
+    entrypoints = (Path("index.html"), Path("sw.js"))
     digest = hashlib.sha256()
     digest.update(b"vue-return-path\0" + vue_path.encode() + b"\0")
-    for source in templates + generated:
-        relative = source.relative_to(web if source in templates else bindings)
-        digest.update(str(relative).encode() + b"\0" + hashlib.sha256(source.read_bytes()).digest())
+    for name, source in sorted(files.items()):
+        digest.update(name.as_posix().encode() + b"\0" + hashlib.sha256(source.read_bytes()).digest())
     release = digest.hexdigest()[:20]
     assets = output / "assets" / release
     assets.mkdir(parents=True, exist_ok=True)
     immutable = []
-    for source in generated + [web / "boot.js", web / "style.css"]:
-        name = source.relative_to(web if source.parent == web else bindings)
+    for name, source in sorted(files.items()):
+        if name in entrypoints:
+            continue
         target = assets / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
         immutable.append("./" + target.relative_to(output).as_posix())
-    for name in ("index.html", "sw.js"):
-        text = (web / name).read_text().replace("@RELEASE@", release).replace("@ASSETS@", json.dumps(immutable))
-        if name == "index.html":
+    for name in entrypoints:
+        text = files[name].read_text().replace("@RELEASE@", release).replace("@ASSETS@", json.dumps(immutable))
+        if name.name == "index.html":
             text = text.replace("@VUE_PATH@", html.escape(vue_path, quote=True))
-        temp = output / (name + ".tmp")
+        temp = output / name.with_suffix(name.suffix + ".tmp")
         temp.write_text(text)
         temp.replace(output / name)
     print(f"{release} · {output}")
