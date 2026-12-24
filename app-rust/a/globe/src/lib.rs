@@ -176,7 +176,7 @@ impl State {
             self.canvas.set_height(height);
         }
         if let Some(gpu) = &mut self.gpu {
-            gpu.draw(width as i32, height as i32, view);
+            gpu.draw(width as i32, height as i32, view, &self.scene);
         }
         self.draw_labels(view);
         self.frames += 1;

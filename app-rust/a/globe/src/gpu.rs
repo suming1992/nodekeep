@@ -35,6 +35,7 @@ pub struct Gpu {
     uniforms: Uniforms,
     sun: [f32; 3],
     minute: f64,
+    plane_center: Option<f32>,
 }
 
 fn shader(gl: &Gl, kind: u32, source: &str) -> Result<WebGlShader, JsValue> {
@@ -92,8 +93,8 @@ impl Gpu {
             gl.uniform1i(location(sampler).as_ref(), unit as i32);
         }
         gl.enable(Gl::DEPTH_TEST);
-        let mut gpu = Self { gl, program, buffers: Vec::new(), textures: Vec::new(), uniforms, sun: [0.0; 3], minute: -1.0 };
-        for data in [geometry::surface(), routes(scene, false), routes(scene, true), geometry::markers(scene)] {
+        let mut gpu = Self { gl, program, buffers: Vec::new(), textures: Vec::new(), uniforms, sun: [0.0; 3], minute: -1.0, plane_center: None };
+        for data in [geometry::surface(), routes(scene, None), Vec::new(), geometry::markers(scene)] {
             let buffer = gpu.gl.create_buffer().ok_or("WebGL2 buffer allocation failed")?;
             gpu.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
             let typed = Float32Array::from(data.as_slice());
@@ -126,8 +127,17 @@ impl Gpu {
         Ok(())
     }
 
-    pub fn draw(&mut self, width: i32, height: i32, view: View) {
+    pub fn draw(&mut self, width: i32, height: i32, view: View, scene: &Scene) {
         let gl = &self.gl;
+        if view.flat && self.plane_center != Some(view.center[0]) {
+            let data = routes(scene, Some(view.center[0]));
+            let (buffer, size) = &mut self.buffers[2];
+            gl.bind_buffer(Gl::ARRAY_BUFFER, Some(buffer));
+            let typed = Float32Array::from(data.as_slice());
+            gl.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &typed, Gl::DYNAMIC_DRAW);
+            *size = (data.len() / 6) as i32;
+            self.plane_center = Some(view.center[0]);
+        }
         let uniforms = &self.uniforms;
         let minute = (Date::now() / 60_000.0).floor();
         if minute != self.minute {
