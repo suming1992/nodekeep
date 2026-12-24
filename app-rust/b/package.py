@@ -4,7 +4,6 @@ import hashlib
 import html
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -28,6 +27,12 @@ def vue_return_path() -> str:
     return path
 
 
+def write_entry(output: Path, name: str, contents: bytes) -> None:
+    temp = output / f"{name}.tmp"
+    temp.write_bytes(contents)
+    temp.replace(output / name)
+
+
 def package(bindings: Path, output: Path) -> None:
     vue_path = vue_return_path()
     web = Path(__file__).resolve().parent / "web"
@@ -38,28 +43,39 @@ def package(bindings: Path, output: Path) -> None:
         if path.is_file()
     }
     entrypoints = (Path("index.html"), Path("sw.js"))
+    required = set(entrypoints) | {Path(name) for name in (
+        "boot.js", "dashboard.js", "dashboard_bg.wasm", "style.css", "manifest.webmanifest",
+        "icons/icon.svg", "icons/favicon.svg", "icons/favicon-dark.svg", "icons/favicon.ico",
+        "icons/apple-touch-icon.png", "icons/pwa-192x192.png", "icons/pwa-512x512.png",
+        "icons/pwa-maskable-192x192.png", "icons/pwa-maskable-512x512.png",
+    )}
+    if missing := required - files.keys():
+        raise SystemExit("Missing Rust app files: " + ", ".join(sorted(map(str, missing))))
     digest = hashlib.sha256()
     digest.update(b"vue-return-path\0" + vue_path.encode() + b"\0")
-    for name, source in sorted(files.items()):
-        digest.update(name.as_posix().encode() + b"\0" + hashlib.sha256(source.read_bytes()).digest())
+    contents = {name: source.read_bytes() for name, source in sorted(files.items())}
+    file_hashes = {name: hashlib.sha256(data) for name, data in contents.items()}
+    for name, file_hash in file_hashes.items():
+        digest.update(name.as_posix().encode() + b"\0" + file_hash.digest())
     release = digest.hexdigest()[:20]
     assets = output / "assets" / release
     assets.mkdir(parents=True, exist_ok=True)
-    immutable = []
-    for name, source in sorted(files.items()):
+    checksums = {}
+    for name, data in contents.items():
         if name in entrypoints:
             continue
         target = assets / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-        immutable.append("./" + target.relative_to(output).as_posix())
-    for name in entrypoints:
-        text = files[name].read_text().replace("@RELEASE@", release).replace("@ASSETS@", json.dumps(immutable))
-        if name.name == "index.html":
-            text = text.replace("@VUE_PATH@", html.escape(vue_path, quote=True))
-        temp = output / name.with_suffix(name.suffix + ".tmp")
-        temp.write_text(text)
-        temp.replace(output / name)
+        target.write_bytes(data)
+        checksums["./" + target.relative_to(output).as_posix()] = file_hashes[name].hexdigest()
+
+    index = contents[Path("index.html")].decode().replace("@RELEASE@", release)
+    index = index.replace("@VUE_PATH@", html.escape(vue_path, quote=True)).encode()
+    checksums["./index.html"] = hashlib.sha256(index).hexdigest()
+    worker = contents[Path("sw.js")].decode().replace("@RELEASE@", release)
+    worker = worker.replace("@CHECKSUMS@", json.dumps(checksums, separators=(",", ":")))
+    write_entry(output, "index.html", index)
+    write_entry(output, "sw.js", worker.encode())
     print(f"{release} · {output}")
 
 

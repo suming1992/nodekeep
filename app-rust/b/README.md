@@ -65,9 +65,19 @@ that parent registration.
   storage keys. The first external release already validates on import.
 - A service worker can install on HTTPS or trusted loopback. It uses the Rust
   application path as its scope and incorporates that scope in its cache
-  names. The release fingerprint covers the program, styles, manifest and all
-  nine icons. An update activates after caching the matching HTML and each
-  release asset. On ordinary HTTP the app runs online without a service worker.
+  names. Packaging embeds SHA-256 checksums of the rendered HTML and every
+  release asset in the worker. The worker verifies the responses, caches the
+  assets, and writes the verified HTML last before activating. While an update
+  fails or is in progress, navigation keeps serving the installed HTML.
+  Reopening the app checks for updates again. Serve `sw.js` without a long
+  cache lifetime and publish it after the matching HTML and versioned assets.
+- The worker keeps verified releases and the legacy Rust cache so open tabs
+  can load the exact asset URLs in their original pages. Available storage
+  remains subject to browser quota and eviction. The old worker used before
+  `e47b3e2` and by `e47b3e2` needs to receive and activate the new script before
+  it can provide verified offline updates. On a first visit before any
+  install, the origin supplies the entry. On ordinary HTTP the app runs
+  online without a service worker.
 - The PWA manifest resolves its start URL and scope to the Rust directory. Its
   effective app ID defaults to that start URL, so sibling Vue and prefixed Rust
   deployments have their own identities.

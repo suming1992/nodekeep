@@ -23,7 +23,8 @@ try {
   const root = document.documentElement
   if (window.isSecureContext && 'serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
+      const registration = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
+      if (registration.active) void registration.update().catch(() => {})
       root.dataset.offline = 'registered'
     } catch {
       root.dataset.offline = 'registration-failed'
