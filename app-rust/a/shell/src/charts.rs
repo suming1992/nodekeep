@@ -1,5 +1,5 @@
 use crate::panel::{Panel, attribute, find};
-use js_sys::{Array, JsString, Object};
+use js_sys::{Array, Function, JsString, Object, Reflect, Intl::{SegmentData, Segmenter, SegmenterGranularity, SegmenterOptions}};
 use std::{cell::RefCell, collections::{HashMap, VecDeque}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d as Canvas, Document, Element, HtmlCanvasElement, PointerEvent, Window};
@@ -105,6 +105,8 @@ impl Chart {
 const COLORS: [&str; 4] = ["#6a6fc5", "#a8d4a0", "#fddb8a", "#f2a0a0"];
 const KINDS: [&str; 4] = ["Source IP address", "Rule match", "Proxy chain entry", "Proxy chain exit"];
 const FIXTURE: &str = include_str!("topology.tsv");
+const SANKEY_HEIGHT: f64 = 220.0;
+const SANKEY_RIGHT: f64 = 628.0;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Node<'a> { layer: usize, name: &'a str }
@@ -174,7 +176,56 @@ fn svg(document: &Document, parent: &Element, name: &str, props: &[(&str, String
     Ok(element)
 }
 
-fn sankey(document: &Document, host: &Element) -> Result<(), JsValue> {
+struct Label {
+    element: Element,
+    name: String,
+    width: f64,
+}
+
+fn segmenter() -> Option<Segmenter> {
+    let intl = Reflect::get(&js_sys::global(), &"Intl".into()).ok()?;
+    if !Reflect::get(&intl, &"Segmenter".into()).ok()?.is_function() { return None; }
+    let options = SegmenterOptions::new();
+    options.set_granularity(SegmenterGranularity::Grapheme);
+    Some(Segmenter::new(&Array::new(), options.as_ref()))
+}
+
+impl Label {
+    fn fit(&self, measure: &impl Fn(&str) -> Option<f64>, segmenter: Option<&Segmenter>, limit: usize) {
+        let name = self.name.as_str();
+        let fits = |text: &str| measure(text).is_some_and(|width| width <= self.width);
+        if name.len() <= limit && fits(name) {
+            self.element.set_text_content(Some(name));
+            return;
+        }
+        let mut ends = vec![0];
+        if name.is_ascii() {
+            ends.extend(1..=limit.min(name.len()));
+        } else if let Some(segmenter) = segmenter {
+            let segments = segmenter.segment(name);
+            if let Ok(Some(iter)) = js_sys::try_iter(segments.as_ref()) {
+                let mut end = 0;
+                for item in iter.take(limit) {
+                    let Some(piece) = item.ok().and_then(|value| value.unchecked_into::<SegmentData>().segment().as_string()) else { break; };
+                    end += piece.len();
+                    ends.push(end);
+                }
+            }
+        }
+        // Keep the whole name on hover even where the visible column needs less text.
+        for end in ends.into_iter().rev() {
+            let prefix = &name[..end];
+            let display = if end == name.len() { prefix.to_owned() } else { format!("{prefix}...") };
+            if fits(&display) {
+                self.element.set_text_content(Some(&display));
+                return;
+            }
+        }
+        self.element.set_text_content(None);
+    }
+}
+
+fn sankey(document: &Document, host: &Element) -> Result<Vec<Label>, JsValue> {
     let (nodes, edges) = topology(FIXTURE);
     let mut incoming = vec![0.0_f64; nodes.len()];
     let mut outgoing = incoming.clone();
@@ -189,13 +240,17 @@ fn sankey(document: &Document, host: &Element) -> Result<(), JsValue> {
         totals[node.layer] += weight;
         counts[node.layer] += 1;
     }
+    let largest_column = counts.into_iter().max().unwrap_or(0).max(1);
+    // Bound the common spacing budget so dense columns retain space for the weighted flows.
+    let gap = 13.0_f64.min(SANKEY_HEIGHT / (2.0 * f64::from(largest_column)));
     let mut y = [30.0; 4];
     let scale = totals.into_iter().zip(counts).filter(|&(weight, _)| weight > 0.0)
-        .map(|(weight, count)| (220.0 - f64::from(count) * 13.0) / weight).fold(f64::INFINITY, f64::min);
+        .map(|(weight, count)| (SANKEY_HEIGHT - f64::from(count) * gap) / weight)
+        .reduce(f64::min).unwrap_or_default();
     let geometry: Vec<_> = nodes.iter().zip(&weights).map(|(node, w)| {
         let column = node.layer;
         let position = (10.0 + column as f64 * 151.0, y[column], w * scale);
-        y[column] += position.2 + 13.0;
+        y[column] += position.2 + gap;
         position
     }).collect();
     let mut start = vec![0.0; nodes.len()];
@@ -220,6 +275,7 @@ fn sankey(document: &Document, host: &Element) -> Result<(), JsValue> {
         ])?;
         attribute(&edge_path, "fill", "none");
     }
+    let mut labels = Vec::with_capacity(nodes.len());
     for (id, (node, &(x, y, height))) in nodes.iter().zip(&geometry).enumerate() {
         let description = format!("{} · {}", node.name, KINDS[node.layer]);
         let group = svg(document, host, "g", &[
@@ -227,9 +283,11 @@ fn sankey(document: &Document, host: &Element) -> Result<(), JsValue> {
             ("data-description", description.clone()), ("aria-label", description),
         ])?;
         svg(document, &group, "rect", &[("x", x.to_string()), ("y", y.to_string()), ("width", "11".into()), ("height", height.to_string()), ("fill", COLORS[node.layer].into())])?;
-        svg(document, &group, "text", &[("x", (x + 15.0).to_string()), ("y", (y + height / 2.0 + 5.0).to_string())])?.set_text_content(Some(node.name));
+        let text_x = x + 15.0;
+        let element = svg(document, &group, "text", &[("x", text_x.to_string()), ("y", (y + height / 2.0 + 5.0).to_string())])?;
+        labels.push(Label { element, name: node.name.to_owned(), width: SANKEY_RIGHT - text_x });
     }
-    Ok(())
+    Ok(labels)
 }
 
 pub fn mount(window: &Window, document: &Document, host: &Element) -> Result<Panel, JsValue> {
@@ -262,7 +320,33 @@ pub fn mount(window: &Window, document: &Document, host: &Element) -> Result<Pan
     chart.borrow().draw();
 
     let diagram = find(host, "svg")?;
-    sankey(document, &diagram)?;
+    let labels = sankey(document, &diagram)?;
+    let mobile = window.match_media("(max-width: 768px)")?;
+    let fullscreen = false;
+    let segmenter = segmenter();
+    let ctx = chart.borrow().ctx.clone();
+    // Use the existing JS binding to keep the globe's shared web-sys features unchanged.
+    let measure = Reflect::get(ctx.as_ref(), &"measureText".into())?.dyn_into::<Function>()?;
+    let width = JsValue::from_str("width");
+    let right = JsValue::from_str("actualBoundingBoxRight");
+    let update_labels = move |small_screen| {
+        let limit = if fullscreen { 45 } else if small_screen { 20 } else { 30 };
+        let measure_text = |text: &str| {
+            let metrics = measure.call1(ctx.as_ref(), &text.into()).ok()?;
+            let width = Reflect::get(&metrics, &width).ok()?.as_f64()?;
+            let right = Reflect::get(&metrics, &right).ok().and_then(|value| value.as_f64());
+            Some(width.max(right.unwrap_or(width)))
+        };
+        ctx.save();
+        ctx.set_font("15px system-ui, sans-serif");
+        for label in &labels { label.fit(&measure_text, segmenter.as_ref(), limit); }
+        ctx.restore();
+    };
+    update_labels(mobile.as_ref().is_some_and(|query| query.matches()));
+    if let Some(query) = mobile {
+        let current = query.clone();
+        panel.on(&query, "change", move |_| update_labels(current.matches()))?;
+    }
     let output = find(host, "#sankey-reading")?;
     for event in ["pointerover", "pointerdown", "focusin"] {
         let output = output.clone();

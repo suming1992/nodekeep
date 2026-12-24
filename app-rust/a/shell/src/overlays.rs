@@ -45,13 +45,17 @@ impl Floating {
         let width = window.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(320.0);
         let height = window.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(480.0);
         let rect = self.anchor.get_bounding_client_rect();
+        let style = self.surface.style();
+        // A previous left offset can shrink the fixed element before it is measured.
+        let _ = style.set_property("left", "0px");
+        let _ = style.set_property("top", "0px");
         let surface = self.surface.get_bounding_client_rect();
         let x = rect.left().clamp(8.0, (width - surface.width() - 8.0).max(8.0));
         let below = rect.bottom() + 6.0;
         let y = if below + surface.height() + 8.0 <= height { below } else { rect.top() - surface.height() - 6.0 }
             .clamp(8.0, (height - surface.height() - 8.0).max(8.0));
-        let _ = self.surface.style().set_property("left", &format!("{x}px"));
-        let _ = self.surface.style().set_property("top", &format!("{y}px"));
+        let _ = style.set_property("left", &format!("{x}px"));
+        let _ = style.set_property("top", &format!("{y}px"));
     }
 }
 
