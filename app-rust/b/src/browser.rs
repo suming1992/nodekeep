@@ -1,7 +1,7 @@
 use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Import, Language, Preferences, Theme}, view::{self, Route}};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
-use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, Storage, Window};
+use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
 
 pub struct Listener {
     target: EventTarget,
@@ -98,7 +98,7 @@ impl App {
         let matched = Route::ALL.into_iter().find(|route| path.trim_end_matches('/').eq_ignore_ascii_case(route.path()));
         let route = match matched.unwrap_or(Route::Proxies) {
             Route::Setup => Route::Setup,
-            _ if self.prefs.endpoint.is_none() => Route::Setup,
+            _ if self.prefs.active_backend().is_none() => Route::Setup,
             route => route,
         };
         if matched != Some(route) {
@@ -125,6 +125,10 @@ impl App {
         }
         let prefs = self.prefs.clone();
         let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs));
+        if route == Route::Setup {
+            self.setup_options(self.prefs.active_id.as_deref().unwrap_or_default())?;
+            self.setup_fields()?;
+        }
         let chart = if route == Route::Overview {
             match Chart::mount(&self.window, &self.document, &self.root, self.session.clone(), self.prefs.language) {
                 Ok(chart) => Some(chart),
@@ -206,26 +210,97 @@ impl App {
         Ok(())
     }
 
-    fn submit(&mut self) -> Result<(), JsValue> {
-        let endpoint = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?;
-        let token = element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?;
-        let password = token.value();
-        token.set_value("");
-        if let Some(endpoint) = settings::endpoint(&endpoint.value())
-            && !password.chars().any(char::is_control)
-        {
-            self.prefs.endpoint = Some(endpoint.clone());
-            let ok = self.prefs.save(self.storage.as_ref()).is_ok();
-            self.session.borrow_mut().configure(endpoint, password);
-            self.login_navigation = true;
-            self.phase = None;
-            self.displayed = None;
-            self.feedback(if ok { "" } else { "Settings could not be saved" }, if ok { "" } else { "设置保存失败" });
-            self.refresh()?;
-        } else {
-            self.feedback("Enter a valid HTTP or HTTPS sing-box URL and token", "请检查 HTTP 或 HTTPS 的 sing-box 地址与令牌");
+    fn backend_selector(&self) -> Result<HtmlSelectElement, JsValue> {
+        Ok(element(&self.document, "backend-selector")?.dyn_into()?)
+    }
+
+    fn setup_options(&self, selection: &str) -> Result<(), JsValue> {
+        let selector = self.backend_selector()?;
+        selector.set_text_content(None);
+        let empty = self.document.create_element("option")?;
+        empty.set_attribute("value", "")?;
+        empty.set_text_content(Some(self.prefs.language.text("New backend", "新增后端")));
+        selector.append_child(&empty)?;
+        for backend in &self.prefs.backends {
+            let option = self.document.create_element("option")?;
+            option.set_attribute("value", &backend.id)?;
+            option.set_text_content(Some(backend.label.as_deref().unwrap_or(&backend.endpoint)));
+            selector.append_child(&option)?;
         }
+        selector.set_value(selection);
+        self.setup_buttons(selection)
+    }
+
+    fn setup_buttons(&self, selection: &str) -> Result<(), JsValue> {
+        let backend = self.prefs.backend(selection);
+        let saved = backend.is_some_and(|backend| !backend.password.is_empty());
+        element(&self.document, "clear-password")?.toggle_attribute_with_force("hidden", !saved)?;
+        element(&self.document, "delete-backend")?.toggle_attribute_with_force("hidden", backend.is_none())?;
+        let placeholder = if saved { self.prefs.language.text("Blank keeps the saved token", "留空保留已保存的令牌") } else { "" };
+        element(&self.document, "token")?.set_attribute("placeholder", placeholder)?;
         Ok(())
+    }
+
+    fn setup_fields(&self) -> Result<(), JsValue> {
+        let selection = self.backend_selector()?.value();
+        let backend = self.prefs.backend(&selection);
+        let endpoint = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?;
+        endpoint.set_value(backend.map_or("", |backend| backend.endpoint.as_str()));
+        element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?.set_value("");
+        self.setup_buttons(&selection)
+    }
+
+    fn change_connection(&mut self, backend: Option<settings::Backend>) {
+        let mut session = self.session.borrow_mut();
+        if let Some(backend) = backend { session.configure(backend); }
+        else { session.forget(); }
+        self.phase = None;
+        self.displayed = None;
+        self.login_navigation = false;
+    }
+
+    fn adopt_preferences(&mut self, next: Preferences) {
+        if self.prefs.active_backend() != next.active_backend() {
+            self.change_connection(next.active_backend().cloned());
+        }
+        self.prefs = next;
+    }
+
+    fn submit(&mut self) -> Result<(), JsValue> {
+        let selected = self.backend_selector()?.value();
+        let address = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?.value();
+        let password = element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?.value();
+        let Some(address) = settings::endpoint(&address).filter(|_| settings::valid_password(&password)) else {
+            self.feedback("Enter a valid HTTP or HTTPS sing-box URL and token", "请检查 HTTP 或 HTTPS 的 sing-box 地址与令牌");
+            return Ok(());
+        };
+        let mut next = Preferences::load(&self.window, self.storage.as_ref());
+        let id = if selected.is_empty() {
+            next.add_backend(address, password)
+        } else {
+            let Some(backend) = next.backends.iter_mut().find(|item| item.id == selected) else {
+                self.adopt_preferences(next);
+                self.navigate(true)?;
+                self.feedback("Backend no longer exists", "该后端已删除");
+                return Ok(());
+            };
+            // A blank field may reuse a saved token only for the original address.
+            if !password.is_empty() || backend.endpoint != address { backend.password = password; }
+            backend.endpoint = address;
+            selected
+        };
+        next.active_id = Some(id.clone());
+        if next.save(self.storage.as_ref()).is_err() {
+            self.feedback("Settings could not be saved", "设置保存失败");
+            return Ok(());
+        }
+        self.change_connection(next.active_backend().cloned());
+        self.prefs = next;
+        self.login_navigation = true;
+        // Keep an entered token in the masked field while the attempt can still fail.
+        self.setup_options(&id)?;
+        self.feedback("", "");
+        self.refresh()
     }
 
     fn feedback(&self, english: &'static str, chinese: &'static str) {
@@ -242,12 +317,14 @@ impl App {
                 } else { self.window.location().set_hash("/setup")?; }
             }
             "import" => {
-                match self.storage.as_ref().ok_or(()).and_then(|s| self.prefs.import(s)) {
+                let mut next = Preferences::load(&self.window, self.storage.as_ref());
+                match self.storage.as_ref().ok_or(()).and_then(|s| next.import(s)) {
                     Ok(Import::Applied { skipped }) => {
+                        self.adopt_preferences(next);
                         self.apply_preferences();
                         self.phase = None;
                         self.navigate(true)?;
-                        if skipped == 0 { self.feedback("Settings imported. Enter the token to connect.", "已导入设置。请输入令牌后连接。"); }
+                        if skipped == 0 { self.feedback("Settings imported", "已导入设置"); }
                         else { self.feedback("Imported supported settings. Invalid values were skipped.", "已导入支持的设置，跳过无效值。"); }
                     }
                     Ok(Import::NoSupportedValues { skipped }) if skipped > 0 => self.feedback("No supported values. Some stored values were invalid.", "没有可导入的值，部分旧设置无效。"),
@@ -256,24 +333,55 @@ impl App {
                     Err(()) => self.feedback("Settings could not be imported", "设置导入失败"),
                 }
             }
+            "clear-password" | "delete-backend" => {
+                let id = self.backend_selector()?.value();
+                let mut next = Preferences::load(&self.window, self.storage.as_ref());
+                if let Some(backend) = next.backends.iter_mut().find(|item| item.id == id) {
+                    if action == "clear-password" { backend.password = String::new(); }
+                    else { next.remove_backend(&id); }
+                    if next.save(self.storage.as_ref()).is_err() {
+                        self.feedback("Settings could not be saved", "设置保存失败");
+                        return Ok(());
+                    }
+                    self.adopt_preferences(next);
+                    let selection = if self.prefs.backend(&id).is_some() { &id }
+                        else { self.prefs.active_id.as_deref().unwrap_or_default() };
+                    self.setup_options(selection)?;
+                    self.setup_fields()?;
+                    self.refresh()?;
+                    if action == "clear-password" { self.feedback("Saved token cleared", "已清空保存的令牌"); }
+                    else { self.feedback("Backend deleted", "已删除后端"); }
+                }
+            }
             _ => {}
         }
         Ok(())
     }
 
     fn settings_changed(&mut self, select: &HtmlSelectElement) -> Result<(), JsValue> {
+        let mut next = Preferences::load(&self.window, self.storage.as_ref());
         match select.id().as_str() {
-            "language" => self.prefs.language = if select.value() == "zh-CN" { Language::Chinese } else { Language::English },
-            "theme" => if let Some(theme) = Theme::parse(&select.value()) { self.prefs.theme = theme; },
+            "backend-selector" => return self.setup_fields(),
+            "language" => next.language = if select.value() == "zh-CN" { Language::Chinese } else { Language::English },
+            "theme" => if let Some(theme) = Theme::parse(&select.value()) { next.theme = theme; },
             _ => return Ok(()),
         }
-        let saved = self.prefs.save(self.storage.as_ref()).is_ok();
+        let saved = next.save(self.storage.as_ref()).is_ok();
+        if saved { self.adopt_preferences(next); }
         self.apply_preferences();
         self.phase = None;
         self.navigate(true)?;
         if saved { self.feedback("Settings saved", "设置已保存"); }
         else { self.feedback("Settings could not be saved", "设置保存失败"); }
         Ok(())
+    }
+
+    fn reload_preferences(&mut self) -> Result<(), JsValue> {
+        let next = Preferences::load(&self.window, self.storage.as_ref());
+        self.adopt_preferences(next);
+        self.apply_preferences();
+        self.phase = None;
+        self.navigate(true)
     }
 
     fn tick(&mut self) -> Result<(), JsValue> {
@@ -331,14 +439,37 @@ pub fn start() -> Result<(), JsValue> {
         if let Some(app) = weak.upgrade() { guarded(&app, App::submit); }
     })?;
     let weak = Rc::downgrade(&app);
+    let storage = Listener::new(&window, "storage", move |event| {
+        let event: StorageEvent = event.unchecked_into();
+        if event.key().is_none_or(|key| key == settings::KEY) && let Some(app) = weak.upgrade() {
+            guarded(&app, App::reload_preferences);
+        }
+    })?;
+    let weak = Rc::downgrade(&app);
+    let hide = Listener::new(&window, "pagehide", move |_| {
+        if let Some(app) = weak.upgrade() { app.borrow_mut().change_connection(None); }
+    })?;
+    let weak = Rc::downgrade(&app);
+    let show = Listener::new(&window, "pageshow", move |event| {
+        if event.unchecked_into::<PageTransitionEvent>().persisted() && let Some(app) = weak.upgrade() {
+            guarded(&app, |app| {
+                app.reload_preferences()?;
+                app.change_connection(app.prefs.active_backend().cloned());
+                app.refresh()
+            });
+        }
+    })?;
+    let weak = Rc::downgrade(&app);
     let tick = Closure::<dyn FnMut()>::new(move || {
         if let Some(app) = weak.upgrade() { guarded(&app, App::tick); }
     });
     let timer = window.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 250)?;
     {
         let mut app = app.borrow_mut();
-        app.listeners.extend([hash, click, change, submit]);
+        app.listeners.extend([hash, click, change, submit, storage, hide, show]);
         app.timer = Some((timer, tick));
+        let backend = app.prefs.active_backend().cloned();
+        app.change_connection(backend);
         app.apply_preferences();
         app.navigate(true)?;
     }

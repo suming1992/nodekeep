@@ -1,4 +1,4 @@
-use crate::{browser::Listener, logs::Logs, transport::{self, Connection}, wire};
+use crate::{browser::Listener, logs::Logs, settings::Backend, transport::{self, Connection}, wire};
 use js_sys::{ArrayBuffer, Date};
 use prost::Message;
 use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
@@ -24,7 +24,6 @@ pub struct Data {
     pub samples: VecDeque<Traffic>,
     pub traffic_available: bool,
     pub revisions: [u64; 4],
-    pub source_redaction: String,
 }
 
 fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T, JsValue> {
@@ -32,15 +31,14 @@ fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T, JsValue> {
 }
 
 impl Data {
-    fn accept(&mut self, stream: Stream, bytes: &[u8]) -> Result<(), JsValue> {
+    fn accept(&mut self, stream: Stream, bytes: &[u8], password: &str) -> Result<(), JsValue> {
         match stream {
             Stream::Logs => {
                 let batch: wire::Log = decode(bytes)?;
                 if batch.reset { self.logs.retained.clear(); }
                 let clock = Date::new_0().to_iso_string().as_string().unwrap_or_default();
                 self.logs.accept(batch, 6, clock.get(11..19).unwrap_or(""), |line| {
-                    if self.source_redaction.is_empty() { line }
-                    else { line.replace(&self.source_redaction, "[redacted]") }
+                    if password.is_empty() { line } else { line.replace(password, "[redacted]") }
                 });
                 self.logs.publish(|_| {});
             }
@@ -103,8 +101,6 @@ struct Active {
     bad: bool,
 }
 
-struct Profile { endpoint: String, password: String }
-
 struct Probe {
     controller: AbortController,
     done: Option<Result<(), String>>,
@@ -115,7 +111,7 @@ pub struct Session {
     pub data: Data,
     pub attempts: u32,
     pub wanted: bool,
-    profile: Option<Profile>,
+    profile: Option<Backend>,
     streams: Vec<Active>,
     closing: Vec<WebSocket>,
     probe: Option<Probe>,
@@ -136,14 +132,20 @@ impl Default for Session {
 }
 
 impl Session {
-    pub fn configure(&mut self, endpoint: String, password: String) {
+    pub fn configure(&mut self, backend: Backend) {
         self.stop();
-        if self.profile.as_ref().is_none_or(|old| old.endpoint != endpoint || old.password != password) {
-            self.data = Data { source_redaction: password.clone(), ..Data::default() };
+        if self.profile.as_ref() != Some(&backend) {
+            self.data = Data::default();
         }
-        self.profile = Some(Profile { endpoint, password });
+        self.profile = Some(backend);
         self.wanted = true;
         self.phase = Phase::Connecting;
+    }
+
+    pub fn forget(&mut self) {
+        self.stop();
+        self.profile = None;
+        self.data = Data::default();
     }
 
     fn close_streams(&mut self) {
@@ -205,7 +207,7 @@ impl Session {
                     state.opened_at = now;
                     for kind in Stream::ALL {
                         let profile = state.profile.as_ref().expect("active profile");
-                        match open_stream(handle, profile, kind) {
+                        match open_stream(handle, profile, kind, state.generation) {
                             Ok(socket) => state.streams.push(socket),
                             Err(_) => { state.retry(now); break; }
                         }
@@ -242,7 +244,7 @@ impl Session {
     }
 }
 
-fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Profile, stream: Stream) -> Result<Active, JsValue> {
+fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream, generation: u64) -> Result<Active, JsValue> {
     let rest = profile.endpoint.strip_prefix("http").ok_or("Invalid backend URL")?;
     let url = format!("ws{rest}{}/{}", wire::SERVICE, stream.method());
     let socket = WebSocket::new_with_str(&url, "grpc-websockets")?;
@@ -252,6 +254,7 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Profile, stream: Stream)
         let open = Listener::new(&socket, "open", move |_| {
             if let Some(session) = weak.upgrade() {
                 let mut session = session.borrow_mut();
+                if session.generation != generation { return; }
                 let Session { streams, profile, .. } = &mut *session;
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream)
                     && let Some(profile) = profile
@@ -264,12 +267,14 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Profile, stream: Stream)
         let message = Listener::new(&socket, "message", move |event| {
             if let Some(session) = weak.upgrade() {
                 let mut session = session.borrow_mut();
-                let Session { data, streams, .. } = &mut *session;
+                if session.generation != generation { return; }
+                let Session { data, streams, profile, .. } = &mut *session;
+                let Some(profile) = profile else { return; };
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
                     active.bad |= match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
-                            data.accept(stream, payload)?;
+                            data.accept(stream, payload, &profile.password)?;
                             active.seen = true;
                             Ok(())
                         }).is_err(),

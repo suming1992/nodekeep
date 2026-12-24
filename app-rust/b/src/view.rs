@@ -88,16 +88,20 @@ pub fn page(route: Route, prefs: &Preferences) -> impl IntoView + use<> {
             }.into_any()
         }
         Route::Setup => {
-            let endpoint = prefs.endpoint.clone().unwrap_or_default();
             view! {
                 <form id="backend-form" autocomplete="off">
+                    <label>{lang.text("Backend", "后端")}
+                        <select id="backend-selector"></select>
+                    </label>
                     <label>{lang.text("sing-box URL", "sing-box 地址")}
-                        <input id="endpoint" type="url" required prop:value=endpoint placeholder="http://127.0.0.1:9090" />
+                        <input id="endpoint" type="url" required placeholder="http://127.0.0.1:9090" />
                     </label>
                     <label>{lang.text("Token", "令牌")}
-                        <input id="token" type="password" autocomplete="off" />
+                        <input id="token" type="password" autocomplete="new-password" />
                     </label>
-                    <button type="submit">{lang.text("Connect", "连接")}</button>
+                    <button type="submit">{lang.text("Save and connect", "保存并连接")}</button>
+                    <button id="clear-password" type="button" data-action="clear-password" hidden>{lang.text("Clear saved token", "清空已保存的令牌")}</button>
+                    <button id="delete-backend" type="button" data-action="delete-backend" hidden>{lang.text("Delete backend", "删除后端")}</button>
                 </form>
                 <button type="button" data-action="import">{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
             }.into_any()

@@ -27,13 +27,18 @@ Vue build at the parent of `/rust/`. Both can use the same origin.
 - The shell accepts a sing-box HTTP(S) URL and an optional token. It opens one
   socket each for groups, status, connections and logs. Failed authentication
   requests new credentials. Network interruptions retry with a backoff.
-- The browser stores the endpoint, language, theme and import marker under
-  `nodekeep-rust-b/preferences-v1`. Tokens live in memory until the document is
-  reloaded. Connect explicitly after a reload or after importing a profile.
-- Explicit import reads the supported language, theme and active sing-box
-  endpoint from beta.14 or its supported inherited keys. The import skips
-  malformed or unsupported values, keeps existing connection settings, and
-  writes the Rust preference record once after a successful import.
+- The browser stores the backend records, selected backend, language, theme
+  and import markers under `nodekeep-rust-b/preferences-v1`. Each token stays
+  with its backend record. On reload or a new tab, the selected record connects
+  automatically. An authentication failure leaves the connection stopped.
+- The connection form keeps a saved token when the address is unchanged and
+  the masked field is empty. Use **Clear saved token** to remove it. Deleting a
+  backend removes its stored record. If it was selected, the first remaining
+  record becomes active.
+- Explicit import reads the supported language, theme and sing-box profiles
+  from beta.14 or its supported inherited keys. It pairs each token with its
+  own record, skips malformed values and keeps existing Rust profiles. B
+  stores the imported values in its own preference record.
 - A service worker can install on HTTPS or trusted loopback. It uses the Rust
   application path as its scope and incorporates that scope in its cache
   names. The build fingerprints the program and style paths. An update

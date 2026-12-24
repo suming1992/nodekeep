@@ -22,8 +22,8 @@ web-sys = { version = "=0.3.107", features = [
     "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget",
     "Headers", "History", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement",
     "HtmlSelectElement", "Location", "MediaQueryList", "MessageEvent", "Navigator",
-    "NodeList", "PointerEvent", "Request", "RequestInit", "RequestRedirect", "ResizeObserver",
-    "Response", "Storage", "Url", "WebSocket", "Window",
+    "NodeList", "PageTransitionEvent", "PointerEvent", "Request", "RequestInit", "RequestRedirect", "ResizeObserver",
+    "Response", "Storage", "StorageEvent", "Url", "WebSocket", "Window",
 ] }
 
 [profile.release]
