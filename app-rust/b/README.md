@@ -48,6 +48,8 @@ that parent registration.
   and import markers under `nodekeep-rust-b/preferences-v1`. Each token stays
   with its backend record. On reload or a new tab, the selected record connects
   automatically. An authentication failure leaves the connection stopped.
+  A saved address that fails validation remains available in the connection
+  form for repair and stays disconnected.
 - The connection form keeps a saved token when the address is unchanged and
   the masked field is empty. Use **Clear saved token** to remove it. Deleting a
   backend removes its stored record. If it was selected, the first remaining
@@ -56,6 +58,11 @@ that parent registration.
   from beta.14 or its supported inherited keys. It pairs each token with its
   own record, skips malformed values and keeps existing Rust profiles. B
   stores the imported values in its own preference record.
+- Development and acceptance profiles that imported old settings with a local
+  build at `e47b3e2` or earlier should clear only
+  `nodekeep-rust-b/preferences-v1` and import again. Those builds could save an
+  ambiguous address in a form identical to a valid address. Keep the Vue
+  storage keys. The first external release already validates on import.
 - A service worker can install on HTTPS or trusted loopback. It uses the Rust
   application path as its scope and incorporates that scope in its cache
   names. The release fingerprint covers the program, styles, manifest and all

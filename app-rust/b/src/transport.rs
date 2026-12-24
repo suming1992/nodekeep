@@ -3,7 +3,7 @@ use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, Request, RequestInit, Response, WebSocket, Window};
 
-use crate::wire::{self, Frame};
+use crate::{settings, wire::{self, Frame}};
 
 pub struct Connection {
     pub socket: WebSocket,
@@ -80,6 +80,7 @@ async fn probe_inner(
     password: &str,
     controller: &AbortController,
 ) -> Result<(), String> {
+    let endpoint = settings::endpoint(endpoint).ok_or("Invalid backend URL")?;
     let url = format!("{endpoint}{}/GetVersion", wire::SERVICE);
     let body = Uint8Array::from(&wire::EMPTY_REQUEST[..]);
     let init = RequestInit::new();

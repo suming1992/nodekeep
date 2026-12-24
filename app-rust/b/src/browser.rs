@@ -250,6 +250,11 @@ impl App {
         let endpoint = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?;
         endpoint.set_value(backend.map_or("", |backend| backend.endpoint.as_str()));
         element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?.set_value("");
+        if backend.is_some_and(|backend| settings::endpoint(&backend.endpoint).is_none()) {
+            self.feedback("The saved backend address is invalid. Edit it before connecting.", "已保存的后端地址无效，请修改后再连接。");
+        } else {
+            self.feedback("", "");
+        }
         self.setup_buttons(&selection)
     }
 

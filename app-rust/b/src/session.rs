@@ -1,4 +1,4 @@
-use crate::{browser::Listener, logs::Logs, settings::Backend, transport::{self, Connection}, wire};
+use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport::{self, Connection}, wire};
 use js_sys::{ArrayBuffer, Date};
 use prost::Message;
 use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
@@ -132,7 +132,9 @@ impl Default for Session {
 }
 
 impl Session {
-    pub fn configure(&mut self, backend: Backend) {
+    pub fn configure(&mut self, mut backend: Backend) {
+        let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
+        backend.endpoint = endpoint;
         self.stop();
         if self.profile.as_ref() != Some(&backend) {
             self.data = Data::default();
@@ -245,7 +247,8 @@ impl Session {
 }
 
 fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream, generation: u64) -> Result<Active, JsValue> {
-    let rest = profile.endpoint.strip_prefix("http").ok_or("Invalid backend URL")?;
+    let address = settings::endpoint(&profile.endpoint).ok_or("Invalid backend URL")?;
+    let rest = address.strip_prefix("http").ok_or("Invalid backend URL")?;
     let url = format!("ws{rest}{}/{}", wire::SERVICE, stream.method());
     let socket = WebSocket::new_with_str(&url, "grpc-websockets")?;
     socket.set_binary_type(BinaryType::Arraybuffer);
