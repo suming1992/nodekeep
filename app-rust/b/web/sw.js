@@ -4,19 +4,23 @@ const scopeURL = new URL(scope)
 const prefix = `nodekeep-rust-b:${encodeURIComponent(scope)}:`
 const verifiedPrefix = `${prefix}verified:`
 const name = verifiedPrefix + release
+const cacheLimit = 3
 const index = new URL('./index.html', scope).href
 const assetsPath = new URL('./assets/', scope).pathname
+const rollover = new URL('./.offline-rollover', scope).href
 const checksums = @CHECKSUMS@
 const essentialTypes = {
   html: ['text/html'],
-  wasm: ['application/wasm'],
   js: ['text/javascript', 'application/javascript', 'application/x-javascript'],
   css: ['text/css'],
 }
 
-async function checkFile(path, expected) {
-  const url = new URL(path, scope).href
-  const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
+async function releaseCaches() {
+  return (await caches.keys()).filter(key =>
+    key.startsWith(prefix) && /^(?:verified:)?[0-9a-f]{20}$/.test(key.slice(prefix.length)))
+}
+
+async function verify(path, response, expected) {
   const types = essentialTypes[path.split('.').pop()]
   const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
   if (response.status !== 200 || (types && !types.includes(mime))) {
@@ -25,33 +29,59 @@ async function checkFile(path, expected) {
   const digest = await crypto.subtle.digest('SHA-256', await response.clone().arrayBuffer())
   const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
   if (hash !== expected) throw new Error(`NodeKeep release did not verify ${path}`)
-  return [url, response]
 }
 
-self.addEventListener('install', event => {
-  event.waitUntil((async () => {
-    // Validate every response before touching Cache Storage. The verified
-    // index is written last and makes the release available as a unit.
-    const files = new Map(await Promise.all(Object.entries(checksums).map(([path, hash]) => checkFile(path, hash))))
-    if (!(await caches.match(index, { cacheName: name }))) {
-      const cache = await caches.open(name)
-      try {
-        for (const [url, response] of files) {
-          if (url !== index) await cache.put(url, response)
-        }
-        await cache.put(index, files.get(index))
-      } catch (error) {
-        await caches.delete(name)
-        throw error
-      }
-    }
-    await self.skipWaiting()
-  })())
-})
+async function install() {
+  if (self.registration.waiting || self.registration.active?.state === 'activating') {
+    throw new Error('NodeKeep is waiting for an earlier update')
+  }
+  const existing = await releaseCaches()
+  if (existing.includes(prefix + release)) throw new Error('NodeKeep release collides with a legacy cache')
+  const others = existing.filter(key => key !== name)
+  const pending = await Promise.all(others.filter(key => key.startsWith(verifiedPrefix)).map(cacheName =>
+    caches.match(rollover, { cacheName })))
+  if (pending.some(Boolean)) throw new Error('NodeKeep is waiting for an earlier cache rollover')
 
+  // Check every network response and any existing entries before making changes.
+  // A rollback may reuse identical entries, but cannot overwrite a live release.
+  const files = new Map(await Promise.all(Object.entries(checksums).map(async ([path, hash]) => {
+    const url = new URL(path, scope).href
+    const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
+    await verify(path, response, hash)
+    const cached = await caches.match(url, { cacheName: name })
+    if (cached) await verify(path, cached, hash)
+    return [url, cached ? null : response]
+  })))
+
+  const waitForClients = others.length >= cacheLimit || await caches.match(rollover, { cacheName: name })
+  const cache = await caches.open(name)
+  try {
+    if (waitForClients) await cache.put(rollover, new Response())
+    for (const [url, response] of files) {
+      if (url !== index && response) await cache.put(url, response)
+    }
+    const entry = files.get(index)
+    if (entry) await cache.put(index, entry)
+  } catch (error) {
+    if (!existing.includes(name)) await caches.delete(name)
+    throw error
+  }
+  if (!waitForClients) await self.skipWaiting()
+}
+
+self.addEventListener('install', event => event.waitUntil(install()))
 self.addEventListener('activate', event => {
-  // Claimed tabs may still request the immutable assets of earlier releases.
-  event.waitUntil(self.clients.claim())
+  event.waitUntil((async () => {
+    if (await caches.match(rollover, { cacheName: name })) {
+      // With no skipWaiting, the browser waits for the outgoing worker's clients.
+      // Leave uncontrolled documents alone, including old pages opened via bypass.
+      await Promise.all((await releaseCaches()).filter(key => key !== name).map(key => caches.delete(key)))
+      await (await caches.open(name)).delete(rollover)
+    } else {
+      // Claimed tabs may still request the immutable assets of earlier releases.
+      await self.clients.claim()
+    }
+  })())
 })
 
 async function installedPage() {

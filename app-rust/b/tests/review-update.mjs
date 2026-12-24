@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { checkWindow, evaluate, launch, serve, serveFile, sleep } from './browser-fixture.mjs'
+import {
+  cacheSnapshot, checkWindow, digestAssets, evaluate, launch, matchesAssets as matches,
+  readRelease, serve, serveFile, sleep,
+} from './browser-fixture.mjs'
 
 const [activeDir, candidateDir, vueDir, matrix = 'all'] = process.argv.slice(2)
 const preProtection = process.env.NODEKEEP_LEGACY_TRANSITION === '1'
@@ -10,9 +12,8 @@ const prefix = process.env.NODEKEEP_TEST_PREFIX ?? ''
 const fileFaults = ['missing-file', 'html-wasm', 'wrong-wasm-bytes', 'truncated-wasm']
 const faults = [...fileFaults, 'index-503', 'index-404', 'wrong-index-version', 'wrong-index-bytes']
 const selected = matrix === 'all' ? faults : matrix.split(',')
-for (const fault of selected) assert(faults.includes(fault), `Unknown fault ${fault}`)
-const [current, next] = await Promise.all([activeDir, candidateDir].map(async dir =>
-  /data-release="([a-f0-9]{20})"/.exec(await readFile(join(dir, 'index.html'), 'utf8'))[1]))
+for (const fault of selected) assert(faults.includes(fault) || fault === 'wrong-octet-wasm', `Unknown fault ${fault}`)
+const [current, next] = await Promise.all([activeDir, candidateDir].map(readRelease))
 assert.notEqual(current, next)
 const oldAssets = await digestAssets(activeDir, current)
 const newAssets = await digestAssets(candidateDir, next)
@@ -21,47 +22,9 @@ const inert = (status, tag = '') => `<!doctype html><html ${tag}><title>Local fa
 const results = []
 let browser
 
-async function digestAssets(dir, release) {
-  const base = `assets/${release}`
-  return Object.fromEntries(await Promise.all((await readdir(join(dir, base), { recursive: true, withFileTypes: true }))
-    .filter(entry => entry.isFile()).map(async entry => {
-      const path = join(entry.parentPath, entry.name)
-      return [path.slice(dir.length + 1), createHash('sha256').update(await readFile(path)).digest('hex')]
-    })))
-}
-
 const started = `(document.querySelector('#app[data-running]:not([hidden])') !== null)`
 const vueStarted = `!![...document.scripts].find(s=>s.src.endsWith(${JSON.stringify('/' + vueEntry)})) && (document.querySelector('#app')?.textContent.trim().length ?? 0) > 20`
-
-async function snapshot(page) {
-  return evaluate(page, async () => {
-    const rows = []
-    for (const key of (await caches.keys()).sort()) {
-      if (!(key.startsWith('nodekeep-beta-') || key === 'unrelated-review-sentinel')) continue
-      const cache = await caches.open(key)
-      const requests = (await cache.keys()).sort((a, b) => a.url.localeCompare(b.url))
-      const entries = await Promise.all(requests.map(async request => {
-        const response = await cache.match(request)
-        const hash = await crypto.subtle.digest('SHA-256', await response.arrayBuffer())
-        return [request.url, response.status, Array.from(new Uint8Array(hash))]
-      }))
-      rows.push([key, entries])
-    }
-    return rows
-  })
-}
-
-const matches = (page, files) => evaluate(page, async expected => {
-  const rows = await Promise.all(Object.entries(expected).map(async ([path, hash]) => {
-    try {
-      const response = await fetch(new URL(path, location.href))
-      if (!response.ok) return false
-      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()))
-      return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('') === hash
-    } catch { return false }
-  }))
-  return rows.every(Boolean)
-}, files)
+const snapshot = page => cacheSnapshot(page, ['nodekeep-beta-'], ['unrelated-review-sentinel'])
 
 function check(name, condition, result) {
   result.checks[name] = Boolean(condition)
@@ -93,6 +56,7 @@ async function requestUpdate(page, url) {
 }
 
 for (const fault of selected) {
+  const assetFault = fileFaults.includes(fault) || fault === 'wrong-octet-wasm'
   const result = { fault, current, next, prefix, preProtection, checks: {} }
   results.push(result)
   let deploying = false
@@ -105,12 +69,13 @@ for (const fault of selected) {
     if (!path.startsWith('/rust/')) return res.writeHead(404).end(inert(404))
     const file = path.slice(6)
     if (deploying && broken) {
-      if (file.endsWith('/dashboard_bg.wasm') && fileFaults.includes(fault)) {
+      if (file.endsWith('/dashboard_bg.wasm') && assetFault) {
         requests++
         const status = fault === 'missing-file' ? 404 : 200
-        if (fault === 'wrong-wasm-bytes') {
-          // A valid, different WASM module, served with the expected media type.
-          return res.writeHead(200, { 'content-type': 'application/wasm', 'cache-control': 'no-store' })
+        if (fault === 'wrong-wasm-bytes' || fault === 'wrong-octet-wasm') {
+          const type = fault === 'wrong-wasm-bytes' ? 'application/wasm' : 'application/octet-stream'
+          // A valid, different WASM module.
+          return res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' })
             .end(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))
         }
         if (fault === 'truncated-wasm') {
@@ -121,7 +86,7 @@ for (const fault of selected) {
         }
         return res.writeHead(status, { 'content-type': 'text/html', 'cache-control': 'no-store' }).end(inert(status))
       }
-      if ((!file || file === 'index.html') && !fileFaults.includes(fault)) {
+      if ((!file || file === 'index.html') && !assetFault) {
         requests++
         const status = fault === 'index-503' ? 503 : fault === 'index-404' ? 404 : 200
         const tag = fault === 'wrong-index-version' ? `data-release="${current}"` : `data-release="${next}"`
@@ -151,6 +116,13 @@ for (const fault of selected) {
     assert(initialPass, 'initial Rust app installed')
     await oldTab.waitFor('navigator.serviceWorker.controller?.state === "activated"')
     check('initial old assets', await matches(oldTab, oldAssets), result)
+    const rustPrefix = `nodekeep-rust-b:${encodeURIComponent(rust)}:`
+    const initialRust = await cacheSnapshot(oldTab, [rustPrefix])
+    const workerErrors = []
+    oldTab.on((method, event) => {
+      if (method === 'ServiceWorker.workerErrorReported') workerErrors.push(event.errorMessage.errorMessage)
+    })
+    await oldTab.call('ServiceWorker.enable')
 
     deploying = true
     const switchedDuringFault = await requestUpdate(oldTab, rust)
@@ -161,6 +133,15 @@ for (const fault of selected) {
     else check('old release opens while broken server is online', online.pass, result)
     check('candidate did not activate or retain a cache', !switchedDuringFault && await evaluate(oldTab, async release =>
       (await caches.keys()).every(key => !key.endsWith(release)), next), result)
+    result.workerErrors = [...workerErrors]
+    if (!preProtection) {
+      check('installed cache retains its original bytes and status',
+        JSON.stringify(await cacheSnapshot(oldTab, [rustPrefix])) === JSON.stringify(initialRust), result)
+      if (['html-wasm', 'wrong-wasm-bytes', 'wrong-octet-wasm'].includes(fault)) {
+        check('browser worker rejected WASM by digest',
+          workerErrors.some(message => message.includes(`did not verify ./assets/${next}/dashboard_bg.wasm`)), result)
+      }
+    }
     await online.page.close()
 
     await host.close()
@@ -187,10 +168,11 @@ for (const fault of selected) {
     } finally { await freshOriginHost.close() }
     broken = false
     host = await serve(handler, port)
-    result.repairTrigger = 'normal navigation'
+    result.repairNavigations = []
     let repaired
     for (let attempt = 0; attempt < 3; attempt++) {
       repaired = await openRust(`${rust}?repaired=${attempt}`, next)
+      result.repairNavigations.push(repaired.observed)
       if (repaired.pass || attempt === 2) break
       await repaired.page.close()
       await sleep(400)

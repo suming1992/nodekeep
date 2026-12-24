@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,9 +14,9 @@ export function checkWindow() {
 
 export const evaluate = (page, fn, ...args) => page.evaluate(`(${fn})(...${JSON.stringify(args)})`)
 
-export async function launch(name) {
+export async function launch(name, savedProfile) {
   checkWindow()
-  const profile = await mkdtemp(join(process.env.NODEKEEP_EVIDENCE, `profile-${name}-`))
+  const profile = savedProfile ?? await mkdtemp(join(process.env.NODEKEEP_EVIDENCE, `profile-${name}-`))
   const port = await freePort()
   const proc = spawn(EDGE, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
@@ -37,7 +38,7 @@ export async function launch(name) {
           if (proc.exitCode === null) terminate()
           await exited
           process.removeListener('exit', terminate)
-          await rm(profile, { recursive: true, force: true })
+          if (!savedProfile) await rm(profile, { recursive: true, force: true })
         } }
       } catch { await sleep(100) }
     }
@@ -56,12 +57,12 @@ const types = new Map(Object.entries({
   '.woff': 'font/woff', '.json': 'application/json',
 }))
 
-export async function serveFile(root, path, response) {
+export async function serveFile(root, path, response, mime) {
   const file = resolve(root, path || 'index.html')
   if (file.startsWith(resolve(root) + sep)) {
     try {
       const bytes = await readFile(file)
-      response.writeHead(200, { 'content-type': types.get(extname(file)) ?? 'application/octet-stream', 'cache-control': 'no-store' })
+      response.writeHead(200, { 'content-type': mime ?? types.get(extname(file)) ?? 'application/octet-stream', 'cache-control': 'no-store' })
       return response.end(bytes)
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
@@ -84,3 +85,44 @@ export async function serve(handler, port = 0) {
     await once(server, 'close')
   } }
 }
+
+export async function readRelease(dir) {
+  return /data-release="([a-f0-9]{20})"/.exec(await readFile(join(dir, 'index.html'), 'utf8'))[1]
+}
+
+export async function digestAssets(dir, release) {
+  const base = join(dir, 'assets', release)
+  const entries = await readdir(base, { recursive: true, withFileTypes: true })
+  return Object.fromEntries(await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
+    const path = join(entry.parentPath, entry.name)
+    return [path.slice(dir.length + 1), createHash('sha256').update(await readFile(path)).digest('hex')]
+  })))
+}
+
+export const matchesAssets = (page, files) => evaluate(page, async expected => {
+  const rows = await Promise.all(Object.entries(expected).map(async ([path, hash]) => {
+    try {
+      const response = await fetch(new URL(path, location.href))
+      if (!response.ok) return false
+      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()))
+      return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('') === hash
+    } catch { return false }
+  }))
+  return rows.every(Boolean)
+}, files)
+
+export const cacheSnapshot = (page, prefixes, exact = []) => evaluate(page, async (starts, names) => {
+  const rows = []
+  for (const key of (await caches.keys()).sort()) {
+    if (!(starts.some(prefix => key.startsWith(prefix)) || names.includes(key))) continue
+    const cache = await caches.open(key)
+    const requests = (await cache.keys()).sort((a, b) => a.url.localeCompare(b.url))
+    const entries = await Promise.all(requests.map(async request => {
+      const response = await cache.match(request)
+      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer()))
+      return [request.url, response.status, Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')]
+    }))
+    rows.push([key, entries])
+  }
+  return rows
+}, prefixes, exact)

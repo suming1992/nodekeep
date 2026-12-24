@@ -66,18 +66,39 @@ that parent registration.
 - A service worker can install on HTTPS or trusted loopback. It uses the Rust
   application path as its scope and incorporates that scope in its cache
   names. Packaging embeds SHA-256 checksums of the rendered HTML and every
-  release asset in the worker. The worker verifies the responses, caches the
-  assets, and writes the verified HTML last before activating. While an update
-  fails or is in progress, navigation keeps serving the installed HTML.
-  Reopening the app checks for updates again. Serve `sw.js` without a long
+  release asset in the worker. The worker checks readable, successful WASM
+  responses by their bytes, including `application/octet-stream`. The
+  generated wasm-bindgen loader can initialize from bytes when streaming
+  requires a different media type. HTML, JS and CSS also require their
+  expected media types. The worker verifies the whole release before writing
+  its cache and writes the verified HTML last. Serve `sw.js` without a long
   cache lifetime and publish it after the matching HTML and versioned assets.
-- The worker keeps verified releases and the legacy Rust cache so open tabs
-  can load the exact asset URLs in their original pages. Available storage
-  remains subject to browser quota and eviction. The old worker used before
-  `e47b3e2` and by `e47b3e2` needs to receive and activate the new script before
-  it can provide verified offline updates. On a first visit before any
-  install, the origin supplies the entry. On ordinary HTTP the app runs
-  online without a service worker.
+- Each Rust scope keeps up to **three release caches** in steady state,
+  including the active release and any retained verified or legacy releases.
+  Within that limit an update can activate in the background while existing
+  tabs keep their original HTML and read their exact versioned asset URLs.
+  A failed or incomplete update leaves the installed version available.
+  Open or refresh the Rust app after activation to see the new version.
+  A navigation or refresh before activation still opens the old version.
+- When the next verified release would exceed the limit, its cache occupies
+  one temporary slot. The browser holds that worker in its native waiting
+  state until the outgoing worker has released all of its clients. Close all
+  Rust tabs and installed app windows for this scope, then reopen the app.
+  At activation the worker removes the previous release caches, including
+  their icons. This also brings inherited collections of more than three
+  caches back to one. A waiting update blocks additional candidates. The
+  wait survives a worker restart and works with older tabs that cannot report
+  their release. If the browser stops while writing the staged cache, retry
+  that same release to finish the install. The rollover leaves bypassed,
+  uncontrolled pages alone. Browser storage quota and eviction still apply.
+- Cleanup recognizes the exact Rust cache name formats for this scope,
+  including the format used by `e47b3e2` and earlier builds. Other scopes
+  and sibling Vue caches stay separate. A cached release can be reused only
+  with matching bytes.
+- The pre-verification worker used by `e47b3e2` and earlier builds needs to
+  receive and activate the new script before it can provide verified offline
+  updates. On a first visit before any install, the origin supplies the entry.
+  On ordinary HTTP the app runs online without a service worker.
 - The PWA manifest resolves its start URL and scope to the Rust directory. Its
   effective app ID defaults to that start URL, so sibling Vue and prefixed Rust
   deployments have their own identities.
