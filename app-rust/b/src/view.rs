@@ -27,7 +27,7 @@ impl Route {
 }
 
 #[component]
-pub fn Shell() -> impl IntoView {
+pub fn Shell(vue_path: String) -> impl IntoView {
     view! {
         <header>
             <strong>"NodeKeep"</strong>
@@ -38,7 +38,7 @@ pub fn Shell() -> impl IntoView {
             {Route::ALL.into_iter().map(|route| view! {
                 <a href=format!("#{}", route.path())>{route.title(Language::English)}</a>
             }).collect_view()}
-            <a id="vue-nav" href="../#/proxies">"Vue"</a>
+            <a id="vue-nav" href=vue_path>"Vue"</a>
         </nav>
         <p id="feedback" role="status"></p>
         <main id="page"></main>

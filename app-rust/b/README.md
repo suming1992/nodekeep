@@ -13,14 +13,31 @@ dependencies and an existing `wasm-bindgen 0.2.130` executable. Use a new output
 directory for a clean independent build.
 
 ```sh
-WASM_BINDGEN=/path/to/wasm-bindgen sh app-rust/b/build.sh /path/to/site/rust
+mkdir -p /path/to/site/vue
+cp -R /path/to/beta14-dist/. /path/to/site/vue/
+WASM_BINDGEN=/path/to/wasm-bindgen \
+  NODEKEEP_VUE_PATH=../vue/ sh app-rust/b/build.sh /path/to/site/rust
 python3 -m http.server 8766 --bind 127.0.0.1 --directory /path/to/site
 ```
 
 Check `/Users/apple/nodekeep-verify/86/MEASURING.lock` before builds, tests and
 browser launches. Set `CARGO_TARGET_DIR` to direct Cargo output elsewhere.
-Open `http://127.0.0.1:8766/rust/`. To exercise the Vue return links, serve the
-Vue build at the parent of `/rust/`. Both can use the same origin.
+Serve beta.14 at `/vue/` and Rust at `/rust/` as sibling directories on the
+same origin. Open `http://127.0.0.1:8766/rust/`. Use trailing slashes or
+redirect directory requests to the trailing-slash URL. The sibling layout
+also works under a common path prefix.
+
+`NODEKEEP_VUE_PATH` is a build-time setting for the Vue return links in the
+navigation and recovery screen. Its default is `../vue/`. The browser
+resolves it relative to the Rust page, including when opened at `index.html`.
+The build accepts same-origin relative paths only. For example, set
+`NODEKEEP_VUE_PATH='../vue/#/proxies'` to return to that Vue route directly.
+
+Each app's service worker must be scoped to its own directory. A beta.14
+worker registered at the root or another shared parent can apply its
+navigation fallback to a nested Rust URL. Nested deployments are unsupported.
+For a local coexistence test, use a fresh browser profile or an origin without
+that parent registration.
 
 ## State and storage
 

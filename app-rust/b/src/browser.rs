@@ -407,7 +407,8 @@ pub fn start() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("Missing window")?;
     let doc = window.document().ok_or("Missing document")?;
     let host = element(&doc, "app")?.dyn_into::<HtmlElement>()?;
-    leptos::mount::mount_to(host.clone(), view::Shell).forget();
+    let vue_path = element(&doc, "vue-return")?.get_attribute("href").ok_or("Missing Vue return path")?;
+    leptos::mount::mount_to(host.clone(), move || view::Shell(view::ShellProps { vue_path })).forget();
     let root = element(&doc, "page")?.dyn_into::<HtmlElement>()?;
     let storage = window.local_storage().ok().flatten();
     let prefs = Preferences::load(&window, storage.as_ref());
