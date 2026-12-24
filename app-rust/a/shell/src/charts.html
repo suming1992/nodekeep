@@ -1,0 +1,11 @@
+<section aria-labelledby="traffic-heading">
+  <h2 id="traffic-heading">Traffic</h2>
+  <p class="chart-legend"><span>↑ Upload</span> <span>↓ Download</span></p>
+  <canvas class="traffic-chart" aria-label="Upload and download over the last minute"></canvas>
+  <output id="chart-reading"></output>
+</section>
+<section aria-labelledby="topology-heading">
+  <h2 id="topology-heading">Connection topology</h2>
+  <svg class="sankey" viewBox="0 0 630 257" aria-label="Connection flow from source to proxy exits"></svg>
+  <output id="sankey-reading" aria-live="polite"></output>
+</section>

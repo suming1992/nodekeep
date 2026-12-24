@@ -1,0 +1,9 @@
+Laptop	GeoSite	🇯🇵 Japan	Proxy	Auto
+Phone	Match	Direct
+Laptop	GeoSite	🇯🇵 Japan	Auto
+Tablet	GeoSite	Åland	Auto
+Phone	GeoSite	🇸🇬 Singapore	Auto
+Phone	Match	Direct
+Tablet	Ignored
+Laptop	Match	🇯🇵 Japan	Backup
+phone	GeoSite	🇸🇬 Singapore	Auto

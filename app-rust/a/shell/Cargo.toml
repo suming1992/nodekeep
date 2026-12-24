@@ -1,0 +1,27 @@
+[package]
+name = "samples"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+inline-globe = ["dep:globe"]
+
+[dependencies]
+globe = { path = "../globe", optional = true }
+js-sys.workspace = true
+leptos = { version = "=0.8.23", default-features = false, features = ["csr"] }
+scene.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+
+[dependencies.web-sys]
+workspace = true
+features = [
+    "CanvasRenderingContext2d", "CssStyleDeclaration", "Document", "DomRect", "Element",
+    "Event", "EventTarget", "FocusOptions", "HtmlCanvasElement",
+    "HtmlDialogElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent", "Location", "MediaQueryList",
+    "MouseEvent", "NodeList", "Performance", "PointerEvent", "ResizeObserver", "Window",
+]
