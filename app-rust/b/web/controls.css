@@ -75,15 +75,6 @@
   }
 }
 @media (max-width: 768px) {
-  #logs .log-actions {
-    flex-wrap: wrap;
-    justify-content: end;
-  }
-  #logs .log-actions button {
-    width: clamp(30px, 10vw, 40px);
-    min-height: 40px;
-    overflow: hidden;
-  }
   #log-dialog .dialog-head {
     flex-shrink: 0;
   }

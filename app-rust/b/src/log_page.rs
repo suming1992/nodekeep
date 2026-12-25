@@ -1,3 +1,4 @@
+use crate::icons;
 use crate::controls::{self, Action, Controls};
 use crate::{browser::Listener, logs::{Logs, Row, LEVELS, words}, session::{Phase, Session}, settings::Language, sorting};
 use js_sys::{JsString, RegExp, Reflect};
@@ -105,14 +106,16 @@ impl LogPage {
         root.set_inner_html(&format!(r#"
             <div id="log-controls">
                 <select id="log-level" aria-label="{level}"></select>
+                <div class="log-query">
                 <select id="log-type" aria-label="{kind}"></select>
-                <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">×</button></div>
+                <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">{cross}</button></div>
+                </div>
                 <div class="log-actions">
-                    <button id="log-settings" aria-label="{settings}">⚙</button>
-                    <button id="log-export" aria-label="{download}">⇩</button>
+                    <button id="log-settings" aria-label="{settings}">{settings_icon}</button>
+                    <button id="log-export" aria-label="{download}">{download_icon}</button>
                     <button id="log-hide"></button>
                     <button id="log-pause"></button>
-                    <button id="log-clear" aria-label="{clear}">×</button>
+                    <button id="log-clear" aria-label="{clear}">{cross}</button>
                 </div>
             </div>
             <div id="log-scroll" tabindex="0">
@@ -128,7 +131,7 @@ impl LogPage {
                 </div>
             </div>
             <dialog id="log-dialog" aria-labelledby="log-dialog-title">
-                <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" aria-label="close">×</button></div>
+                <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" aria-label="close">{cross}</button></div>
                 <div class="dialog-body">
                     <label>{style}<select id="log-style"><option value="card">{card}</option><option value="table">{table}</option></select></label>
                     <label>{limit}<input type="number" max="9999" id="log-limit"></label>
@@ -136,6 +139,7 @@ impl LogPage {
                     <label class="hide-check"><input type="checkbox" id="log-enabled">{hide}<button type="button" id="log-help" aria-label="{help}" data-tip="{help}">?</button></label>
                 </div>
             </dialog><div id="log-notice" role="status"></div>"#,
+            cross=icons::X_MARK,settings_icon=icons::WRENCH_SCREWDRIVER,download_icon=icons::ARROW_DOWN_TRAY,
             level=t("Log level","日志等级"),kind=t("Log type","日志类型"),search=t("Search | Regex","搜索 | Regex"),
             clear=t("Clear","清空"),settings=t("Log settings","日志设置"),download=t("Download","下载"),
             time=t("Time","时间"),content=t("Content","内容"),empty=t("No data","暂无数据"),
@@ -493,13 +497,15 @@ impl LogPage {
         let hidden = logs.cfg.enabled.unwrap_or_default();
         self.input("log-enabled").set_checked(hidden);
         for (id,symbol,label) in [
-            ("log-hide",if hidden {"⛓‍💥"} else {"⛓"}, if hidden {self.lang.text("Show log","显示日志")} else {self.lang.text("Hide log","隐藏日志")}),
-            ("log-pause",if logs.paused {"▶"} else {"Ⅱ"}, if logs.paused {self.lang.text("Resume","继续")} else {self.lang.text("Pause","暂停")}),
+            ("log-hide",if hidden {icons::LINK_SLASH} else {icons::LINK}, if hidden {self.lang.text("Show log","显示日志")} else {self.lang.text("Hide log","隐藏日志")}),
+            ("log-pause",if logs.paused {icons::PLAY} else {icons::PAUSE}, if logs.paused {self.lang.text("Resume","继续")} else {self.lang.text("Pause","暂停")}),
         ] {
             let button = self.get(id);
-            button.set_text_content(Some(symbol));
+            if button.get_attribute("aria-label").as_deref() != Some(label) {
+                button.set_inner_html(symbol);
+            }
             button.set_attribute("aria-label",label)?;
-            button.set_attribute("data-tip",label)?;
+            if id == "log-hide" { button.set_attribute("data-tip",label)?; }
         }
         self.root.toggle_attribute_with_force("data-motion",logs.cfg.animation.unwrap_or(true))?;
         self.root.set_attribute("data-style",if logs.cfg.table() {"table"} else {"card"})?;

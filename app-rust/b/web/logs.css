@@ -57,55 +57,138 @@ body:has(#logs) {
   --muted: color-mix(in oklab, var(--color-base-content, var(--text)) 62%, transparent);
 }
 #log-controls {
-  display: grid;
-  grid-template-columns: 9rem minmax(7rem, 1fr) minmax(10rem, 2fr) auto;
-  gap: 8px;
-  padding: 12px 0;
+  display: flex;
   align-items: center;
+  gap: 8px;
+  padding: 8px;
+}
+#logs {
+  --edge: color-mix(in srgb, var(--text) 8%, transparent);
 }
 #logs :is(button, input, select) {
+  min-width: 0;
+  min-height: 0;
+  height: 32px;
+  font-size: 14px;
+  line-height: 20px;
   color: inherit;
   background: var(--panel);
-  border-color: color-mix(in srgb, var(--text) 16%, transparent);
-  min-width: 0;
+  border: 1px solid var(--edge);
   border-radius: 10px;
+  transition:
+    border-color 200ms,
+    background-color 200ms;
 }
 #logs button {
   cursor: pointer;
 }
-#logs button:hover {
-  background: color-mix(in srgb, var(--link) 10%, var(--panel));
+#logs button svg {
+  pointer-events: none;
+  width: 16px;
+  height: 16px;
 }
-#logs select {
-  width: 100%;
-  text-overflow: ellipsis;
+#logs .ui-select {
+  padding: 0 28px 0 12px;
 }
+#logs .ui-select::after {
+  content: '';
+  width: 8px;
+  height: 4px;
+  right: 15px;
+  top: 50%;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) left / 4px 4px no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) right / 4px 4px no-repeat;
+}
+#logs .ui-select:is(:focus, [aria-expanded='true'])::after {
+  scale: 1 -1;
+  transform: translateY(50%);
+}
+@media (hover: hover) {
+  #logs :is(.ui-select, input):hover {
+    border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  }
+}
+#logs :is(.ui-select, input):focus {
+  position: relative;
+  z-index: 1;
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+#logs #log-level-trigger {
+  width: 120px;
+}
+.log-query,
 .log-actions,
 .search-box,
 .dialog-head,
 .hide-check {
   display: flex;
   align-items: center;
-  gap: 4px;
 }
-.log-actions button {
-  width: 40px;
-  padding: 0;
-  font-size: 20px;
+.log-query {
+  width: 384px;
+  min-width: 0;
+}
+#logs #log-type-trigger {
+  width: 144px;
+  flex-shrink: 0;
+  border-radius: 10px 0 0 10px;
 }
 .search-box {
   min-width: 0;
+  flex: 1;
   position: relative;
+  margin-left: -1px;
 }
-#log-search {
+#logs #log-search {
   width: 100%;
-  padding-right: 36px;
+  padding: 0 32px 0 12px;
+  border-radius: 0 10px 10px 0;
+}
+.log-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+#logs button:where(.log-actions button, #log-clear-search, #log-close, #log-help, [data-delete]) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  flex: none;
+}
+#logs .log-actions button {
+  background: var(--background);
+}
+#logs :is(#log-clear-search, [data-delete]) {
+  height: 20px;
+  width: 20px;
 }
 #logs #log-clear-search {
   position: absolute;
   right: 4px;
-  border: 0;
-  min-height: 32px;
+  z-index: 2;
+}
+#logs :is(#log-clear-search, [data-delete]) svg {
+  width: 12px;
+  height: 12px;
+}
+@media (hover: hover) {
+  #logs .log-actions button:hover {
+    background: light-dark(#dfdfe0, #000);
+  }
+}
+#logs .log-actions button:active {
+  background: light-dark(#e5e5e7, #000);
+  translate: 0 0.5px;
+}
+#logs .log-actions button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 #log-scroll {
   overflow: auto;
@@ -315,17 +398,18 @@ body:has(#logs) {
 }
 @container (max-width: 720.49px) {
   #log-controls {
-    grid-template-columns: minmax(0, 1fr) max(60%, min(216px, 66%));
+    flex-wrap: wrap;
+    padding-inline: 0;
   }
-  #log-controls .ui-select {
-    padding-inline: 8px 28px;
+  #logs #log-level-trigger {
+    width: min(96px, calc(100% - 200px));
   }
-  .log-actions {
-    grid-row: 1;
-    grid-column: 2;
+  .log-query {
+    order: 1;
+    width: 100%;
   }
-  .search-box {
-    grid-column: 2;
+  #logs #log-type-trigger {
+    width: min(160px, 45%);
   }
 }
 @media (max-width: 768px) {
