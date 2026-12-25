@@ -118,7 +118,12 @@ impl LogPage {
                     <button data-sort="seq">#</button><button data-sort="time">{time}</button>
                     <button data-sort="type">{level}</button><span>{content}</span>
                 </div>
-                <div id="log-rows"></div><div id="log-empty">{empty}</div>
+                <div id="log-rows"></div><div id="log-empty">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <ellipse cx="12" cy="5" rx="9" ry="3"/>
+                        <path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>
+                    </svg><span>{empty}</span>
+                </div>
             </div>
             <dialog id="log-dialog" aria-labelledby="log-dialog-title">
                 <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" aria-label="close">×</button></div>
