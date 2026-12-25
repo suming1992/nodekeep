@@ -555,13 +555,35 @@ body:has(#logs) {
   background: var(--text);
   z-index: 3;
 }
+/* At 721–727px beta.14 spends the right inset before shrinking either filter. */
+@container (min-width: 720.5px) {
+  #log-controls {
+    padding-right: clamp(0px, 100cqi - 720px, 8px);
+  }
+}
 @container (max-width: 720.49px) {
   #log-controls {
     flex-wrap: wrap;
-    padding-inline: 0;
+  }
+  @media (max-width: 768px) {
+    /* The mobile shell already supplies both eight-pixel insets. */
+    #log-controls {
+      padding-inline: 0;
+    }
   }
   #logs #log-level-trigger {
-    width: min(96px, calc(100% - 200px));
+    width: max-content;
+    min-width: min(96px, 100% - 176px);
+    max-width: calc(100% - 176px);
+    flex: none;
+  }
+  /* Leave five 32px targets and at least 2px between actions at large text sizes. */
+  .log-actions {
+    flex: 1;
+    max-width: 192px;
+    min-width: 168px;
+    justify-content: space-between;
+    gap: 0;
   }
   .log-query {
     order: 1;
@@ -569,6 +591,14 @@ body:has(#logs) {
   }
   #logs #log-type-trigger {
     width: min(160px, 45%);
+  }
+}
+@container (max-width: 350px) {
+  #logs #log-level-trigger {
+    padding-inline: 3px 16px;
+  }
+  #logs #log-level-trigger::after {
+    right: 4px;
   }
 }
 @media (max-width: 768px) {
