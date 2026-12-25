@@ -20,6 +20,7 @@ struct WindowRows {
     entered: HashSet<u64>,
     marks: Vec<RegExp>,
     width: i32,
+    last_top: i32,
     table: bool,
 }
 
@@ -532,7 +533,16 @@ impl LogPage {
         let logs = &session.data.logs;
         let mut list = self.list.borrow_mut();
         let width = self.scroll.client_width();
-        let mut top = self.scroll.scroll_top() as f64;
+        let current = self.scroll.scroll_top();
+        let mut top = current as f64;
+        // Read the old scroll range before replacing any estimated row heights.
+        // Re-evaluate on every draw so even a one-pixel upward scroll releases the edge.
+        let bottom = !list.table && !logs.cfg.table() && list.generation == logs.generation
+            && current > 0 && current >= list.last_top
+            && self.scroll.scroll_height() - self.scroll.client_height() - current <= 1;
+        let visible_tail = if bottom {
+            (list.offsets.last().copied().unwrap_or_default() - top).max(0.)
+        } else { 0. };
         let mut anchor = list.index(top);
         let mut within = top - list.offsets.get(anchor).copied().unwrap_or_default();
         let changed = list.revision != Some(logs.revision);
@@ -562,7 +572,15 @@ impl LogPage {
         anchor = anchor.min(list.ids.len().saturating_sub(1));
         let viewport = self.scroll.client_height() as f64;
         for _ in 0..3 {
-            top = (list.offsets[anchor] + within).max(0.);
+            if bottom {
+                // Recompute the visible range from the end after each measurement pass.
+                // The old tail span excludes the existing safe-area padding.
+                top = (list.offsets.last().copied().unwrap_or_default() - visible_tail).max(0.);
+                anchor = list.index(top).min(list.ids.len().saturating_sub(1));
+                within = top - list.offsets[anchor];
+            } else {
+                top = (list.offsets[anchor] + within).max(0.);
+            }
             let start = anchor.saturating_sub(24);
             let end = (list.index(top + viewport) + 25).min(list.ids.len());
             let wanted: HashSet<_> = list.ids[start..end].iter().copied().collect();
@@ -616,8 +634,16 @@ impl LogPage {
             }
         }
         self.rows.style().set_property("height",&format!("{}px",list.offsets.last().unwrap()))?;
-        let target = (list.offsets[anchor]+within).round() as i32;
-        if (self.scroll.scroll_top()-target).abs() > 1 { self.scroll.set_scroll_top(target); }
+        let target = if bottom {
+            self.scroll.scroll_height() - self.scroll.client_height()
+        } else {
+            (list.offsets[anchor]+within).round() as i32
+        };
+        let actual = self.scroll.scroll_top();
+        if (actual-target).abs() > 1 || (bottom && actual != target) {
+            self.scroll.set_scroll_top(target);
+        }
+        list.last_top = self.scroll.scroll_top();
         Ok(())
     }
 
