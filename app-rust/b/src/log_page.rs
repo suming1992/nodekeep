@@ -632,8 +632,10 @@ impl LogPage {
             if dirty { list.measure(); }
             for i in start..end {
                 let node: &HtmlElement = list.nodes[&list.ids[i]].unchecked_ref();
-                // Individual translate precedes scale, keeping the virtual offset unscaled.
-                node.style().set_property("translate",&format!("0 {}px",list.offsets[i]))?;
+                // Cards flow together so a wrap during sidebar animation moves
+                // neighbours even before ResizeObserver updates the virtual range.
+                let offset = list.offsets[if list.table { i } else { start }];
+                node.style().set_property("translate",&format!("0 {offset}px"))?;
                 node.set_attribute("data-index",&i.to_string())?;
                 node.toggle_attribute_with_force("data-even",i % 2 == 0)?;
             }

@@ -214,12 +214,14 @@
 #log-rows {
   position: relative;
 }
-#log-rows > div {
+#log-rows > .log-tr {
   position: absolute;
   top: 0;
   width: 100%;
 }
 .log-item {
+  position: relative;
+  margin-bottom: 8px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: baseline;
