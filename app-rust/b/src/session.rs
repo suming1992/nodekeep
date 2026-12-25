@@ -130,7 +130,12 @@ impl Session {
     pub fn configure(&mut self, mut backend: Backend) {
         let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
         backend.endpoint = endpoint;
+        // A foreground availability check belongs to the visible page.
+        // Switching profiles invalidates session probes, but the availability
+        // result is compared with the active UUID at completion (A-B-A).
+        let foreground = self.foreground.take();
         self.stop();
+        self.foreground = foreground;
         if self.profile.as_ref() != Some(&backend) {
             self.reset_backend();
         }
@@ -210,8 +215,9 @@ impl Session {
                 let mut state = handle.borrow_mut();
                 if state.foreground.as_ref() != Some(&controller) { return; }
                 state.foreground = None;
-                if result.is_err() && state.profile.as_ref().is_some_and(|p| p.id == profile.id) {
-                    state.configure(profile);
+                if result.is_err() && state.wanted
+                    && let Some(current) = state.profile.clone().filter(|p| p.id == profile.id) {
+                    state.configure(current);
                 }
             }
         });
