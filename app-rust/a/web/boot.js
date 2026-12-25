@@ -2,11 +2,11 @@ let globeReady
 
 window.nodekeepLoadGlobe = () => {
   globeReady ??= import('./globe/globe.js')
-    .then(async globe => {
+    .then(async (globe) => {
       await globe.default()
       return globe
     })
-    .catch(error => {
+    .catch((error) => {
       globeReady = undefined
       throw error
     })

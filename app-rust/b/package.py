@@ -73,7 +73,10 @@ def package(bindings: Path, output: Path) -> None:
     index = index.replace("@VUE_PATH@", html.escape(vue_path, quote=True)).encode()
     checksums["./index.html"] = hashlib.sha256(index).hexdigest()
     worker = contents[Path("sw.js")].decode().replace("@RELEASE@", release)
-    worker = worker.replace("@CHECKSUMS@", json.dumps(checksums, separators=(",", ":")))
+    placeholder = "'@CHECKSUMS@'"
+    if worker.count(placeholder) != 1:
+        raise SystemExit("Expected one quoted checksum placeholder in sw.js")
+    worker = worker.replace(placeholder, json.dumps(checksums, separators=(",", ":")))
     write_entry(output, "index.html", index)
     write_entry(output, "sw.js", worker.encode())
     print(f"{release} · {output}")

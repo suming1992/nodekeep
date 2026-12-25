@@ -7,13 +7,20 @@ function fail(phase) {
   recovery.hidden = false
   recovery.dataset.failure = phase
   const chinese = document.documentElement.lang.startsWith('zh')
-  document.getElementById('recovery-message').textContent = phase === 'load'
-    ? (chinese ? 'NodeKeep 加载失败。请重新加载或返回 Vue 版。' : 'NodeKeep could not load. Reload or return to the Vue version.')
-    : (chinese ? 'NodeKeep 运行异常。请重新加载或返回 Vue 版。' : 'NodeKeep stopped working. Reload or return to the Vue version.')
+  document.getElementById('recovery-message').textContent =
+    phase === 'load'
+      ? chinese
+        ? 'NodeKeep 加载失败。请重新加载或返回 Vue 版。'
+        : 'NodeKeep could not load. Reload or return to the Vue version.'
+      : chinese
+        ? 'NodeKeep 运行异常。请重新加载或返回 Vue 版。'
+        : 'NodeKeep stopped working. Reload or return to the Vue version.'
 }
 
 window.addEventListener('error', () => fail(app.hasAttribute('data-running') ? 'runtime' : 'load'))
-window.addEventListener('unhandledrejection', () => fail(app.hasAttribute('data-running') ? 'runtime' : 'load'))
+window.addEventListener('unhandledrejection', () =>
+  fail(app.hasAttribute('data-running') ? 'runtime' : 'load'),
+)
 
 try {
   const { default: init } = await import('./dashboard.js')
@@ -23,7 +30,10 @@ try {
   const root = document.documentElement
   if (window.isSecureContext && 'serviceWorker' in navigator) {
     try {
-      const registration = await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
+      const registration = await navigator.serviceWorker.register('./sw.js', {
+        scope: './',
+        updateViaCache: 'none',
+      })
       if (registration.active) void registration.update().catch(() => {})
       root.dataset.offline = 'registered'
     } catch {

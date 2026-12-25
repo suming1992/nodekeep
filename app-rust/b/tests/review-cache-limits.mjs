@@ -2,8 +2,16 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  cacheSnapshot, checkWindow, digestAssets, evaluate, launch, matchesAssets,
-  readRelease, serve, serveFile, sleep,
+  cacheSnapshot,
+  checkWindow,
+  digestAssets,
+  evaluate,
+  launch,
+  matchesAssets,
+  readRelease,
+  serve,
+  serveFile,
+  sleep,
 } from './browser-fixture.mjs'
 
 const fixture = JSON.parse(await readFile(process.argv[2], 'utf8'))
@@ -15,8 +23,8 @@ const vueStarted = `(document.querySelector('#app')?.textContent.trim().length ?
 let browser, edge, host, port, rust, vue, scopePrefix, deployment, profile
 let octetStream = false
 let gate
-const navigated = page => page.waitFor(started)
-const releaseAt = page => page.evaluate('document.documentElement.dataset.release')
+const navigated = (page) => page.waitFor(started)
+const releaseAt = (page) => page.evaluate('document.documentElement.dataset.release')
 
 async function packageAt(dir) {
   const id = await readRelease(dir)
@@ -25,9 +33,12 @@ async function packageAt(dir) {
 
 async function start() {
   host = await serve(async (pathname, response) => {
-    if (pathname.startsWith(mount + '/vue/')) return serveFile(fixture.vue, pathname.slice(mount.length + 5), response)
+    if (pathname.startsWith(mount + '/vue/'))
+      return serveFile(fixture.vue, pathname.slice(mount.length + 5), response)
     if (pathname === mount + '/outside') {
-      return response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Outside Rust</title>')
+      return response
+        .writeHead(200, { 'content-type': 'text/html' })
+        .end('<!doctype html><title>Outside Rust</title>')
     }
     if (!pathname.startsWith(mount + '/rust/')) return response.writeHead(404).end()
     const file = pathname.slice(mount.length + 6)
@@ -36,7 +47,12 @@ async function start() {
       gate.arrived = true
       await gate.promise
     }
-    return serveFile(deployment.dir, file, response, wasm && octetStream ? 'application/octet-stream' : undefined)
+    return serveFile(
+      deployment.dir,
+      file,
+      response,
+      wasm && octetStream ? 'application/octet-stream' : undefined,
+    )
   }, port)
   port = host.port
   rust = `http://127.0.0.1:${port}${mount}/rust/`
@@ -47,7 +63,10 @@ async function start() {
 async function stop() {
   await host.close()
   host = null
-  const refused = await fetch(rust).then(() => false, error => error.cause?.code === 'ECONNREFUSED')
+  const refused = await fetch(rust).then(
+    () => false,
+    (error) => error.cause?.code === 'ECONNREFUSED',
+  )
   assert.equal(refused, true, 'static server no longer accepts connections')
 }
 
@@ -63,21 +82,29 @@ async function openVue() {
   const page = await browser.newPage()
   await page.goto(vue)
   await page.waitFor(vueStarted)
-  await page.waitFor('navigator.serviceWorker.getRegistration().then(reg => reg?.active?.state === "activated")')
+  await page.waitFor(
+    'navigator.serviceWorker.getRegistration().then(reg => reg?.active?.state === "activated")',
+  )
   await rememberRegistration(page, vue)
   return page
 }
 
 function rememberRegistration(page, scope = rust) {
-  return evaluate(page, async url => {
-    window.reg = await navigator.serviceWorker.getRegistration(url)
-    window.previous = window.reg?.active
-    return Boolean(window.reg)
-  }, scope)
+  return evaluate(
+    page,
+    async (url) => {
+      window.reg = await navigator.serviceWorker.getRegistration(url)
+      window.previous = window.reg?.active
+      return Boolean(window.reg)
+    },
+    scope,
+  )
 }
 
 async function waitForActivation(page) {
-  await page.waitFor('window.reg.active !== window.previous && window.reg.active?.state === "activated"')
+  await page.waitFor(
+    'window.reg.active !== window.previous && window.reg.active?.state === "activated"',
+  )
 }
 
 async function update(page, next, state = 'activated') {
@@ -96,30 +123,48 @@ async function update(page, next, state = 'activated') {
 async function unchanged(page, pkg) {
   assert.equal(await releaseAt(page), pkg.id)
   assert.equal(await page.evaluate(started), true)
-  assert(await matchesAssets(page, pkg.assets), `All ${Object.keys(pkg.assets).length} assets match ${pkg.id}`)
+  assert(
+    await matchesAssets(page, pkg.assets),
+    `All ${Object.keys(pkg.assets).length} assets match ${pkg.id}`,
+  )
 }
 
 async function cacheList(page, label, expected) {
-  const entries = await evaluate(page, async prefix => {
-    const result = []
-    for (const key of await caches.keys()) {
-      if (!key.startsWith(prefix) || !/^(?:verified:)?[0-9a-f]{20}$/.test(key.slice(prefix.length))) continue
-      const cache = await caches.open(key)
-      const requests = await cache.keys()
-      result.push({
-        release: key.slice(-20),
-        legacy: !key.startsWith(prefix + 'verified:'),
-        rollover: requests.some(entry => entry.url.endsWith('/.offline-rollover')),
-        icons: requests.filter(entry => entry.url.includes('/icons/')).length,
-        assetEntries: requests.filter(entry => entry.url.includes('/assets/')).length,
-      })
-    }
-    return result
-  }, scopePrefix)
+  const entries = await evaluate(
+    page,
+    async (prefix) => {
+      const result = []
+      for (const key of await caches.keys()) {
+        if (
+          !key.startsWith(prefix) ||
+          !/^(?:verified:)?[0-9a-f]{20}$/.test(key.slice(prefix.length))
+        )
+          continue
+        const cache = await caches.open(key)
+        const requests = await cache.keys()
+        result.push({
+          release: key.slice(-20),
+          legacy: !key.startsWith(prefix + 'verified:'),
+          rollover: requests.some((entry) => entry.url.endsWith('/.offline-rollover')),
+          icons: requests.filter((entry) => entry.url.includes('/icons/')).length,
+          assetEntries: requests.filter((entry) => entry.url.includes('/assets/')).length,
+        })
+      }
+      return result
+    },
+    scopePrefix,
+  )
   result.observations.push({ label, copies: entries.length, entries })
-  console.error(`${label}: ${entries.map(entry => entry.release).join(', ')}`)
-  assert.deepEqual(entries.map(entry => entry.release).sort(), expected.map(pkg => pkg.id).sort(), label)
-  assert(entries.every(entry => entry.icons === 9 && entry.assetEntries === 14), 'complete icon and asset sets')
+  console.error(`${label}: ${entries.map((entry) => entry.release).join(', ')}`)
+  assert.deepEqual(
+    entries.map((entry) => entry.release).sort(),
+    expected.map((pkg) => pkg.id).sort(),
+    label,
+  )
+  assert(
+    entries.every((entry) => entry.icons === 9 && entry.assetEntries === 14),
+    'complete icon and asset sets',
+  )
   return entries
 }
 
@@ -130,13 +175,22 @@ async function seedUnrelated(page) {
     scopePrefix + 'verified:partial',
     `nodekeep-rust-b:${encodeURIComponent(new URL('../other/', rust).href)}:verified:${deployment.id}`,
   ]
-  await evaluate(page, async names => {
-    for (const name of names) await (await caches.open(name)).put('/sentinel', new Response(name))
-  }, sentinels)
+  await evaluate(
+    page,
+    async (names) => {
+      for (const name of names) await (await caches.open(name)).put('/sentinel', new Response(name))
+    },
+    sentinels,
+  )
   const snapshot = () => cacheSnapshot(page, ['nodekeep-beta-'], sentinels)
   const initial = await snapshot()
   assert(initial.some(([key, files]) => key.startsWith('nodekeep-beta-') && files.length > 50))
-  return async () => assert.deepEqual(await snapshot(), initial, 'Vue and all unrelated caches retain each byte and status')
+  return async () =>
+    assert.deepEqual(
+      await snapshot(),
+      initial,
+      'Vue and all unrelated caches retain each byte and status',
+    )
 }
 
 async function reload(page, pkg) {
@@ -148,10 +202,14 @@ async function reload(page, pkg) {
 }
 
 async function octet(page, pkg) {
-  const header = await evaluate(page, async version => {
-    const response = await fetch(`./assets/${version}/dashboard_bg.wasm`)
-    return response.headers.get('content-type')
-  }, pkg.id)
+  const header = await evaluate(
+    page,
+    async (version) => {
+      const response = await fetch(`./assets/${version}/dashboard_bg.wasm`)
+      return response.headers.get('content-type')
+    },
+    pkg.id,
+  )
   assert.equal(header, 'application/octet-stream')
   await unchanged(page, pkg)
   return header
@@ -167,8 +225,16 @@ async function rejectWith(page, expected) {
   await rememberRegistration(page)
   await page.evaluate('void window.reg.update().catch(() => {})')
   // CDP can deliver the exception slightly after the redundant state.
-  for (let attempt = 0; attempt < 30 && !errors.some(message => message.includes(expected)); attempt++) await sleep(50)
-  assert(errors.some(message => message.includes(expected)), `Worker errors: ${errors.join(' | ')}`)
+  for (
+    let attempt = 0;
+    attempt < 30 && !errors.some((message) => message.includes(expected));
+    attempt++
+  )
+    await sleep(50)
+  assert(
+    errors.some((message) => message.includes(expected)),
+    `Worker errors: ${errors.join(' | ')}`,
+  )
   return errors
 }
 
@@ -184,7 +250,8 @@ async function rolling(releases, config, collision) {
   const history = await openRust(first, '?history')
   await history.waitFor('navigator.serviceWorker.controller?.state === "activated"')
   await history.call('Page.addScriptToEvaluateOnNewDocument', {
-    source: 'addEventListener("pageshow", event => { window.restoredFromHistoryCache = event.persisted })',
+    source:
+      'addEventListener("pageshow", event => { window.restoredFromHistoryCache = event.persisted })',
   })
   await cacheList(sibling, 'release 1', [first])
   const onlineMime = await octet(old, first)
@@ -192,19 +259,29 @@ async function rolling(releases, config, collision) {
   const offline = await openRust(first, 'index.html?octet-offline')
   const offlineMime = await octet(offline, first)
   await offline.close()
-  result.observations.push({ label: 'octet-stream with server online and stopped', onlineMime, offlineMime, release: first.id })
+  result.observations.push({
+    label: 'octet-stream with server online and stopped',
+    onlineMime,
+    offlineMime,
+    release: first.id,
+  })
   await start()
   octetStream = false
 
   const nextAssets = { arrived: false }
-  nextAssets.promise = new Promise(resolve => { nextAssets.resume = resolve })
+  nextAssets.promise = new Promise((resolve) => {
+    nextAssets.resume = resolve
+  })
   gate = nextAssets
   await rememberRegistration(old)
   deployment = second
   const early = await openRust(first, '?before-worker-activation')
   try {
     for (let attempt = 0; attempt < 100 && !nextAssets.arrived; attempt++) await sleep(50)
-    assert(nextAssets.arrived, 'the first navigation started an install with WASM held at the server')
+    assert(
+      nextAssets.arrived,
+      'the first navigation started an install with WASM held at the server',
+    )
     const earlyRelease = await reload(early, first)
     nextAssets.resume()
     gate = null
@@ -214,9 +291,12 @@ async function rolling(releases, config, collision) {
     const afterActivation = await openRust(second, '?after-worker-activation')
     const refreshed = await reload(early, second)
     result.observations.push({
-      label: 'navigation and refresh timing with an immediate update', firstNavigation: first.id,
-      firstRefreshBeforeActivation: earlyRelease, earlierTabAfterActivation: beforeRefresh,
-      firstNavigationAfterActivation: await releaseAt(afterActivation), firstRefreshAfterActivation: refreshed,
+      label: 'navigation and refresh timing with an immediate update',
+      firstNavigation: first.id,
+      firstRefreshBeforeActivation: earlyRelease,
+      earlierTabAfterActivation: beforeRefresh,
+      firstNavigationAfterActivation: await releaseAt(afterActivation),
+      firstRefreshAfterActivation: refreshed,
     })
     await afterActivation.close()
   } finally {
@@ -231,8 +311,16 @@ async function rolling(releases, config, collision) {
   await cacheList(sibling, 'release 3', [first, second, third])
   await unchanged(early, second)
   await update(three, fourth, 'waiting')
-  const blocked = await cacheList(sibling, 'release 4 waits at capacity', [first, second, third, fourth])
-  assert.deepEqual(blocked.filter(entry => entry.rollover).map(entry => entry.release), [fourth.id])
+  const blocked = await cacheList(sibling, 'release 4 waits at capacity', [
+    first,
+    second,
+    third,
+    fourth,
+  ])
+  assert.deepEqual(
+    blocked.filter((entry) => entry.rollover).map((entry) => entry.release),
+    [fourth.id],
+  )
   const waitingTab = await openRust(third, '?while-rollover-waits')
   await reload(waitingTab, third)
   await waitingTab.close()
@@ -242,7 +330,12 @@ async function rolling(releases, config, collision) {
   deployment = fifth
   const errors = await rejectWith(three, 'waiting for an earlier update')
   assert.equal(await three.evaluate('window.reg.waiting?.state'), 'installed')
-  await cacheList(sibling, 'release 5 cannot displace the waiting release', [first, second, third, fourth])
+  await cacheList(sibling, 'release 5 cannot displace the waiting release', [
+    first,
+    second,
+    third,
+    fourth,
+  ])
   result.observations.push({ label: 'second candidate rejection', errors })
 
   await three.call('ServiceWorker.stopAllWorkers')
@@ -256,20 +349,24 @@ async function rolling(releases, config, collision) {
   await early.close()
   await three.close()
   await waitForActivation(sibling)
-  await cacheList(sibling, 'release 4 activates offline and removes three prior icon caches', [fourth])
+  await cacheList(sibling, 'release 4 activates offline and removes three prior icon caches', [
+    fourth,
+  ])
   await checkIsolation()
   const historyReasons = []
   history.on((method, event) => {
     if (method === 'Page.backForwardCacheNotUsed') {
-      historyReasons.push(...event.notRestoredExplanations.map(item => item.reason))
+      historyReasons.push(...event.notRestoredExplanations.map((item) => item.reason))
     }
   })
   await history.evaluate('window.history.back()')
   await navigated(history)
   await unchanged(history, fourth)
   result.observations.push({
-    label: 'back navigation after rollover and real server shutdown', release: await releaseAt(history),
-    restoredFromHistoryCache: await history.evaluate('window.restoredFromHistoryCache ?? null'), historyReasons,
+    label: 'back navigation after rollover and real server shutdown',
+    release: await releaseAt(history),
+    restoredFromHistoryCache: await history.evaluate('window.restoredFromHistoryCache ?? null'),
+    historyReasons,
   })
   await history.close()
   const four = await openRust(fourth, '?rollover-offline')
@@ -285,10 +382,16 @@ async function rolling(releases, config, collision) {
 
   deployment = collision
   const beforeCollision = await cacheSnapshot(five, [scopePrefix])
-  const collisionErrors = await rejectWith(five, `did not verify ./assets/${fourth.id}/icons/icon.svg`)
+  const collisionErrors = await rejectWith(
+    five,
+    `did not verify ./assets/${fourth.id}/icons/icon.svg`,
+  )
   assert.deepEqual(await cacheSnapshot(five, [scopePrefix]), beforeCollision)
   await unchanged(reopened, fourth)
-  result.observations.push({ label: 'same identifier with different icon bytes', errors: collisionErrors })
+  result.observations.push({
+    label: 'same identifier with different icon bytes',
+    errors: collisionErrors,
+  })
   await update(five, fourth)
   const rollback = await openRust(fourth)
   await cacheList(sibling, 'byte-identical rollback reuses a release cache', [fourth, fifth])
@@ -299,8 +402,15 @@ async function rolling(releases, config, collision) {
   assert.notEqual(config.id, first.id)
   await update(rollback, config)
   const configured = await openRust(config)
-  assert.equal(await configured.evaluate('document.getElementById("vue-return").getAttribute("href")'), '../vue/#/proxies')
-  await cacheList(sibling, 'same assets with a different Vue return path get a distinct release', [fourth, fifth, config])
+  assert.equal(
+    await configured.evaluate('document.getElementById("vue-return").getAttribute("href")'),
+    '../vue/#/proxies',
+  )
+  await cacheList(sibling, 'same assets with a different Vue return path get a distinct release', [
+    fourth,
+    fifth,
+    config,
+  ])
   await checkIsolation()
   await stop()
   await edge.close()
@@ -308,7 +418,11 @@ async function rolling(releases, config, collision) {
   browser = edge.browser
   const restarted = await openRust(config, '?browser-restarted-offline')
   await unchanged(restarted, config)
-  await cacheList(await openVue(), 'same profile after full browser restart offline', [fourth, fifth, config])
+  await cacheList(await openVue(), 'same profile after full browser restart offline', [
+    fourth,
+    fifth,
+    config,
+  ])
 }
 
 async function migrate(legacy, prior, current) {
@@ -330,7 +444,11 @@ async function migrate(legacy, prior, current) {
   }
   const last = tabs.at(-1)
   await update(last, current, 'waiting')
-  const waiting = await cacheList(sibling, 'inherited overage remains while unidentified old tabs are still open', [...deployed, current])
+  const waiting = await cacheList(
+    sibling,
+    'inherited overage remains while unidentified old tabs are still open',
+    [...deployed, current],
+  )
   assert(waiting[0].legacy && waiting[0].release === legacy.id)
   await last.call('ServiceWorker.enable')
   await last.call('ServiceWorker.stopAllWorkers')
@@ -339,7 +457,11 @@ async function migrate(legacy, prior, current) {
   await rememberRegistration(sibling)
   for (const tab of tabs) await tab.close()
   await waitForActivation(sibling)
-  await cacheList(sibling, 'all inherited verified and legacy icon caches removed after quiescence', [current])
+  await cacheList(
+    sibling,
+    'all inherited verified and legacy icon caches removed after quiescence',
+    [current],
+  )
   await checkIsolation()
   const migrated = await openRust(current, 'index.html?first-post-migration')
   await unchanged(migrated, current)
@@ -370,35 +492,73 @@ async function recoverRollover(oldReleases, next, completed) {
   const previous = await cacheSnapshot(sibling, [scopePrefix])
   const stagedKey = scopePrefix + 'verified:' + interrupted.id
   const assetPath = `assets/${interrupted.id}/boot.js`
-  await evaluate(sibling, async (key, base, file, bytes, complete) => {
-    const cache = await caches.open(key)
-    if (!complete) {
-      await cache.put(new URL(file, base), new Response(Uint8Array.from(atob(bytes), byte => byte.charCodeAt(0)),
-        { headers: { 'content-type': 'text/javascript' } }))
-    }
-    await cache.put(new URL('.offline-rollover', base), new Response())
-  }, stagedKey, rust, assetPath, (await readFile(join(interrupted.dir, assetPath))).toString('base64'), completed)
+  await evaluate(
+    sibling,
+    async (key, base, file, bytes, complete) => {
+      const cache = await caches.open(key)
+      if (!complete) {
+        await cache.put(
+          new URL(file, base),
+          new Response(
+            Uint8Array.from(atob(bytes), (byte) => byte.charCodeAt(0)),
+            { headers: { 'content-type': 'text/javascript' } },
+          ),
+        )
+      }
+      await cache.put(new URL('.offline-rollover', base), new Response())
+    },
+    stagedKey,
+    rust,
+    assetPath,
+    (await readFile(join(interrupted.dir, assetPath))).toString('base64'),
+    completed,
+  )
   const seeded = await cacheSnapshot(sibling, [scopePrefix])
   const stagedFiles = seeded.find(([key]) => key === stagedKey)[1]
   assert(stagedFiles.some(([url]) => url.endsWith('/.offline-rollover')))
-  assert.equal(stagedFiles.some(([url]) => url === rust + 'index.html'), completed)
+  assert.equal(
+    stagedFiles.some(([url]) => url === rust + 'index.html'),
+    completed,
+  )
   assert.equal(await sibling.evaluate('window.reg.active?.state'), 'activated')
-  assert.equal(await sibling.evaluate('window.reg.waiting === null && window.reg.installing === null'), true)
-  result.observations.push({ label: 'interrupted cache before an ordinary update', active: active.id, seeded })
+  assert.equal(
+    await sibling.evaluate('window.reg.waiting === null && window.reg.installing === null'),
+    true,
+  )
+  result.observations.push({
+    label: 'interrupted cache before an ordinary update',
+    active: active.id,
+    seeded,
+  })
 
   deployment = next
   const beforeSwitch = await openRust(active, '?ordinary-rollover-recovery')
   if (completed) {
     await waitForActivation(sibling)
-    await cacheList(sibling, 'leftover marker on a committed release does not block Y', [interrupted, next])
-    const retained = (await cacheSnapshot(sibling, [scopePrefix])).find(([key]) => key === stagedKey)
-    assert.deepEqual(retained, seeded.find(([key]) => key === stagedKey))
+    await cacheList(sibling, 'leftover marker on a committed release does not block Y', [
+      interrupted,
+      next,
+    ])
+    const retained = (await cacheSnapshot(sibling, [scopePrefix])).find(
+      ([key]) => key === stagedKey,
+    )
+    assert.deepEqual(
+      retained,
+      seeded.find(([key]) => key === stagedKey),
+    )
     await stop()
     await unchanged(tabs[0], interrupted)
   } else {
     await sibling.waitFor('window.reg.waiting?.state === "installed"')
-    await cacheList(sibling, 'incomplete X reclaimed before Y occupies the temporary slot', [first, second, third, next])
-    const retained = (await cacheSnapshot(sibling, [scopePrefix])).filter(([key]) => !key.endsWith(next.id))
+    await cacheList(sibling, 'incomplete X reclaimed before Y occupies the temporary slot', [
+      first,
+      second,
+      third,
+      next,
+    ])
+    const retained = (await cacheSnapshot(sibling, [scopePrefix])).filter(
+      ([key]) => !key.endsWith(next.id),
+    )
     assert.deepEqual(retained, previous)
     await stop()
     const offlineOld = await openRust(active, '?offline-while-Y-waits')
@@ -420,13 +580,24 @@ try {
   browser = edge.browser
   result.browser = edge.version
   if (mode === 'rolling') {
-    await rolling(await Promise.all(fixture.releases.map(packageAt)), await packageAt(fixture.configOnly), await packageAt(fixture.collision))
+    await rolling(
+      await Promise.all(fixture.releases.map(packageAt)),
+      await packageAt(fixture.configOnly),
+      await packageAt(fixture.collision),
+    )
   } else if (mode === 'recovery-orphan' || mode === 'recovery-active') {
-    await recoverRollover(await Promise.all(fixture.rolloverBase.map(packageAt)),
-      await packageAt(fixture.releases[0]), mode === 'recovery-active')
+    await recoverRollover(
+      await Promise.all(fixture.rolloverBase.map(packageAt)),
+      await packageAt(fixture.releases[0]),
+      mode === 'recovery-active',
+    )
   } else {
     assert.equal(mode, 'migration')
-    await migrate(await packageAt(fixture.legacy), await Promise.all(fixture.prior.map(packageAt)), await packageAt(fixture.releases[0]))
+    await migrate(
+      await packageAt(fixture.legacy),
+      await Promise.all(fixture.prior.map(packageAt)),
+      await packageAt(fixture.releases[0]),
+    )
   }
 } catch (error) {
   result.error = error.stack
