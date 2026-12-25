@@ -116,7 +116,7 @@ impl LogPage {
             <div id="log-scroll" tabindex="0">
                 <div id="log-header" role="row">
                     <button data-sort="seq">#</button><button data-sort="time">{time}</button>
-                    <button data-sort="type">{level}</button><span>{content}</span>
+                    <button data-sort="type">{level}</button><span id="log-content-header">{content}</span>
                 </div>
                 <div id="log-rows"></div><div id="log-empty">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -483,8 +483,9 @@ impl LogPage {
         self.root.toggle_attribute_with_force("data-motion",logs.cfg.animation.unwrap_or(true))?;
         self.root.set_attribute("data-style",if logs.cfg.table() {"table"} else {"card"})?;
         self.root.set_attribute("data-size",logs.cfg.density.as_deref().unwrap_or("large"))?;
-        for key in ["seq","time","type"] {
-            let el = self.root.query_selector(&format!("[data-sort={key}]"))?.unwrap();
+        for key in ["seq","time","type","payload"] {
+            let el = if key == "payload" { self.get("log-content-header") }
+                else { self.root.query_selector(&format!("[data-sort={key}]"))?.unwrap() };
             let sort = logs.cfg.sorting.iter().flatten().find(|s| s.id == key);
             el.set_attribute("aria-sort", sort.map_or("none",|s| if s.desc {"descending"} else {"ascending"}))?;
         }
