@@ -21,6 +21,8 @@ struct WindowRows {
     marks: Vec<RegExp>,
     width: i32,
     last_top: i32,
+    pinned_bottom: bool,
+    rounding: f64,
     table: bool,
 }
 
@@ -534,12 +536,16 @@ impl LogPage {
         let mut list = self.list.borrow_mut();
         let width = self.scroll.client_width();
         let current = self.scroll.scroll_top();
-        let mut top = current as f64;
-        // Read the old scroll range before replacing any estimated row heights.
-        // Re-evaluate on every draw so even a one-pixel upward scroll releases the edge.
+        let moved = current != list.last_top;
+        // Only a downward scroll can acquire the bottom edge. A redraw at the
+        // same position must preserve a reader's decision to move even 1px up.
         let bottom = !list.table && !logs.cfg.table() && list.generation == logs.generation
-            && current > 0 && current >= list.last_top
-            && self.scroll.scroll_height() - self.scroll.client_height() - current <= 1;
+            && current > 0 && if moved {
+                current > list.last_top && self.scroll.scroll_height() - self.scroll.client_height() - current <= 1
+            } else { list.pinned_bottom };
+        // Keep the fractional offset across inserts instead of rounding every new row.
+        let mut top = current as f64;
+        if !moved && current > 0 && !bottom { top += list.rounding; }
         let visible_tail = if bottom {
             (list.offsets.last().copied().unwrap_or_default() - top).max(0.)
         } else { 0. };
@@ -634,16 +640,14 @@ impl LogPage {
             }
         }
         self.rows.style().set_property("height",&format!("{}px",list.offsets.last().unwrap()))?;
+        let desired = list.offsets[anchor] + within;
         let target = if bottom {
             self.scroll.scroll_height() - self.scroll.client_height()
-        } else {
-            (list.offsets[anchor]+within).round() as i32
-        };
-        let actual = self.scroll.scroll_top();
-        if (actual-target).abs() > 1 || (bottom && actual != target) {
-            self.scroll.set_scroll_top(target);
-        }
+        } else { desired.round() as i32 };
+        if self.scroll.scroll_top() != target { self.scroll.set_scroll_top(target); }
         list.last_top = self.scroll.scroll_top();
+        list.pinned_bottom = bottom;
+        list.rounding = if !bottom && list.last_top == target { desired - target as f64 } else { 0. };
         Ok(())
     }
 
