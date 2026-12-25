@@ -1,15 +1,3 @@
-#app:has(#logs) {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-body:has(#logs) {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
 #page:has(#logs) {
   flex: 1;
   display: flex;
@@ -17,7 +5,7 @@ body:has(#logs) {
   min-height: 0;
   border: 0;
   padding: 0;
-  background: transparent;
+  background: var(--background);
 }
 #page:has(#logs) h1 {
   display: none;
@@ -57,10 +45,16 @@ body:has(#logs) {
   --muted: color-mix(in oklab, var(--color-base-content, var(--text)) 62%, transparent);
 }
 #log-controls {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  background: color-mix(in srgb, var(--panel) 50%, transparent);
+  backdrop-filter: blur(24px);
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px;
+  padding: calc(8px + var(--safe-top)) 8px 8px;
 }
 #logs {
   --edge: color-mix(in srgb, var(--text) 8%, transparent);
@@ -198,10 +192,28 @@ body:has(#logs) {
 }
 #log-scroll {
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 35%, transparent) transparent;
   flex: 1;
   min-height: 0;
   position: relative;
   overflow-anchor: none;
+}
+#logs[data-style='card'] #log-scroll {
+  --bar: 48px;
+  margin-top: calc(-1 * (var(--bar) + var(--safe-top)));
+  padding: calc(var(--bar) + var(--safe-top) + 12px) 12px calc(16px + var(--dock));
+  scroll-padding-top: calc(var(--bar) + var(--safe-top));
+}
+@container (max-width:720.49px) {
+  #logs[data-style='card'] #log-scroll {
+    --bar: 88px;
+  }
+}
+@media (max-width: 768px) {
+  #log-controls {
+    background: var(--panel);
+  }
 }
 #log-rows {
   position: relative;
@@ -331,6 +343,9 @@ body:has(#logs) {
   font-size: 12px;
 }
 #logs[data-style='table'] #log-scroll {
+  margin: 12px 12px calc(12px + var(--dock));
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
   background: var(--panel);
 }
 .log-tr .type {
@@ -376,7 +391,6 @@ body:has(#logs) {
 #logs[data-style='card'] #log-empty {
   background: var(--panel);
   padding: 12px;
-  margin: 12px;
   font-size: 14px;
   line-height: 20px;
   border-radius: 12px;
@@ -565,12 +579,6 @@ body:has(#logs) {
   #log-controls {
     flex-wrap: wrap;
   }
-  @media (max-width: 768px) {
-    /* The mobile shell already supplies both eight-pixel insets. */
-    #log-controls {
-      padding-inline: 0;
-    }
-  }
   #logs #log-level-trigger {
     width: max-content;
     min-width: min(96px, 100% - 176px);
@@ -601,23 +609,6 @@ body:has(#logs) {
     right: 4px;
   }
 }
-@media (max-width: 768px) {
-  #logs[data-style='card'] #log-scroll {
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
-  }
-  body:has(#logs) {
-    padding: 8px;
-  }
-  body:has(#logs) nav {
-    flex-wrap: nowrap;
-    overflow: auto;
-    white-space: nowrap;
-  }
-  body:has(#logs) header {
-    font-size: 13px;
-  }
-}
-
 :root[data-theme='light'] #logs {
   --table-info: #5ac8fa;
   --table-success: #34c759;

@@ -26,30 +26,56 @@ impl Route {
     }
 }
 
-#[component]
-pub fn Shell(vue_path: String) -> impl IntoView {
+use crate::icons;
+
+pub const NAV: [(Route, &str); 5] = [
+    (Route::Overview, icons::SQUARES2_X2),
+    (Route::Proxies, icons::GLOBE_ALT),
+    (Route::Connections, icons::ARROWS_RIGHT_LEFT),
+    (Route::Logs, icons::DOCUMENT_TEXT),
+    (Route::Settings, icons::COG6_TOOTH),
+];
+
+pub fn shell() -> impl IntoView {
     view! {
-        <header>
-            <strong>"NodeKeep"</strong>
-            <span id="connection-status" role="status"></span>
-            <button type="button" id="session-action" data-action="session"></button>
-        </header>
-        <nav aria-label="NodeKeep">
-            {Route::ALL.into_iter().map(|route| view! {
-                <a href=format!("#{}", route.path())>{route.title(Language::English)}</a>
-            }).collect_view()}
-            <a id="vue-nav" href=vue_path>"Vue"</a>
-        </nav>
-        <p id="feedback" role="status"></p>
-        <div id="log-warning" hidden>
-            <span role="alert" id="log-error"></span>
-            <button type="button" data-action="retry-logs" id="retry-logs"></button>
+        <aside id="rail">
+            <nav id="primary-nav" aria-label="NodeKeep">
+                <div id="nav-slider" aria-hidden="true"></div>
+                {NAV.into_iter().map(|(route, icon)| view! {
+                    <a href=format!("#{}", route.path())>
+                        <i inner_html=icon></i><span>{route.title(Language::English)}</span>
+                    </a>
+                }).collect_view()}
+            </nav>
+            <div id="rail-actions">
+                <button id="backend-toggle">
+                    <i inner_html=icons::SERVER></i><span class="phase-dot"></span>
+                    <span id="backend-name"></span><i inner_html=icons::CHEVRON_UP_DOWN></i>
+                </button>
+                <div id="backend-menu">
+                    <div><span class="phase-dot"></span><span id="current-backend"></span></div>
+                    <a href="#/setup"><i inner_html=icons::COG6_TOOTH></i><span id="manage-label"></span></a>
+                </div>
+                <button id="sidebar-toggle" data-action="sidebar" aria-controls="primary-nav">
+                    <i inner_html=icons::ARROW_RIGHT_CIRCLE></i><i inner_html=icons::ARROW_LEFT_CIRCLE></i>
+                </button>
+            </div>
+        </aside>
+        <div id="workspace">
+            <div id="notices">
+                <div id="connection-status" role="status"></div>
+                <p id="feedback" role="status"></p>
+                <div id="log-warning" hidden>
+                    <span role="alert" id="log-error"></span>
+                    <button type="button" data-action="retry-logs" id="retry-logs"></button>
+                </div>
+            </div>
+            <main id="page"></main>
         </div>
-        <main id="page"></main>
     }
 }
 
-pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + use<> {
+pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -> impl IntoView + use<> {
     let lang = prefs.language;
     let body = match route {
         Route::Proxies => view! { <ul id="groups"></ul> }.into_any(),
@@ -87,7 +113,11 @@ pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + 
                         </select>
                     </label>
                     <button type="button" data-action="import">{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
-                    <a href="#/setup">{lang.text("Edit sing-box connection", "编辑 sing-box 连接")}</a>
+                    <button id="split-overview" data-action="split">{lang.text("Separate overview page", "拆分概览页")}</button>
+                    <a id="overview-link" href="#/overview">{Route::Overview.title(lang)}</a>
+                    <button type="button" id="session-action" data-action="session"></button>
+                    <a id="setup-link" href="#/setup">{lang.text("Connection settings", "连接设置")}</a>
+                    <a id="vue-nav" href=vue_path>{lang.text("Return to Vue", "返回 Vue 版")}</a>
                 </div>
             }.into_any()
         }

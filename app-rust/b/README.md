@@ -33,7 +33,7 @@ redirect directory requests to the trailing-slash URL. The sibling layout
 also works under a common path prefix.
 
 `NODEKEEP_VUE_PATH` is a build-time setting for the Vue return links in the
-navigation and recovery screen. Its default is `../vue/`. The browser
+settings and recovery screens. Its default is `../vue/`. The browser
 resolves it relative to the Rust page, including when opened at `index.html`.
 The build accepts same-origin relative paths only. For example, set
 `NODEKEEP_VUE_PATH='../vue/#/proxies'` to return to that Vue route directly.
@@ -168,3 +168,13 @@ Only characters used by the page trigger font requests. The service worker insta
 the range declarations but leaves WOFF2 downloads to the browser HTTP cache.
 Without a cached font or network, system fonts may wrap differently. Log cards
 are measured again when fonts load. See [asset notices](web/THIRD_PARTY_NOTICES.md).
+
+### Navigation preferences
+
+Settings provides the overview, connection controls and the Vue return link.
+The overview also opens directly at `#/overview`. The optional separate
+overview link and the collapsed desktop sidebar use the keys
+`nodekeep-rust-b/config/split-overview-page` (default false) and
+`nodekeep-rust-b/config/is-sidebar-collapsed` (default true). Missing values
+fall back to the corresponding read-only Vue keys, respecting the beta
+reset marker. The mobile dock does not change the desktop preference.

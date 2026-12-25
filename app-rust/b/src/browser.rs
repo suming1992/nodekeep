@@ -110,11 +110,47 @@ impl App {
             let _ = root.set_attribute("lang", self.prefs.language.code());
             let _ = root.set_attribute("data-theme", self.prefs.theme.value());
         }
-        let links = self.document.query_selector_all("nav a[href^='#']").expect("static nav selector");
-        for (index, route) in Route::ALL.into_iter().enumerate() {
-            if let Some(link) = links.item(index as u32) { link.set_text_content(Some(route.title(self.prefs.language))); }
+    }
+
+    // Rust owns its overrides. Never write into the inherited Vue namespace.
+    fn flag(&self, name: &str, default: bool) -> bool {
+        let Some(storage) = &self.storage else { return default };
+        let read = |prefix: &str| storage.get_item(&format!("{prefix}config/{name}")).ok().flatten();
+        read("nodekeep-rust-b/").or_else(|| read("nodekeep-beta/"))
+            .or_else(|| if storage.get_item("nodekeep-beta/reset").ok().flatten().is_none() { read("") } else { None })
+            .and_then(|v| v.parse().ok()).unwrap_or(default)
+    }
+
+    fn navigation(&self, route: Route) -> Result<(), JsValue> {
+        let doc = &self.document;
+        let lang = self.prefs.language;
+        let split = self.flag("split-overview-page", false);
+        let collapsed = self.flag("is-sidebar-collapsed", true);
+        element(doc,"rail")?.toggle_attribute_with_force("data-expanded", !collapsed)?;
+        let toggle = element(doc,"sidebar-toggle")?;
+        toggle.set_attribute("aria-expanded", if collapsed {"false"} else {"true"})?;
+        toggle.set_attribute("aria-label", if collapsed {lang.text("Expand sidebar","展开侧栏")} else {lang.text("Collapse sidebar","收起侧栏")})?;
+        set_text(doc,"manage-label",lang.text("Manage backends","管理后端"));
+        if let Some(button) = doc.get_element_by_id("split-overview") {
+            button.set_attribute("aria-pressed", if split {"true"} else {"false"})?;
         }
-        set_text(&self.document, "vue-nav", self.prefs.language.text("Return to Vue", "返回 Vue 版"));
+        let nav = element(doc,"primary-nav")?.dyn_into::<HtmlElement>()?;
+        nav.style().set_property("--count",if split {"5"} else {"4"})?;
+        let mut active = None;
+        for (i,(target,_)) in view::NAV.into_iter().enumerate() {
+            let link = nav.query_selector(&format!("a[href='#{}']",target.path()))?.ok_or("Missing route")?;
+            let hidden = !split && target == Route::Overview;
+            link.toggle_attribute_with_force("hidden",hidden)?;
+            let label = target.title(lang);
+            link.set_attribute("aria-label",label)?;
+            if let Some(span) = link.query_selector("span")? { span.set_text_content(Some(label)); }
+            if route == target && !hidden {
+                link.set_attribute("aria-current","page")?;
+                active = Some(i - usize::from(!split));
+            } else { link.remove_attribute("aria-current")?; }
+        }
+        element(doc,"nav-slider")?.toggle_attribute_with_force("hidden",active.is_none())?;
+        nav.style().set_property("--active",&active.unwrap_or_default().to_string())
     }
 
     fn target(&self) -> Result<Route, JsValue> {
@@ -144,19 +180,17 @@ impl App {
             b.label.as_deref().filter(|s| !s.is_empty()).unwrap_or_else(|| b.endpoint.split_once("://").map_or(&b.endpoint, |v| v.1))
         }).unwrap_or("NodeKeep");
         self.document.set_title(&format!("{} | {}", name, route.title(self.prefs.language)));
-        let links = self.document.query_selector_all("nav a[href^='#']")?;
-        for index in 0..links.length() {
-            if let Some(link) = links.item(index).and_then(|node| node.dyn_into::<Element>().ok()) {
-                if link.get_attribute("href") == Some(format!("#{}", route.path())) {
-                    link.set_attribute("aria-current", "page")?;
-                } else { link.remove_attribute("aria-current")?; }
-            }
-        }
+        set_text(&self.document,"backend-name",name);
+        set_text(&self.document,"current-backend",name);
+        let vue_path = element(&self.document,"vue-return")?.get_attribute("href").ok_or("Missing Vue return path")?;
+        self.root.set_scroll_top(0);
         let prefs = self.prefs.clone();
         let release = self.document.document_element().and_then(|root| root.get_attribute("data-release"))
             .ok_or("Missing release fingerprint")?;
         let logo = format!("./assets/{release}/icons/icon.svg");
-        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo));
+        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo, vue_path));
+        self.navigation(route)?;
+        self.phase = None;
         if route == Route::Setup {
             self.setup_options(self.prefs.active_id.as_deref().unwrap_or_default())?;
             self.setup_fields()?;
@@ -193,7 +227,11 @@ impl App {
             indicator.set_attribute("data-phase", status)?;
             indicator.set_text_content(Some(label));
             set_text(&self.document, "session-action", if session.wanted { lang.text("Disconnect", "断开") }
-                else { lang.text("Connection settings", "连接设置") });
+                else { lang.text("Retry", "重试") });
+            let rail = element(&self.document,"rail")?;
+            rail.set_attribute("data-phase",status)?;
+            let name = element(&self.document,"backend-name")?.text_content().unwrap_or_default();
+            element(&self.document,"backend-toggle")?.set_attribute("aria-label",&format!("{name} · {label}"))?;
         }
         let warning = element(&self.document, "log-warning")?;
         if session.log_retry.streak != 0 {
@@ -362,6 +400,14 @@ impl App {
 
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            "sidebar" | "split" => {
+                let (name, default) = if action == "sidebar" { ("is-sidebar-collapsed",true) } else { ("split-overview-page",false) };
+                let value = !self.flag(name,default);
+                if !self.storage.as_ref().is_some_and(|s| s.set_item(&format!("nodekeep-rust-b/config/{name}"),&value.to_string()).is_ok()) {
+                    self.feedback("Settings could not be saved","设置保存失败");
+                }
+                if let Some(route) = self.route { self.navigation(route)?; }
+            }
             "retry-logs" => {
                 self.session.borrow_mut().retry_logs();
                 self.refresh()?;
@@ -370,6 +416,9 @@ impl App {
                 if self.session.borrow().wanted {
                     self.session.borrow_mut().stop();
                     self.login_navigation = false;
+                    self.refresh()?;
+                } else if let Some(backend) = self.prefs.active_backend().cloned() {
+                    self.change_connection(Some(backend));
                     self.refresh()?;
                 } else { self.window.location().set_hash("/setup")?; }
             }
@@ -499,8 +548,9 @@ pub fn start() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("Missing window")?;
     let doc = window.document().ok_or("Missing document")?;
     let host = element(&doc, "app")?.dyn_into::<HtmlElement>()?;
-    let vue_path = element(&doc, "vue-return")?.get_attribute("href").ok_or("Missing Vue return path")?;
-    leptos::mount::mount_to(host.clone(), move || view::Shell(view::ShellProps { vue_path })).forget();
+    leptos::mount::mount_to(host.clone(), view::shell).forget();
+    element(&doc, "backend-toggle")?.set_attribute("popovertarget", "backend-menu")?;
+    element(&doc, "backend-menu")?.set_attribute("popover", "auto")?;
     let root = element(&doc, "page")?.dyn_into::<HtmlElement>()?;
     let storage = window.local_storage().ok().flatten();
     let prefs = Preferences::load(&window, storage.as_ref());
@@ -515,6 +565,12 @@ pub fn start() -> Result<(), JsValue> {
     })?;
     let weak = Rc::downgrade(&app);
     let click = Listener::new(&host, "click", move |event| {
+        if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            && let Ok(Some(menu)) = target.closest("#backend-menu")
+            && target.closest("a").ok().flatten().is_some()
+            && let Some(menu) = menu.dyn_ref::<HtmlElement>() {
+            let _ = menu.hide_popover();
+        }
         let action = event.target().and_then(|target| target.dyn_into::<Element>().ok())
             .and_then(|target| target.closest("[data-action]").ok().flatten())
             .and_then(|target| target.get_attribute("data-action"));
@@ -534,6 +590,11 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let storage = Listener::new(&window, "storage", move |event| {
         let event: StorageEvent = event.unchecked_into();
+        if event.key().is_some_and(|key| key.ends_with("config/is-sidebar-collapsed") || key.ends_with("config/split-overview-page"))
+            && let Some(app) = weak.upgrade() {
+            let app = app.borrow();
+            if let Some(route) = app.route { let _ = app.navigation(route); }
+        }
         if event.key().is_none_or(|key| key == crate::log_settings::KEY) && let Some(app) = weak.upgrade() {
             let mut app = app.borrow_mut();
             app.reload_logs();

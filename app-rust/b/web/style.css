@@ -46,35 +46,12 @@
   box-sizing: border-box;
 }
 body {
-  max-width: 74rem;
-  margin: auto;
-  padding: 0.85rem;
+  margin: 0;
 }
-header,
-nav,
 #recovery {
   background: var(--panel);
 }
-header,
-nav {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.55rem;
-  border-bottom: 1px solid var(--border);
-}
-header strong {
-  margin-inline-end: auto;
-}
-nav a {
-  display: inline-block;
-  padding: 0.45rem;
-}
-nav a[aria-current] {
-  background: var(--background);
-  font-weight: 700;
-}
+
 a {
   color: var(--link);
 }
@@ -161,4 +138,419 @@ canvas {
 }
 .chart-legend :last-child {
   color: var(--download);
+}
+
+/* One route list serves both sidebar and floating dock. */
+#app {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  --dock: 0px;
+  --edge: color-mix(in srgb, var(--text) 8%, transparent);
+  --selection: color-mix(in srgb, var(--text) 9%, transparent);
+  --slide: cubic-bezier(0.32, 0.72, 0, 1);
+}
+#workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+}
+/* A visible notice takes the safe inset instead of the control bar. */
+#workspace {
+  --safe-top: 0px;
+}
+#workspace:has(#logs):not(
+    :has(
+      #feedback:not(:empty),
+      #log-warning:not([hidden]),
+      #connection-status:not([data-phase='online'], [data-phase='connecting'])
+    )
+  ) {
+  --safe-top: env(safe-area-inset-top);
+  padding-top: 0;
+}
+#page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: calc(12px + var(--dock));
+}
+#page:has(#logs) {
+  overflow: hidden;
+}
+#notices {
+  max-height: 30dvh;
+  overflow: auto;
+  flex: none;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#feedback,
+#connection-status,
+#log-warning {
+  margin: 0;
+  padding: 4px 12px;
+}
+#connection-status:is([data-phase='online'], [data-phase='connecting']) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  padding: 0;
+}
+#log-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#rail {
+  z-index: 4;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 72px;
+  padding: 8px 0;
+  background: var(--background);
+  box-shadow: inset -1px 0 color-mix(in srgb, var(--color-base-300) 30%, transparent);
+  transition: width 0.32s cubic-bezier(0.34, 0.1, 0.2, 1);
+}
+#primary-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  --item: 40px;
+  --gap: 6px;
+  gap: var(--gap);
+  margin-top: 4px;
+  width: 40px;
+}
+#primary-nav a,
+#rail-actions button,
+#backend-menu :is(div, a) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: 8px;
+}
+#primary-nav a {
+  height: var(--item);
+  position: relative;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+#rail i,
+#rail svg {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+#primary-nav :is(i, svg) {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.75;
+}
+#nav-slider {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--item);
+  border-radius: 8px;
+  background: var(--selection);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 3%, transparent);
+  transform: translateY(calc(var(--active) * (var(--item) + var(--gap))));
+  transition: transform 0.24s var(--slide);
+  pointer-events: none;
+}
+#primary-nav a[aria-current] {
+  font-weight: 500;
+}
+#rail :is(a, button):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  #rail :is(a, button):hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
+}
+#rail :is(a, button):active {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+#rail-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+#rail-actions button {
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--background);
+  cursor: pointer;
+}
+#backend-toggle {
+  position: relative;
+  anchor-name: --backend;
+}
+.phase-dot {
+  display: block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #dd6344;
+}
+#rail[data-phase='online'] .phase-dot {
+  background: #6ea68e;
+}
+#rail:is([data-phase='connecting'], [data-phase='retrying']) .phase-dot {
+  background: #e09b32;
+}
+#backend-name,
+#current-backend {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  text-align: left;
+}
+#backend-menu {
+  position: fixed;
+  inset: auto auto 48px 76px;
+  margin: 0;
+  width: 224px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 14px;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 10px 15px -3px #0001,
+    0 4px 6px -4px #0002;
+}
+#backend-menu :is(div, a) {
+  height: 32px;
+  gap: 8px;
+  justify-content: flex-start;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+#backend-menu div {
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  margin-bottom: 8px;
+}
+#backend-menu a {
+  position: relative;
+}
+#backend-menu a::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+#backend-menu :is(i, svg),
+#backend-toggle i:last-child :is(svg) {
+  width: 16px;
+  height: 16px;
+  opacity: 0.75;
+}
+#rail:not([data-expanded])
+  :is(#sidebar-toggle i:last-child, #backend-name, #backend-toggle i:last-child),
+#rail[data-expanded] :is(#sidebar-toggle i:first-child, #backend-toggle i:first-child) {
+  display: none;
+}
+#rail:not([data-expanded]) #backend-toggle .phase-dot {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+}
+@media (width>768px) {
+  #rail:not([data-expanded]) #primary-nav a span {
+    display: none;
+  }
+  #rail[data-expanded] {
+    width: 256px;
+    padding-inline: 8px;
+  }
+  #rail[data-expanded] #primary-nav {
+    --item: 36px;
+    --gap: 4px;
+    width: calc(100% - 8px);
+  }
+  #rail[data-expanded] #primary-nav a {
+    justify-content: start;
+    padding: 6px 10px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #rail[data-expanded] #rail-actions {
+    width: 100%;
+    align-items: start;
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 8px;
+  }
+  #rail[data-expanded] #backend-toggle {
+    width: 100%;
+    border-radius: 10px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+  #rail[data-expanded] #backend-menu {
+    left: 16px;
+    bottom: 100px;
+  }
+  #rail:not([data-expanded]) #primary-nav a:is(:hover, :focus-visible)::after {
+    content: attr(aria-label);
+    position: absolute;
+    left: calc(100% + 8px);
+    z-index: 1;
+    padding: 5px 9px;
+    background: var(--color-neutral);
+    color: #f5f5f7;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.4;
+    box-shadow:
+      0 4px 6px -1px #0002,
+      0 2px 4px -2px #0002;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  #rail:not([data-expanded]) #primary-nav a:is(:hover, :focus-visible)::before {
+    content: '';
+    position: absolute;
+    left: 100%;
+    border: 4px solid transparent;
+    border-right-color: var(--color-neutral);
+  }
+}
+@media (width>768px) and (max-height: 370px) {
+  #rail {
+    overflow: auto;
+  }
+}
+#split-overview[aria-pressed='true'] {
+  background: var(--color-primary);
+  color: var(--panel);
+}
+@keyframes nav-tap {
+  35% {
+    transform: scale(0.85) rotate(-10deg);
+  }
+  65% {
+    transform: scale(1.08);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #primary-nav a[aria-current] i {
+    animation: nav-tap 0.65s ease-out;
+  }
+}
+@media (max-width: 768px) {
+  #app {
+    --dock: calc(70px + env(safe-area-inset-bottom));
+  }
+  #rail {
+    position: fixed;
+    inset: auto 12px calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    height: 62px;
+    padding: 4px;
+    border-radius: 999px;
+    border: 1px solid var(--edge);
+    background: color-mix(in srgb, var(--panel) 20%, transparent);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow:
+      0 4px 16px color-mix(in srgb, var(--text) 6%, transparent),
+      inset 0 1px 0 #ffffff59,
+      inset 0 0 0 1px #ffffff0f;
+    transition: none;
+  }
+  #app::after {
+    content: '';
+    position: fixed;
+    inset: auto 0 0;
+    height: env(safe-area-inset-bottom);
+    pointer-events: none;
+    background: linear-gradient(transparent, rgb(0 0 0 / 18%));
+  }
+  #rail-actions {
+    display: none;
+  }
+  #primary-nav {
+    --item: 52px;
+    width: 100%;
+    margin: 0;
+    flex-direction: row;
+    gap: 0;
+  }
+  #primary-nav a {
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 12px;
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: color-mix(in srgb, var(--text) 75%, transparent);
+  }
+  #primary-nav a span {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #primary-nav :is(i, svg) {
+    width: 20.8px;
+    height: 20.8px;
+    stroke-width: 1.5;
+  }
+  #primary-nav a[aria-current] {
+    font-weight: 600;
+    color: var(--color-primary);
+  }
+  #nav-slider {
+    width: calc(100% / var(--count));
+    border-radius: 999px;
+    box-shadow: none;
+    transform: translateX(calc(100% * var(--active)));
+    transition-duration: 0.35s;
+  }
+  #rail #primary-nav a:focus-visible {
+    outline-offset: -2px;
+  }
+  #primary-nav a:active {
+    scale: 0.92;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #rail,
+  #nav-slider {
+    transition: none;
+  }
 }

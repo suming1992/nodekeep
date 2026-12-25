@@ -145,23 +145,3 @@
 #logs .search-box input::placeholder {
   color: light-dark(rgb(29 29 31 / 66%), rgb(245 245 247 / 50%));
 }
-#app:has(#logs) nav {
-  scrollbar-width: none;
-}
-#app:has(#logs) nav a {
-  text-decoration: none;
-  border-radius: 8px;
-}
-#app:has(#logs) nav a[aria-current] {
-  color: var(--text);
-}
-@media (max-width: 768px) {
-  #app:has(#logs) nav {
-    gap: 4px;
-    padding: 4px;
-    font-size: 14px;
-  }
-  #app:has(#logs) nav a {
-    padding: 8px;
-  }
-}
