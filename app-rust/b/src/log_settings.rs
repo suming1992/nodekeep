@@ -1,4 +1,4 @@
-use crate::sorting::Sort;
+use crate::{settings::Import, sorting::Sort};
 use serde::{Deserialize, Serialize};
 use web_sys::Storage;
 
@@ -57,39 +57,50 @@ impl Options {
         storage.ok_or(())?.set_item(KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
     }
 
-    pub fn import(storage: &Storage) -> Result<bool, ()> {
+    pub fn import(storage: &Storage) -> Result<Import, ()> {
         let read = |key: &str| storage.get_item(key).map_err(|_| ());
         let mut cfg = Self::parse(read(KEY)?);
-        if cfg.imported { return Ok(false); }
+        if cfg.imported { return Ok(Import::AlreadyImported); }
         let inherit = read("nodekeep-beta/reset")?.is_none();
         let get = |name: &str| -> Result<Option<String>, ()> {
             let v = read(&format!("nodekeep-beta/config/{name}"))?;
             if v.is_none() && inherit { read(&format!("config/{name}")) } else { Ok(v) }
         };
-        let json = |s: Option<String>| s.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or(serde_json::Value::Null);
-        if cfg.level.is_none() { cfg.level = get("log-level")?; }
-        if cfg.hide.is_none() { cfg.hide = get("log-filter-regex")?; }
-        if cfg.enabled.is_none() { cfg.enabled = json(get("log-filter-enabled")?).as_bool(); }
-        if cfg.limit.is_none() { cfg.limit = json(get("log-retention-limit")?).as_f64(); }
-        if cfg.style.is_none() { cfg.style = get("log-display-style")?.filter(|v| matches!(v.as_str(), "card" | "table")); }
-        if cfg.sorting.is_none() { cfg.sorting = array(&json(get("logs-table-sorting")?)); }
-        if cfg.labels.is_none() { cfg.labels = array(&json(get("source-ip-label-list")?)); }
+        let mut report = LegacyFields::default();
+        // Existing Rust values, including false and empty arrays, have priority.
+        if cfg.level.is_none() {
+            cfg.level = report.field(get("log-level")?, |v| {
+                matches!(v.to_ascii_lowercase().as_str(), "silent" | "panic" | "fatal" | "error" |
+                    "warn" | "warning" | "info" | "debug" | "trace").then_some(v)
+            });
+        }
+        if cfg.hide.is_none() { cfg.hide = report.field(get("log-filter-regex")?, Some); }
+        if cfg.enabled.is_none() { cfg.enabled = report.json(get("log-filter-enabled")?); }
+        if cfg.limit.is_none() { cfg.limit = report.json(get("log-retention-limit")?); }
+        if cfg.style.is_none() {
+            cfg.style = report.field(get("log-display-style")?, |v| matches!(v.as_str(), "card" | "table").then_some(v));
+        }
+        if cfg.sorting.is_none() { cfg.sorting = report.list(get("logs-table-sorting")?); }
+        if cfg.labels.is_none() { cfg.labels = report.list(get("source-ip-label-list")?); }
         if cfg.density.is_none() {
-            cfg.density = match get("connection-table-size")? {
+            let size = match get("connection-table-size")? {
                 Some(v) => Some(v),
                 None => get("connecticon-table-size")?,
-            }.filter(|v| matches!(v.as_str(), "small" | "large"));
+            };
+            cfg.density = report.field(size, |v| matches!(v.as_str(), "small" | "large").then_some(v));
         }
-        if cfg.animation.is_none() { cfg.animation = json(get("scroll-animation-effect")?).as_bool(); }
+        if cfg.animation.is_none() { cfg.animation = report.json(get("scroll-animation-effect")?); }
         if cfg.history.is_none() {
-            cfg.history = array(&json(match read("nodekeep-beta/cache/log-search-history")? {
+            cfg.history = report.list(match read("nodekeep-beta/cache/log-search-history")? {
                 Some(v) => Some(v),
                 None => get("log-search-history")?,
-            }));
+            });
         }
+        let skipped = report.skipped;
+        if !report.applied { return Ok(Import::NoSupportedValues { skipped }); }
         cfg.imported = true;
         cfg.save(Some(storage))?;
-        Ok(true)
+        Ok(Import::Applied { skipped })
     }
 
     pub fn level(&self) -> &str { self.level.as_deref().unwrap_or("info") }
@@ -99,5 +110,39 @@ impl Options {
             "silent" => None, "panic" => Some(0), "fatal" => Some(1), "error" => Some(2),
             "warn" | "warning" => Some(3), "debug" => Some(5), "trace" => Some(6), _ => Some(4),
         }
+    }
+}
+
+#[derive(Default)]
+struct LegacyFields {
+    applied: bool,
+    skipped: u32,
+}
+
+impl LegacyFields {
+    fn field<T>(&mut self, raw: Option<String>, parse: impl FnOnce(String) -> Option<T>) -> Option<T> {
+        let parsed = parse(raw?);
+        self.applied |= parsed.is_some();
+        self.skipped += u32::from(parsed.is_none());
+        parsed
+    }
+
+    fn json<T: serde::de::DeserializeOwned>(&mut self, raw: Option<String>) -> Option<T> {
+        self.field(raw, |v| serde_json::from_str(&v).ok())
+    }
+
+    fn list<T: serde::de::DeserializeOwned>(&mut self, raw: Option<String>) -> Option<Vec<T>> {
+        let raw = raw?;
+        let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
+            self.skipped += 1;
+            return None;
+        };
+        let count = items.len();
+        let valid: Vec<T> = items.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect();
+        self.skipped += (count - valid.len()) as u32;
+        // A real empty list is a value. An entirely malformed one can be repaired and retried.
+        if count > 0 && valid.is_empty() { return None; }
+        self.applied = true;
+        Some(valid)
     }
 }

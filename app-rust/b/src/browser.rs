@@ -343,6 +343,16 @@ impl App {
         set_text(&self.document, "feedback", self.prefs.language.text(english, chinese));
     }
 
+    fn report_skipped(&self, applied: bool, skipped: u32) {
+        let message = match (self.prefs.language, applied) {
+            (Language::English, true) => format!("Imported supported settings. Invalid values skipped: {skipped}."),
+            (Language::English, false) => format!("No supported settings found. Invalid values skipped: {skipped}."),
+            (Language::Chinese, true) => format!("已导入支持的设置，跳过 {skipped} 个无效值。"),
+            (Language::Chinese, false) => format!("未找到可导入的设置，跳过 {skipped} 个无效值。"),
+        };
+        set_text(&self.document, "feedback", &message);
+    }
+
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
             "retry-logs" => {
@@ -359,12 +369,22 @@ impl App {
             "import" => {
                 let mut next = Preferences::load(&self.window, self.storage.as_ref());
                 let imported = self.storage.as_ref().ok_or(()).and_then(|storage| {
-                    let result = next.import(storage)?;
-                    if crate::log_settings::Options::import(storage)? {
-                        self.reload_logs();
-                        if !matches!(result, Import::Applied { .. }) { return Ok(Import::Applied { skipped: 0 }); }
+                    let prefs = next.import(storage)?;
+                    let logs = crate::log_settings::Options::import(storage)?;
+                    if matches!(logs, Import::Applied { .. }) { self.reload_logs(); }
+                    let mut skipped = 0;
+                    let mut applied = false;
+                    let mut previous = false;
+                    for result in [prefs, logs] {
+                        match result {
+                            Import::Applied { skipped: n } => { applied = true; skipped += n; }
+                            Import::NoSupportedValues { skipped: n } => skipped += n,
+                            Import::AlreadyImported => previous = true,
+                        }
                     }
-                    Ok(result)
+                    Ok(if applied { Import::Applied { skipped } }
+                        else if previous && skipped == 0 { Import::AlreadyImported }
+                        else { Import::NoSupportedValues { skipped } })
                 });
                 match imported {
                     Ok(Import::Applied { skipped }) => {
@@ -373,9 +393,9 @@ impl App {
                         self.phase = None;
                         self.navigate(true)?;
                         if skipped == 0 { self.feedback("Settings imported", "已导入设置"); }
-                        else { self.feedback("Imported supported settings. Invalid values were skipped.", "已导入支持的设置，跳过无效值。"); }
+                        else { self.report_skipped(true, skipped); }
                     }
-                    Ok(Import::NoSupportedValues { skipped }) if skipped > 0 => self.feedback("No supported values. Some stored values were invalid.", "没有可导入的值，部分旧设置无效。"),
+                    Ok(Import::NoSupportedValues { skipped }) if skipped > 0 => self.report_skipped(false, skipped),
                     Ok(Import::NoSupportedValues { .. }) => self.feedback("No supported settings found", "未找到可导入的设置"),
                     Ok(Import::AlreadyImported) => self.feedback("Settings already imported", "已经导入过设置"),
                     Err(()) => self.feedback("Settings could not be imported", "设置导入失败"),
