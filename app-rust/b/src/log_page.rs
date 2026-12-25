@@ -120,14 +120,11 @@ impl LogPage {
             </div>
             <div id="log-scroll" tabindex="0">
                 <div id="log-header" role="row">
-                    <button data-sort="seq">#</button><button data-sort="time">{time}</button>
-                    <button data-sort="type">{level}</button><span id="log-content-header">{content}</span>
+                    <button data-sort="seq">#{up}{down}</button><button data-sort="time">{time}{up}{down}</button>
+                    <button data-sort="type">{level}{up}{down}</button><span id="log-content-header">{content}</span>
                 </div>
                 <div id="log-rows"></div><div id="log-empty">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                        <ellipse cx="12" cy="5" rx="9" ry="3"/>
-                        <path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>
-                    </svg><span>{empty}</span>
+                    {stack}<span>{empty}</span>
                 </div>
             </div>
             <dialog id="log-dialog" aria-labelledby="log-dialog-title">
@@ -139,6 +136,7 @@ impl LogPage {
                     <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled"></div>
                 </div>
             </dialog><div id="log-notice" role="status"></div>"#,
+            stack=icons::CIRCLE_STACK,up=icons::ARROW_UP_CIRCLE,down=icons::ARROW_DOWN_CIRCLE,
             question=icons::QUESTION_MARK_CIRCLE,cross=icons::X_MARK,settings_icon=icons::WRENCH_SCREWDRIVER,download_icon=icons::ARROW_DOWN_TRAY,
             level=t("Log level","日志等级"),kind=t("Log type","日志类型"),search=t("Search | Regex","搜索 | Regex"),
             clear=t("Clear","清空"),settings=t("Log settings","日志设置"),download=t("Download","下载"),
