@@ -1,5 +1,5 @@
 use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Import, Language, Preferences, Theme}, view::{self, Route}};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
 
@@ -56,6 +56,7 @@ struct App {
     displayed: Option<u64>,
     phase: Option<Phase>,
     login_navigation: bool,
+    saved_until: Cell<Option<f64>>,
     listeners: Vec<Listener>,
     timer: Option<(i32, Closure<dyn FnMut()>)>,
 }
@@ -173,6 +174,7 @@ impl App {
     fn navigate(&mut self, force: bool) -> Result<(), JsValue> {
         let route = self.target()?;
         if self.route == Some(route) && !force { return Ok(()); }
+        if self.saved_until.get().is_some() { self.feedback("", ""); }
         self.page.take();
         self.route = Some(route);
         self.displayed = None;
@@ -385,6 +387,7 @@ impl App {
     }
 
     fn feedback(&self, english: &'static str, chinese: &'static str) {
+        self.saved_until.set(None);
         set_text(&self.document, "feedback", self.prefs.language.text(english, chinese));
     }
 
@@ -395,6 +398,7 @@ impl App {
             (Language::Chinese, true) => format!("已导入支持的设置，跳过 {skipped} 个无效值。"),
             (Language::Chinese, false) => format!("未找到可导入的设置，跳过 {skipped} 个无效值。"),
         };
+        self.saved_until.set(None);
         set_text(&self.document, "feedback", &message);
     }
 
@@ -495,8 +499,10 @@ impl App {
         self.apply_preferences();
         self.phase = None;
         self.navigate(true)?;
-        if saved { self.feedback("Settings saved", "设置已保存"); }
-        else { self.feedback("Settings could not be saved", "设置保存失败"); }
+        if saved {
+            self.feedback("Settings saved", "设置已保存");
+            self.saved_until.set(Some(monotonic_ms() + 2000.));
+        } else { self.feedback("Settings could not be saved", "设置保存失败"); }
         Ok(())
     }
 
@@ -526,6 +532,9 @@ impl App {
     }
 
     fn tick(&mut self) -> Result<(), JsValue> {
+        if self.saved_until.get().is_some_and(|end| monotonic_ms() >= end) {
+            self.feedback("", "");
+        }
         Session::tick(&self.session, &self.window);
         let phase = self.session.borrow().phase;
         if self.login_navigation && phase == Phase::Online {
@@ -557,7 +566,7 @@ pub fn start() -> Result<(), JsValue> {
     let app = Rc::new(RefCell::new(App {
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,
-        displayed: None, phase: None, login_navigation: false, listeners: Vec::new(), timer: None,
+        displayed: None, phase: None, login_navigation: false, saved_until: Cell::new(None), listeners: Vec::new(), timer: None,
     }));
     let weak = Rc::downgrade(&app);
     let hash = Listener::new(&window, "hashchange", move |_| {
