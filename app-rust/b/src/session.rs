@@ -1,6 +1,6 @@
 use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport::{self, Connection}, wire};
 use crate::envelope::{Failure, Retry};
-use js_sys::{ArrayBuffer, Date};
+use js_sys::ArrayBuffer;
 use prost::Message;
 use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
@@ -226,7 +226,7 @@ impl Session {
     }
 
     pub fn tick(handle: &Rc<RefCell<Self>>, window: &Window) {
-        let now = Date::now();
+        let now = crate::browser::monotonic_ms();
         let mut state = handle.borrow_mut();
         state.closing.retain(|socket| socket.ready_state() != WebSocket::CLOSED);
         if !state.wanted || !state.closing.is_empty() { return; }
@@ -355,7 +355,7 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                         let _ = active.transport.socket.close();
                         if stream == Stream::Logs && matches!(failure, Failure::Oversize | Failure::Allocation) {
                             active.oversize = true;
-                            log_retry.failed(Date::now(), true);
+                            log_retry.failed(crate::browser::monotonic_ms(), true);
                         }
                     }
                 }

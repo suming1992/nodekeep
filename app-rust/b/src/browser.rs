@@ -3,6 +3,13 @@ use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
 
+// Browser-relative milliseconds for elapsed time only. Display and export use local Date.
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub fn monotonic_ms() -> f64;
+}
+
 pub struct Listener {
     target: EventTarget,
     name: &'static str,

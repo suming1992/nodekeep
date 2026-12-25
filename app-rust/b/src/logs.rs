@@ -142,7 +142,7 @@ impl Logs {
     pub fn arm(&mut self) {
         if self.paused || !self.scheduled || self.tail.is_some() { return; }
         let Some(window) = web_sys::window() else { return; };
-        let delay = (self.deadline - Date::now()).ceil().max(1.) as i32;
+        let delay = (self.deadline - crate::browser::monotonic_ms()).ceil().max(1.) as i32;
         let callback = Closure::new(|| crate::browser::publish_logs(true));
         if let Ok(id) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
             callback.as_ref().unchecked_ref(), delay,
@@ -157,7 +157,7 @@ impl Logs {
     }
 
     pub fn flush(&mut self, force: bool) {
-        let now = Date::now();
+        let now = crate::browser::monotonic_ms();
         if self.paused || (!force && (!self.scheduled || now < self.deadline)) { return; }
         self.scheduled = false;
         self.tail = None;
