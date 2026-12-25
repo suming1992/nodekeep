@@ -94,6 +94,7 @@ body:has(#logs) {
   font-size: 20px;
 }
 .search-box {
+  min-width: 0;
   position: relative;
 }
 #log-search {
@@ -298,7 +299,10 @@ body:has(#logs) {
 }
 @container (max-width: 720.49px) {
   #log-controls {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) max(60%, min(216px, 66%));
+  }
+  #log-controls .ui-select {
+    padding-inline: 8px 28px;
   }
   .log-actions {
     grid-row: 1;
