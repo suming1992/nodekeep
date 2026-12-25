@@ -111,7 +111,9 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 #logs #log-level-trigger {
-  width: 120px;
+  width: max-content;
+  min-width: 120px;
+  flex: none;
 }
 .log-query,
 .log-actions,
