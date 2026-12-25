@@ -1,6 +1,7 @@
+use crate::controls::{self, Action, Controls};
 use crate::{browser::Listener, logs::{Logs, Row, LEVELS, words}, session::{Phase, Session}, settings::Language, sorting};
 use js_sys::{JsString, RegExp, Reflect};
-use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
 use web_sys::{Document, Element, HtmlElement, HtmlInputElement, HtmlSelectElement, MouseEvent, ResizeObserver, Storage};
 
@@ -78,8 +79,8 @@ pub struct LogPage {
     session: Rc<RefCell<Session>>,
     storage: Option<Storage>,
     list: RefCell<WindowRows>,
-    history_pending: Cell<bool>,
-    composing: Cell<bool>,
+    controls: RefCell<Controls>,
+    history: controls::History,
     listeners: RefCell<Vec<Listener>>,
     observer: RefCell<Option<(ResizeObserver, Closure<dyn FnMut()>)>>,
 }
@@ -98,11 +99,12 @@ impl LogPage {
     pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("logs").ok_or("missing logs root")?;
         let t = |en,zh| lang.text(en,zh);
+        root.set_attribute("data-control-host","")?;
         root.set_inner_html(&format!(r#"
             <div id="log-controls">
                 <select id="log-level" aria-label="{level}"></select>
                 <select id="log-type" aria-label="{kind}"></select>
-                <div class="search-box"><input type="text" id="log-search" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">×</button></div>
+                <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">×</button></div>
                 <div class="log-actions">
                     <button id="log-settings" aria-label="{settings}">⚙</button>
                     <button id="log-export" aria-label="{download}">⇩</button>
@@ -137,7 +139,7 @@ impl LogPage {
             doc: doc.clone(), root, session, lang, storage,
             scroll: doc.get_element_by_id("log-scroll").unwrap().unchecked_into(),
             rows: doc.get_element_by_id("log-rows").unwrap().unchecked_into(),
-            history_pending: Cell::default(), composing: Cell::default(), list: RefCell::default(), listeners: RefCell::default(), observer: RefCell::default(),
+            controls: RefCell::default(), history: controls::History::default(), list: RefCell::default(), listeners: RefCell::default(), observer: RefCell::default(),
         });
         {
             let session = page.session.borrow();
@@ -150,7 +152,36 @@ impl LogPage {
             page.input("log-limit").set_value(&logs.cfg.limit.unwrap_or(1000.).to_string());
             page.input("log-rule").set_value(logs.cfg.hide.as_deref().unwrap_or_default());
         }
-        for name in ["click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
+        for (id,label) in [("log-level",t("Log level","日志等级")),("log-type",t("Log type","日志类型")),("log-style",t("Log style","日志样式"))] {
+            controls::enhance(doc,&page.select(id),label)?;
+        }
+        let weak = Rc::downgrade(&page);
+        page.listeners.borrow_mut().push(Listener::new(doc,"pointerdown",move |event| {
+            if let Some(page) = weak.upgrade() && let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+                && target.closest(".ui-menu,.ui-select,#log-search").ok().flatten().is_none() {
+                page.controls.borrow_mut().dismiss();
+            }
+        })?);
+        for target in [page.get("log-dialog"),page.root.query_selector(".dialog-body")?.unwrap()] {
+            let weak = Rc::downgrade(&page);
+            let name = if target.tag_name()=="DIALOG" {"close"} else {"scroll"};
+            page.listeners.borrow_mut().push(Listener::new(&target,name,move |_| {
+                if let Some(page) = weak.upgrade() {
+                    if name=="close" {
+                        // A queued close event may arrive after the next showModal.
+                        if !page.get("log-dialog").has_attribute("open") { page.controls.borrow_mut().dismiss(); }
+                    }
+                    else { let _ = page.controls.borrow().reposition(); }
+                }
+            })?);
+        }
+        if let Some(window) = doc.default_view() {
+            let weak = Rc::downgrade(&page);
+            page.listeners.borrow_mut().push(Listener::new(&window,"resize",move |_| {
+                if let Some(page) = weak.upgrade() { let _ = page.controls.borrow().reposition(); }
+            })?);
+        }
+        for name in ["mouseover","mouseout","touchstart","touchmove","touchend","touchcancel","click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
             let weak = Rc::downgrade(&page);
             let listener = Listener::new(&page.root,name,move |event| {
                 if let Some(page) = weak.upgrade() && let Err(_) = page.event(event) { page.failure(); }
@@ -163,10 +194,14 @@ impl LogPage {
         })?);
         let weak = Rc::downgrade(&page);
         let cb = Closure::<dyn FnMut()>::new(move || {
-            if let Some(page) = weak.upgrade() { let _ = page.draw(true); }
+            if let Some(page) = weak.upgrade() {
+                let _ = page.controls.borrow().reposition();
+                let _ = page.draw(true);
+            }
         });
         let observer = ResizeObserver::new(cb.as_ref().unchecked_ref())?;
         observer.observe(&page.scroll);
+        observer.observe(&page.get("log-dialog"));
         *page.observer.borrow_mut() = Some((observer,cb));
         page.refresh()?;
         Ok(page)
@@ -209,10 +244,81 @@ impl LogPage {
         Ok(())
     }
 
+    fn event_change(&self, select:&HtmlSelectElement) -> Result {
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        select.dispatch_event(&web_sys::Event::new_with_event_init_dict("change",&init)?)?;
+        Ok(())
+    }
+
+    fn open_menu(&self,target:&Element) -> Result {
+        let session = self.session.borrow();
+        let logs = &session.data.logs;
+        if target.id()=="log-type-trigger" { self.choices(logs)?; }
+        let history = (target.id()=="log-search").then(|| logs.cfg.history.as_deref().unwrap_or_default());
+        self.controls.borrow_mut().open(target,history,self.lang.text("Delete","删除"))
+    }
+
     fn event(&self, event: web_sys::Event) -> Result {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return Ok(()); };
         let id = target.id();
         let kind = event.type_();
+        if kind=="keydown" && self.history.composing.get() {
+            if target.has_attribute("data-select") { event.prevent_default(); }
+            return Ok(());
+        }
+        let action = {
+            let Ok(mut controls) = self.controls.try_borrow_mut() else { return Ok(()); };
+            controls.event(&target,&event)?
+        };
+        match action {
+            Action::Handled => return Ok(()),
+            Action::Select(id,value) => {
+                let select=self.select(&id);
+                if select.value()!=value {
+                    select.set_value(&value);
+                    return self.event_change(&select);
+                }
+                return Ok(());
+            }
+            Action::Delete(value,index) => {
+                if JsString::from(self.input("log-search").value()).trim().as_string().as_ref()==Some(&value) {
+                    self.history.pending(false);
+                }
+                let mut session=self.session.borrow_mut();
+                let cfg=&mut session.data.logs.cfg;
+                cfg.history.get_or_insert_default().retain(|v| v!=&value);
+                if cfg.save(self.storage.as_ref()).is_err() { self.failure(); }
+                drop(session);
+                self.open_menu(&self.get("log-search"))?;
+                return self.controls.borrow_mut().clamp_active(index);
+            }
+            Action::History(value) => {
+                self.input("log-search").set_value(&value);
+                self.history.pending(true);
+                self.commit_history();
+                let mut session=self.session.borrow_mut();
+                session.data.logs.search=value;
+                session.data.logs.revision+=1;
+                drop(session);
+                self.scroll.set_scroll_top(0);
+                self.rows.set_text_content(None);
+                self.list.borrow_mut().nodes.clear();
+                return self.refresh();
+            }
+            Action::Pass => {}
+        }
+        if target.has_attribute("data-select") || id=="log-search" {
+            let key=event.dyn_ref::<web_sys::KeyboardEvent>().map(|e| e.key()).unwrap_or_default();
+            if kind=="click" || (kind=="keydown" && (matches!(key.as_str(),"ArrowUp"|"ArrowDown")
+                || (id!="log-search" && matches!(key.as_str(),"Enter"|" ")))) {
+                if kind=="keydown" { event.prevent_default(); }
+                if self.controls.borrow().opened(&id) { self.controls.borrow_mut().dismiss(); }
+                else { self.open_menu(&target)?; }
+                return Ok(());
+            }
+            if kind=="input" { self.controls.borrow_mut().dismiss(); }
+        }
         if kind == "contextmenu" {
             if let Some(cell) = target.closest("[data-cell]")? && let Some(value) = cell.get_attribute("title")
                 && !value.is_empty() && value != "-" {
@@ -222,11 +328,11 @@ impl LogPage {
             return Ok(());
         }
         match (kind.as_str(), id.as_str()) {
-            ("compositionstart", _) => self.composing.set(true),
-            ("compositionend", _) => self.composing.set(false),
+            ("compositionstart", _) => self.history.composing.set(true),
+            ("compositionend", _) => self.history.composing.set(false),
             ("mousedown", "log-clear-search") => event.prevent_default(),
-            ("input","log-search") => self.history_pending.set(true),
-            ("click","log-clear-search") => self.history_pending.set(false),
+            ("input","log-search") => self.history.pending(true),
+            ("click","log-clear-search") => self.history.pending(false),
             ("keydown","log-search") => {
                 let key = event.unchecked_ref::<web_sys::KeyboardEvent>();
                 if key.key() == "Enter" && !key.is_composing() && key.key_code() != 229 {
@@ -248,9 +354,14 @@ impl LogPage {
                 drop(session);
                 dialog.show_modal()?;
                 dialog.focus()?;
+                let focus = Closure::once_into_js(move || {
+                    if dialog.open() { let _ = dialog.focus(); }
+                });
+                if let Some(w) = self.doc.default_view() { w.request_animation_frame(focus.unchecked_ref())?; }
                 return Ok(());
             }
             ("click","log-close") => {
+                self.controls.borrow_mut().dismiss();
                 drop(session);
                 self.get("log-dialog").unchecked_into::<web_sys::HtmlDialogElement>().close();
                 return Ok(());
@@ -316,15 +427,9 @@ impl LogPage {
     }
 
     fn commit_history(&self) {
-        if self.composing.get() || !self.history_pending.replace(false) { return; }
-        let value: String = JsString::from(self.input("log-search").value()).trim().into();
-        if value.is_empty() { return; }
         let Ok(mut session) = self.session.try_borrow_mut() else { return; };
         let cfg = &mut session.data.logs.cfg;
-        let history = cfg.history.get_or_insert_default();
-        history.retain(|item| item != &value);
-        history.insert(0,value);
-        history.truncate(20);
+        if !self.history.commit(&self.input("log-search").value(),&mut cfg.history) { return; }
         if cfg.save(self.storage.as_ref()).is_err() { self.failure(); }
     }
 
@@ -357,6 +462,7 @@ impl LogPage {
         let session = self.session.borrow();
         let logs = &session.data.logs;
         self.select("log-level").set_disabled(session.phase == Phase::Connecting);
+        controls::sync(&self.select("log-level"))?;
         if self.list.borrow().revision == Some(logs.revision) { return Ok(()); }
         let hidden = logs.cfg.enabled.unwrap_or_default();
         self.input("log-enabled").set_checked(hidden);
@@ -378,10 +484,15 @@ impl LogPage {
             el.set_attribute("aria-sort", sort.map_or("none",|s| if s.desc {"descending"} else {"ascending"}))?;
         }
         if logs.selected.is_empty() {
+            self.select("log-type").set_value("");
             let select = self.select("log-type");
             if select.length() == 0 { self.option(&select,"",self.lang.text("All","全部"))?; }
         } else { self.choices(logs)?; }
+        controls::sync(&self.select("log-type"))?;
+        controls::sync(&self.select("log-style"))?;
         drop(session);
+        if self.controls.borrow().opened("log-type-trigger") { self.open_menu(&self.get("log-type-trigger"))?; }
+        self.controls.borrow().reposition()?;
         self.draw(false)
     }
 
@@ -436,7 +547,14 @@ impl LogPage {
             for i in start..end {
                 let id = list.ids[i];
                 let el = &list.nodes[&id];
-                let h = self.doc.default_view().and_then(|w| w.get_computed_style(el).ok().flatten()).and_then(|s| s.get_property_value("height").ok()).and_then(|v| v.trim_end_matches("px").parse::<f64>().ok()).unwrap_or_else(|| el.get_bounding_client_rect().height()) + if list.table { 0. } else { 8. };
+                if list.heights.contains_key(&id) { continue; }
+                // Reading computed height excludes the mobile entry transform.
+                let h = self.doc.default_view()
+                    .and_then(|w| w.get_computed_style(el).ok().flatten())
+                    .and_then(|s| s.get_property_value("height").ok())
+                    .and_then(|v| v.trim_end_matches("px").parse::<f64>().ok())
+                    .unwrap_or_else(|| el.get_bounding_client_rect().height())
+                    + if list.table { 0. } else { 8. };
                 if h > 0. && list.heights.get(&id) != Some(&h) {
                     list.heights.insert(id,h);
                     dirty = true;

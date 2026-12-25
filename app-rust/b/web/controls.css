@@ -1,0 +1,127 @@
+.ui-select {
+  display: block;
+  text-align: left;
+  padding: 0.35em 1.6em 0.35em 0.65em;
+  position: relative;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+.ui-select::after {
+  content: '⌄';
+  position: absolute;
+  right: 0.45em;
+  top: 45%;
+  transform: translateY(-50%);
+}
+.ui-menu,
+.ui-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  border-radius: 12px;
+  padding: 6px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ui-menu strong {
+  display: block;
+  padding: 4px 10px;
+  font-size: 0.8em;
+}
+.ui-menu [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+.ui-menu [role='option'] span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.ui-menu [aria-selected='true']::before {
+  content: '✓';
+}
+.ui-menu [aria-disabled='true'] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.ui-menu [data-active],
+.ui-menu [role='option']:hover {
+  background: color-mix(in srgb, var(--link) 14%, transparent);
+}
+.ui-tip {
+  width: min(20rem, calc(100vw - 16px));
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--text);
+  color: var(--panel);
+  padding: 8px 12px;
+  font-size: 0.875rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    transition: translate 120ms ease-out;
+  }
+}
+@media (max-width: 768px) {
+  #logs .log-actions {
+    flex-wrap: wrap;
+    justify-content: end;
+  }
+  #logs .log-actions button {
+    width: clamp(30px, 10vw, 40px);
+    min-height: 40px;
+    overflow: hidden;
+  }
+  #log-dialog .dialog-head {
+    flex-shrink: 0;
+  }
+  #logs .dialog-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #logs .dialog-body input {
+    max-width: 100%;
+  }
+  #logs .hide-check {
+    flex-wrap: wrap;
+  }
+}
+
+#logs .ui-select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+#logs .search-box input::placeholder {
+  color: color-mix(in srgb, var(--text) 66%, transparent);
+}
+#app:has(#logs) nav {
+  scrollbar-width: none;
+}
+#app:has(#logs) nav a {
+  text-decoration: none;
+  border-radius: 8px;
+}
+#app:has(#logs) nav a[aria-current] {
+  color: var(--text);
+}
+@media (max-width: 768px) {
+  #app:has(#logs) nav {
+    gap: 4px;
+    padding: 4px;
+    font-size: 14px;
+  }
+  #app:has(#logs) nav a {
+    padding: 8px;
+  }
+}

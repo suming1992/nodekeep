@@ -1,0 +1,416 @@
+//! Browser controls shared by pages. The owning page supplies values and persists changes.
+use js_sys::Date;
+use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Document, Element, Event, HtmlDialogElement, HtmlElement, HtmlSelectElement, KeyboardEvent, MouseEvent, TouchEvent};
+
+type Result<T = ()> = std::result::Result<T, JsValue>;
+
+pub struct Choice {
+    pub value: String,
+    label: String,
+    group: Option<String>,
+    disabled: bool,
+}
+
+pub enum Action {
+    Select(String, String),
+    History(String),
+    Delete(String, usize),
+    Handled,
+    Pass,
+}
+
+struct Floating {
+    anchor: HtmlElement,
+    panel: HtmlElement,
+    tip: bool,
+}
+
+impl Drop for Floating {
+    fn drop(&mut self) {
+        let _ = self.panel.hide_popover();
+        self.panel.remove();
+        if self.tip {
+            let _ = self.anchor.remove_attribute("aria-describedby");
+        } else {
+            let _ = self.anchor.set_attribute("aria-expanded","false");
+            let _ = self.anchor.remove_attribute("aria-activedescendant");
+            let _ = self.anchor.remove_attribute("aria-controls");
+        }
+    }
+}
+
+impl Floating {
+    fn new(anchor: &Element, tip: bool) -> Result<Self> {
+        let doc = anchor.owner_document().ok_or("unmounted control")?;
+        let panel = doc.create_element("div")?.dyn_into::<HtmlElement>()?;
+        panel.set_popover(Some("manual"))?;
+        panel.set_class_name(if tip {"ui-tip"} else {"ui-menu"});
+        panel.set_id(if tip {"ui-tip"} else {"ui-menu"});
+        panel.set_attribute("role",if tip {"tooltip"} else {"listbox"})?;
+        if tip {
+            anchor.set_attribute("aria-describedby","ui-tip")?;
+        } else {
+            anchor.set_attribute("aria-controls","ui-menu")?;
+            anchor.set_attribute("aria-expanded","true")?;
+        }
+        let host = anchor.closest("dialog,[data-control-host]")?.ok_or("missing floating host")?;
+        host.append_child(&panel)?;
+        Ok(Self { anchor: anchor.clone().unchecked_into(), panel, tip })
+    }
+
+    fn place(&self) -> Result {
+        let rect = self.anchor.get_bounding_client_rect();
+        let root = self.anchor.owner_document().and_then(|doc| doc.document_element()).ok_or("detached")?;
+        let (mut left,mut top,mut right,mut bottom) = (8.,8.,root.client_width() as f64-8.,root.client_height() as f64-8.);
+        if self.tip {
+            let mut parent = self.anchor.parent_element();
+            while let Some(el) = parent {
+                if el.scroll_height() > el.client_height() || el.tag_name() == "DIALOG" {
+                    let bounds = el.get_bounding_client_rect();
+                    left = f64::max(left,bounds.left()+8.);
+                    right = right.min(bounds.right()-8.);
+                    top = f64::max(top,bounds.top()+8.);
+                    bottom = bottom.min(bounds.bottom()-8.);
+                }
+                parent = el.parent_element();
+            }
+        }
+        let below = bottom - rect.bottom() - 4.;
+        let above = rect.top() - top - 4.;
+        let up = if self.tip { above >= below || above >= 140. } else { below < 160. && above > below };
+        let style = self.panel.style();
+        let px = |key: &str,n: f64| style.set_property(key,&format!("{n}px"));
+        px("max-width",(right-left).max(1.))?;
+        if !self.tip { px("min-width",rect.width().max(96.).min((right-left).max(1.)))?; }
+        let cap = if self.tip { bottom-top } else { above.max(below).max(80.).min(bottom-top) };
+        px("max-height",cap.min(if self.panel.has_attribute("data-history") {256.} else {460.}).max(1.))?;
+        let size = self.panel.get_bounding_client_rect();
+        let mut x = if self.tip { rect.left()+(rect.width()-size.width())/2. } else { rect.left() };
+        let mut y = if up { rect.top()-size.height()-4. } else { rect.bottom()+4. };
+        if self.tip && above.max(below) < size.height() {
+            if right-rect.right() >= size.width()+4. { x=rect.right()+4.; y=rect.top(); }
+            else if rect.left()-left >= size.width()+4. { x=rect.left()-size.width()-4.; y=rect.top(); }
+        }
+        px("left",x.max(left).min((right-size.width()).max(left)))?;
+        px("top",y.max(top).min((bottom-size.height()).max(top)))?;
+        Ok(())
+    }
+}
+
+struct Menu {
+    floating: Floating,
+    values: Vec<Choice>,
+    index: usize,
+    history: bool,
+    prefix: String,
+    typed: f64,
+}
+
+impl Menu {
+    fn highlight(&mut self, index: usize) -> Result {
+        let panel = &self.floating.panel;
+        if let Some(old) = panel.query_selector("[data-active]")? { old.remove_attribute("data-active")?; }
+        self.index = index;
+        let id = format!("ui-choice-{index}");
+        let el = panel.query_selector(&format!("#{id}"))?.ok_or("missing option")?.dyn_into::<HtmlElement>()?;
+        el.set_attribute("data-active","")?;
+        self.floating.anchor.set_attribute("aria-activedescendant",&id)?;
+        let y = el.offset_top();
+        if y < panel.scroll_top() { panel.set_scroll_top(y); }
+        else if y + el.offset_height() > panel.scroll_top() + panel.client_height() {
+            panel.set_scroll_top(y + el.offset_height() - panel.client_height());
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, forward: bool, boundary: bool) -> Result {
+        let n = self.values.len();
+        let start = if !boundary { self.index } else if forward { n-1 } else { 0 };
+        for i in 1..=n {
+            let next = if forward { (start+i)%n } else { (start+n-i)%n };
+            if !self.values[next].disabled { return self.highlight(next); }
+        }
+        Ok(())
+    }
+
+    fn find(&mut self, key: &str) -> Result {
+        let now = Date::now();
+        if now - self.typed > 500. { self.prefix.clear(); }
+        self.typed = now;
+        self.prefix.push_str(&key.to_lowercase());
+        for i in 1..=self.values.len() {
+            let index = (self.index+i)%self.values.len();
+            let choice = &self.values[index];
+            if !choice.disabled && choice.label.to_lowercase().starts_with(&self.prefix) {
+                return self.highlight(index);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Controls {
+    menu: Option<Menu>,
+    tip: Option<Floating>,
+    drag: Option<(f64,f64,f64,bool)>,
+}
+
+pub fn enhance(doc: &Document, select: &HtmlSelectElement, name: &str) -> Result {
+    let button = doc.create_element("button")?;
+    button.set_attribute("type","button")?;
+    button.set_id(&format!("{}-trigger", select.id()));
+    button.set_class_name("ui-select");
+    button.set_attribute("data-select",&select.id())?;
+    button.set_attribute("aria-label",name)?;
+    button.set_attribute("role","combobox")?;
+    button.set_attribute("aria-expanded","false")?;
+    button.set_attribute("aria-haspopup","listbox")?;
+    select.set_hidden(true);
+    select.parent_element().ok_or("detached selector")?.insert_before(&button,Some(select))?;
+    sync(select)
+}
+
+pub fn sync(select: &HtmlSelectElement) -> Result {
+    let Some(button) = select.previous_element_sibling() else { return Ok(()); };
+    let label = select.query_selector("option:checked")?.and_then(|el| el.text_content()).unwrap_or_default();
+    if button.text_content().as_deref() != Some(&label) { button.set_text_content(Some(&label)); }
+    button.toggle_attribute_with_force("disabled",select.disabled())?;
+    Ok(())
+}
+
+impl Controls {
+    pub fn reposition(&self) -> Result {
+        if let Some(menu) = &self.menu { menu.floating.place()?; }
+        if let Some(tip) = &self.tip {
+            let text = tip.anchor.get_attribute("data-tip");
+            if tip.panel.text_content()!=text { tip.panel.set_text_content(text.as_deref()); }
+            tip.place()?;
+        }
+        Ok(())
+    }
+
+    pub fn clamp_active(&mut self, index: usize) -> Result {
+        if let Some(menu) = self.menu.as_mut() {
+            menu.highlight(index.min(menu.values.len()-1))?;
+        }
+        Ok(())
+    }
+
+    pub fn dismiss(&mut self) { self.menu = None; self.tip = None; }
+    pub fn opened(&self, id: &str) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.floating.anchor.id() == id)
+    }
+
+    pub fn open(&mut self, anchor: &Element, history: Option<&[String]>, delete: &str) -> Result {
+        self.dismiss();
+        let doc = anchor.owner_document().ok_or("detached")?;
+        let mut values = Vec::new();
+        let selected;
+        if let Some(items) = history {
+            selected = anchor.unchecked_ref::<web_sys::HtmlInputElement>().value();
+            for text in items {
+                values.push(Choice { value: text.clone(), label: text.clone(), disabled: false, group: None });
+            }
+        } else {
+            let id = anchor.get_attribute("data-select").ok_or("no select")?;
+            let select = doc.get_element_by_id(&id).ok_or("no model")?.dyn_into::<HtmlSelectElement>()?;
+            if select.disabled() { return Ok(()); }
+            selected = select.value();
+            let options = select.query_selector_all("option")?;
+            for i in 0..options.length() {
+                let item: Element = options.item(i).unwrap().unchecked_into();
+                let group = item.closest("optgroup")?;
+                values.push(Choice {
+                    value: item.get_attribute("value").unwrap_or_default(),
+                    label: item.text_content().unwrap_or_default(),
+                    disabled: item.has_attribute("disabled") || group.as_ref().is_some_and(|g| g.has_attribute("disabled")),
+                    group: group.and_then(|g| g.get_attribute("label")),
+                });
+            }
+        }
+        let Some(index) = values.iter().position(|o| o.value == selected && !o.disabled)
+            .or_else(|| values.iter().position(|o| !o.disabled)) else { return Ok(()); };
+        let floating = Floating::new(anchor,false)?;
+        let panel = &floating.panel;
+        let mut group = None;
+        panel.toggle_attribute_with_force("data-history",history.is_some())?;
+        for (i,choice) in values.iter().enumerate() {
+            if group != choice.group {
+                group = choice.group.clone();
+                if let Some(name) = &group {
+                    let heading = doc.create_element("strong")?;
+                    heading.set_text_content(Some(name));
+                    panel.append_child(&heading)?;
+                }
+            }
+            let row = doc.create_element("div")?;
+            row.set_attribute("role","option")?;
+            row.set_id(&format!("ui-choice-{i}"));
+            row.set_attribute("data-option",&i.to_string())?;
+            row.set_attribute("aria-selected",if choice.value == selected {"true"} else {"false"})?;
+            row.set_attribute("aria-disabled",if choice.disabled {"true"} else {"false"})?;
+            let text = doc.create_element("span")?;
+            text.set_text_content(Some(&choice.label));
+            row.append_child(&text)?;
+            if history.is_some() {
+                let remove = doc.create_element("button")?;
+                remove.set_attribute("aria-label",&format!("{delete}: {}",choice.label))?;
+                remove.set_attribute("data-delete","")?;
+                remove.set_attribute("type","button")?;
+                remove.set_text_content(Some("×"));
+                row.append_child(&remove)?;
+            }
+            panel.append_child(&row)?;
+        }
+        panel.show_popover()?;
+        floating.place()?;
+        let mut menu = Menu { floating, values,index,history:history.is_some(),typed:0.,prefix:String::new() };
+        menu.highlight(index)?;
+        self.menu = Some(menu);
+        Ok(())
+    }
+
+    fn choose(&mut self,index:usize,delete:bool) -> Result<Action> {
+        let Some(menu) = &self.menu else { return Ok(Action::Pass); };
+        let Some(choice) = menu.values.get(index).filter(|v| !v.disabled) else { return Ok(Action::Handled); };
+        let value = choice.value.clone();
+        let anchor = menu.floating.anchor.clone();
+        let action = if delete { Action::Delete(value,index) } else if menu.history { Action::History(value) }
+            else { Action::Select(anchor.get_attribute("data-select").unwrap_or_default(),value) };
+        self.menu = None;
+        anchor.focus()?;
+        Ok(action)
+    }
+
+    pub fn event(&mut self, target: &Element, event: &Event) -> Result<Action> {
+        let kind = event.type_();
+        let option = target.closest("[data-option]")?;
+        if let Some(row) = option {
+            if kind == "mousedown" { event.prevent_default(); return Ok(Action::Handled); }
+            if kind == "click" {
+                let index = row.get_attribute("data-option").and_then(|s| s.parse().ok()).unwrap_or_default();
+                return self.choose(index,target.has_attribute("data-delete"));
+            }
+        }
+        if kind == "mouseover" && target.has_attribute("data-tip") {
+            self.tip = None;
+            let tip = Floating::new(target,true)?;
+            tip.panel.set_text_content(target.get_attribute("data-tip").as_deref());
+            tip.panel.show_popover()?;
+            tip.place()?;
+            self.tip = Some(tip);
+        }
+        if kind == "mouseout" && target.has_attribute("data-tip") { self.tip = None; }
+        if kind == "click" && target.tag_name() == "DIALOG" {
+            let r = target.get_bounding_client_rect();
+            let mouse = event.unchecked_ref::<MouseEvent>();
+            let (x,y) = (mouse.client_x() as f64,mouse.client_y() as f64);
+            if x<r.left() || x>r.right() || y<r.top() || y>r.bottom() {
+                self.dismiss();
+                target.unchecked_ref::<HtmlDialogElement>().close();
+            }
+        }
+        if kind.starts_with("touch") { self.touch(target,event.unchecked_ref())?; }
+        if kind != "keydown" { return Ok(Action::Pass); }
+        let key = event.unchecked_ref::<KeyboardEvent>();
+        if key.is_composing() || key.key_code() == 229 {
+            if target.has_attribute("data-select") { event.prevent_default(); }
+            return Ok(Action::Handled);
+        }
+        let name = key.key();
+        if name == "Escape" || name == "Tab" {
+            if name == "Escape" && self.menu.as_ref().is_some_and(|m| m.history) {
+                event.stop_propagation();
+                event.prevent_default();
+            }
+            self.dismiss();
+            return Ok(Action::Pass);
+        }
+        if name == "Enter" && target.tag_name() == "DIALOG" {
+            target.dispatch_event(&Event::new("dialog-enter")?)?;
+            return Ok(Action::Handled);
+        }
+        let Some(menu) = self.menu.as_mut().filter(|m| m.floating.anchor.id()==target.id()) else { return Ok(Action::Pass); };
+        match name.as_str() {
+            "ArrowUp" | "ArrowDown" => menu.step(name=="ArrowDown",false)?,
+            "Home" | "End" if !menu.history => menu.step(name=="Home",true)?,
+            "Enter" | " " if name=="Enter" || !menu.history => {
+                event.prevent_default();
+                event.stop_propagation();
+                let i = menu.index;
+                return self.choose(i,false);
+            }
+            _ if !menu.history && !key.ctrl_key() && !key.alt_key() && !key.meta_key() && name.chars().count()==1 => menu.find(&name)?,
+            _ => return Ok(Action::Pass),
+        }
+        event.prevent_default();
+        Ok(Action::Handled)
+    }
+
+    fn touch(&mut self, target:&Element, event:&TouchEvent) -> Result {
+        let Some(el) = target.closest("dialog")? else { return Ok(()); };
+        let dialog = el.unchecked_ref::<HtmlDialogElement>();
+        let style = dialog.style();
+        let touches = event.touches();
+        if touches.length()>1 || event.type_()=="touchcancel" {
+            self.drag=None;
+            style.remove_property("translate")?;
+        } else if event.type_()=="touchstart" {
+            if dialog.owner_document().and_then(|d| d.document_element()).is_some_and(|r| r.client_width()>=768) { return Ok(()); }
+            let mut ancestor=Some(target.clone());
+            while let Some(node)=ancestor {
+                if node.scroll_top()>0 { return Ok(()); }
+                if node==el { break; }
+                ancestor=node.parent_element();
+            }
+            if let Some(t)=touches.item(0) {
+                self.drag=Some((t.client_x() as f64,t.client_y() as f64,Date::now(),false));
+            }
+        } else if let Some((x,y,start,active))=self.drag {
+            let Some(t)=event.changed_touches().item(0) else { return Ok(()); };
+            let dy=t.client_y() as f64-y;
+            if event.type_()=="touchmove" {
+                let dx=(t.client_x() as f64-x).abs();
+                if !active && dy.abs().max(dx)<10. { return Ok(()); }
+                if !active && dy<dx*1.2 { self.drag=None; return Ok(()); }
+                self.drag=Some((x,y,start,true));
+                event.prevent_default();
+                style.set_property("translate",&format!("0 {}px",dy.max(0.)))?;
+            } else if event.type_()=="touchend" {
+                self.drag=None;
+                style.remove_property("translate")?;
+                if active && (dy >= (dialog.client_height() as f64*0.2).clamp(72.,120.) ||
+                    (dy>=48. && dy/(Date::now()-start).max(1.)>=0.5)) {
+                    self.dismiss();
+                    dialog.close();
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Pending input is separate from the chosen value. Cancelling a clear or
+/// deleting a menu row must not resurrect it on the next blur.
+#[derive(Default)]
+pub struct History {
+    pending: std::cell::Cell<bool>,
+    pub composing: std::cell::Cell<bool>,
+}
+
+impl History {
+    pub fn pending(&self, dirty: bool) { self.pending.set(dirty); }
+
+    pub fn commit(&self, input: &str, values: &mut Option<Vec<String>>) -> bool {
+        if self.composing.get() || !self.pending.replace(false) { return false; }
+        let value: String = js_sys::JsString::from(input).trim().into();
+        if value.is_empty() { return false; }
+        let history = values.get_or_insert_default();
+        history.retain(|item| item != &value);
+        history.insert(0,value);
+        history.truncate(20);
+        true
+    }
+}

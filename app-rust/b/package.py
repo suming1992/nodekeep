@@ -44,7 +44,7 @@ def package(bindings: Path, output: Path) -> None:
     }
     entrypoints = (Path("index.html"), Path("sw.js"))
     required = set(entrypoints) | {Path(name) for name in (
-        "boot.js", "dashboard.js", "dashboard_bg.wasm", "style.css", "logs.css", "manifest.webmanifest",
+        "boot.js", "dashboard.js", "dashboard_bg.wasm", "style.css", "logs.css", "controls.css", "manifest.webmanifest",
         "icons/icon.svg", "icons/favicon.svg", "icons/favicon-dark.svg", "icons/favicon.ico",
         "icons/apple-touch-icon.png", "icons/pwa-192x192.png", "icons/pwa-512x512.png",
         "icons/pwa-maskable-192x192.png", "icons/pwa-maskable-512x512.png",
