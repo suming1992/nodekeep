@@ -250,7 +250,6 @@
   min-width: 0;
   font-size: 14px;
   line-height: 1.375;
-  min-height: 19.25px;
   overflow-wrap: break-word;
 }
 .log-item :is(.seq, .time) {
