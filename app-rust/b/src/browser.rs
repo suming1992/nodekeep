@@ -435,8 +435,20 @@ impl App {
         if changed && session.wanted { session.change_level(); }
     }
 
-    fn reload_preferences(&mut self) -> Result<(), JsValue> {
+    fn reload_preferences(&mut self, external: bool) -> Result<(), JsValue> {
         let next = Preferences::load(&self.window, self.storage.as_ref());
+        // An external replacement of the same active record has its own
+        // identity. Display preferences and local retries keep that identity.
+        if external && self.prefs.active_backend().is_some()
+            && self.prefs.active_backend() == next.active_backend()
+            && self.prefs.backends == next.backends
+            && self.prefs.language == next.language && self.prefs.theme == next.theme {
+            self.session.borrow_mut().forget();
+            if self.route == Some(Route::Logs) {
+                self.session.borrow_mut().data.logs.selected.clear();
+            }
+            self.change_connection(next.active_backend().cloned());
+        }
         self.adopt_preferences(next);
         self.apply_preferences();
         self.phase = None;
@@ -507,7 +519,7 @@ pub fn start() -> Result<(), JsValue> {
             let _ = app.navigate(true);
         }
         if event.key().is_none_or(|key| key == settings::KEY) && let Some(app) = weak.upgrade() {
-            guarded(&app, App::reload_preferences);
+            guarded(&app, |app| app.reload_preferences(true));
         }
     })?;
     let weak = Rc::downgrade(&app);
@@ -525,7 +537,7 @@ pub fn start() -> Result<(), JsValue> {
     let show = Listener::new(&window, "pageshow", move |event| {
         if event.unchecked_into::<PageTransitionEvent>().persisted() && let Some(app) = weak.upgrade() {
             guarded(&app, |app| {
-                app.reload_preferences()?;
+                app.reload_preferences(false)?;
                 app.change_connection(app.prefs.active_backend().cloned());
                 app.refresh()
             });
