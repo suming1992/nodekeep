@@ -60,6 +60,23 @@ impl Drop for App {
     }
 }
 
+pub fn publish_logs(tail: bool) {
+    APP.with(|slot| {
+        let slot = slot.borrow();
+        let Some(app) = slot.as_ref() else { return; };
+        let app = app.borrow();
+        {
+            let mut session = app.session.borrow_mut();
+            let logs = &mut session.data.logs;
+            if tail { logs.on_timeout(); }
+            logs.arm();
+        }
+        if let Some(page) = app.page.as_ref().and_then(|page| page.logs.as_ref()) {
+            let _ = page.refresh();
+        }
+    });
+}
+
 thread_local! { static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) }; }
 
 fn element(doc: &Document, id: &str) -> Result<Element, JsValue> {

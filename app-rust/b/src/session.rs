@@ -220,7 +220,6 @@ impl Session {
     pub fn tick(handle: &Rc<RefCell<Self>>, window: &Window) {
         let now = Date::now();
         let mut state = handle.borrow_mut();
-        state.data.logs.flush(false);
         state.closing.retain(|socket| socket.ready_state() != WebSocket::CLOSED);
         if !state.wanted || !state.closing.is_empty() { return; }
 
@@ -352,6 +351,8 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                         }
                     }
                 }
+                drop(session);
+                if stream == Stream::Logs { crate::browser::publish_logs(false); }
             }
         })?;
         Ok([open, message])

@@ -1,7 +1,7 @@
 use crate::{wire::Log, log_settings::Options};
 use js_sys::{Array, Date, Function, JsString, Reflect, RegExp};
 use std::collections::VecDeque;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Blob, BlobPropertyBag, Document, HtmlElement, Url};
 
 pub const LEVELS: [&str; 7] = ["panic","fatal","error","warning","info","debug","trace"];
@@ -30,6 +30,17 @@ impl Row {
     }
 }
 
+struct Tail {
+    id: i32,
+    _callback: Closure<dyn FnMut()>,
+}
+
+impl Drop for Tail {
+    fn drop(&mut self) {
+        if let Some(window) = web_sys::window() { window.clear_timeout_with_handle(self.id); }
+    }
+}
+
 #[derive(Default)]
 pub struct Logs {
     pub cfg: Options,
@@ -43,6 +54,7 @@ pub struct Logs {
     pending: VecDeque<Row>,
     pub retained: VecDeque<Row>,
     labels: Vec<(RegExp, String)>,
+    tail: Option<Tail>,
     deadline: f64,
     scheduled: bool,
 }
@@ -64,6 +76,7 @@ impl Logs {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.retained.clear();
+        self.tail = None;
         self.deadline = 0.;
         self.scheduled = false;
         self.revision += 1;
@@ -126,10 +139,28 @@ impl Logs {
         Ok(())
     }
 
+    pub fn arm(&mut self) {
+        if self.paused || !self.scheduled || self.tail.is_some() { return; }
+        let Some(window) = web_sys::window() else { return; };
+        let delay = (self.deadline - Date::now()).ceil().max(1.) as i32;
+        let callback = Closure::new(|| crate::browser::publish_logs(true));
+        if let Ok(id) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+            callback.as_ref().unchecked_ref(), delay,
+        ) {
+            self.tail = Some(Tail { id, _callback: callback });
+        }
+    }
+
+    pub fn on_timeout(&mut self) {
+        self.tail = None;
+        self.flush(false);
+    }
+
     pub fn flush(&mut self, force: bool) {
         let now = Date::now();
         if self.paused || (!force && (!self.scheduled || now < self.deadline)) { return; }
         self.scheduled = false;
+        self.tail = None;
         self.deadline = if force { 0. } else { now + 500. };
         let n = self.cfg.limit.unwrap_or(1000.).trunc();
         let total = self.pending.len() + self.retained.len();
