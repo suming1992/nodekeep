@@ -351,7 +351,12 @@ impl App {
         self.login_navigation = false;
     }
 
+    fn remember_passwords(&self, prefs: &Preferences) {
+        self.session.borrow_mut().data.logs.remember(prefs.backends.iter().map(|b| b.password.as_str()));
+    }
+
     fn adopt_preferences(&mut self, next: Preferences) {
+        self.remember_passwords(&next);
         if self.prefs.active_backend() != next.active_backend() {
             self.change_connection(next.active_backend().cloned());
         }
@@ -386,6 +391,7 @@ impl App {
             self.feedback("Settings could not be saved", "设置保存失败");
             return Ok(());
         }
+        self.remember_passwords(&next);
         self.change_connection(next.active_backend().cloned());
         self.prefs = next;
         self.login_navigation = true;
@@ -449,6 +455,8 @@ impl App {
                 let mut next = Preferences::load(&self.window, self.storage.as_ref());
                 let imported = self.storage.as_ref().ok_or(()).and_then(|storage| {
                     let prefs = next.import(storage)?;
+                    // Preferences can already be saved if importing log options fails.
+                    self.remember_passwords(&next);
                     let logs = crate::log_settings::Options::import(storage)?;
                     if matches!(logs, Import::Applied { .. }) { self.reload_logs(); }
                     let mut skipped = 0;
@@ -662,6 +670,7 @@ pub fn start() -> Result<(), JsValue> {
         app.listeners.extend([hash, click, change, submit, storage, visible, hide, show]);
         app.timer = Some((timer, tick));
         let backend = app.prefs.active_backend().cloned();
+        app.remember_passwords(&app.prefs);
         app.reload_logs();
         app.change_connection(backend);
         app.apply_preferences();

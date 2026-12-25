@@ -130,6 +130,7 @@ impl Session {
     pub fn configure(&mut self, mut backend: Backend) {
         let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
         backend.endpoint = endpoint;
+        self.data.logs.remember([backend.password.as_str()]);
         // A foreground availability check belongs to the visible page.
         // Switching profiles invalidates session probes, but the availability
         // result is compared with the active UUID at completion (A-B-A).

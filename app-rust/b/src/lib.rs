@@ -1,3 +1,5 @@
+#[cfg(any(test, target_arch = "wasm32"))]
+mod redaction;
 #[cfg(target_arch = "wasm32")]
 #[path = "../../traffic.rs"]
 mod traffic;

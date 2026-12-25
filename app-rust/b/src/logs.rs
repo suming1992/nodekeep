@@ -1,6 +1,6 @@
 use crate::{wire::Log, log_settings::Options};
 use js_sys::{Array, Date, Function, JsString, Reflect, RegExp};
-use std::collections::VecDeque;
+use std::{borrow::Cow, collections::VecDeque};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Blob, BlobPropertyBag, Document, HtmlElement, Url};
 
@@ -10,7 +10,8 @@ pub struct Row {
     pub seq: u64,
     pub level: &'static str,
     pub time: String,
-    pub body: String,
+    pub body: Cow<'static,str>,
+    masked: bool,
 }
 
 pub fn regex(text: &str, flags: &str) -> Option<RegExp> {
@@ -51,6 +52,7 @@ pub struct Logs {
     pub paused: bool,
     pub search: String,
     pub selected: String,
+    redactor: crate::redaction::Redactor,
     pending: VecDeque<Row>,
     pub retained: VecDeque<Row>,
     labels: Vec<(RegExp, String)>,
@@ -60,6 +62,20 @@ pub struct Logs {
 }
 
 impl Logs {
+    pub fn remember<'a>(&mut self, passwords: impl IntoIterator<Item=&'a str>) {
+        let mut changed = false;
+        for password in passwords { changed |= self.redactor.remember(password); }
+        if !changed { return; }
+        // Previously published text cannot be unmasked. Invalidate every derived
+        // type and mounted node, including queued rows awaiting the next flush.
+        for row in self.pending.iter_mut().chain(&mut self.retained) {
+            self.redactor.apply(&mut row.body,&mut row.masked);
+        }
+        self.selected.clear();
+        self.generation += 1;
+        self.revision += 1;
+    }
+
     pub fn configure(&mut self, cfg: Options, id: &str) {
         self.labels = cfg.labels.iter().flatten().filter_map(|rule| {
             if rule.key.starts_with('/') || rule.scope.as_ref().is_some_and(|s| !s.iter().any(|v| v == id)) {
@@ -111,17 +127,20 @@ impl Logs {
             sequence = (sequence + 1).min((1 << 53) - 1);
             scheduled = true;
             if self.paused { continue; }
-            let mut body = message.message;
-            if let Some(replace) = &replace {
+            let mut body = Cow::Owned(message.message);
+            let mut masked = false;
+            self.redactor.apply(&mut body,&mut masked);
+            if let Some(replace) = &replace && matches!(body,Cow::Owned(_)) {
                 let mut text = JsValue::from_str(&body);
                 for (re, label) in &self.labels {
                     text = replace.call2(&text, re, &JsValue::from_str(label))?;
                 }
-                body = text.as_string().ok_or("Invalid label replacement")?;
+                body = Cow::Owned(text.as_string().ok_or("Invalid label replacement")?);
+                self.redactor.apply(&mut body,&mut masked);
             }
             admitted.try_reserve(1).map_err(no_space)?;
             admitted.push(Row {
-                seq: sequence, time: time.clone(), body,
+                seq: sequence, time: time.clone(), body, masked,
                 level: LEVELS.get(message.level as usize).copied().unwrap_or("info"),
             });
         }
