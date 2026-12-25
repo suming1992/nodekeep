@@ -135,15 +135,6 @@
   #log-dialog .dialog-head {
     flex-shrink: 0;
   }
-  #logs .dialog-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #logs .dialog-body input {
-    max-width: 100%;
-  }
-  #logs .hide-check {
-    flex-wrap: wrap;
-  }
 }
 
 #logs .ui-select:disabled {

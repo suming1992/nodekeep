@@ -136,10 +136,10 @@ impl LogPage {
                     <label>{style}<select id="log-style"><option value="card">{card}</option><option value="table">{table}</option></select></label>
                     <label>{limit}<input type="number" max="9999" id="log-limit"></label>
                     <label>{rule}<input type="text" id="log-rule"></label>
-                    <label class="hide-check"><input type="checkbox" id="log-enabled">{hide}<button type="button" id="log-help" aria-label="{help}" data-tip="{help}">?</button></label>
+                    <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled"></div>
                 </div>
             </dialog><div id="log-notice" role="status"></div>"#,
-            cross=icons::X_MARK,settings_icon=icons::WRENCH_SCREWDRIVER,download_icon=icons::ARROW_DOWN_TRAY,
+            question=icons::QUESTION_MARK_CIRCLE,cross=icons::X_MARK,settings_icon=icons::WRENCH_SCREWDRIVER,download_icon=icons::ARROW_DOWN_TRAY,
             level=t("Log level","日志等级"),kind=t("Log type","日志类型"),search=t("Search | Regex","搜索 | Regex"),
             clear=t("Clear","清空"),settings=t("Log settings","日志设置"),download=t("Download","下载"),
             time=t("Time","时间"),content=t("Content","内容"),empty=t("No data","暂无数据"),
