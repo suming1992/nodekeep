@@ -16,6 +16,7 @@ struct WindowRows {
     heights: HashMap<u64,f64>,
     offsets: Vec<f64>,
     nodes: HashMap<u64,Element>,
+    entered: HashSet<u64>,
     marks: Vec<RegExp>,
     width: i32,
     table: bool,
@@ -31,7 +32,7 @@ impl WindowRows {
         self.offsets.push(0.);
         let mut height = 0.;
         for id in &self.ids {
-            height += self.heights.get(id).copied().unwrap_or(if self.table {36.} else {44.});
+            height += self.heights.get(id).copied().unwrap_or(if self.table {36.} else {67.25});
             self.offsets.push(height);
         }
     }
@@ -65,6 +66,7 @@ impl WindowRows {
         }
         self.ids = self.order.iter().map(|&i| logs.retained[i].seq).collect();
         let kept: HashSet<_> = self.ids.iter().copied().collect();
+        self.entered.retain(|id| kept.contains(id));
         self.heights.retain(|id,_| kept.contains(id));
         self.measure();
     }
@@ -531,11 +533,15 @@ impl LogPage {
         let mut within = top - list.offsets.get(anchor).copied().unwrap_or_default();
         let changed = list.revision != Some(logs.revision);
         if list.generation != logs.generation || list.table != logs.cfg.table() || width != list.width || resized {
-            if list.generation != logs.generation || list.table != logs.cfg.table() { top = 0.; }
+            if list.generation != logs.generation || list.table != logs.cfg.table() {
+                top = 0.;
+                list.entered.clear();
+                list.nodes.clear();
+                self.rows.set_text_content(None);
+            }
+            // Keep live nodes and their one-shot animations during font/viewport remeasurement.
             list.width = width;
             list.heights.clear();
-            list.nodes.clear();
-            self.rows.set_text_content(None);
             if !changed { list.measure(); }
         }
         if changed {
@@ -593,6 +599,17 @@ impl LogPage {
                 node.toggle_attribute_with_force("data-even",i % 2 == 0)?;
             }
             if !dirty { break; }
+        }
+        // Mark the visible rows only, never the virtual overscan buffer.
+        if !list.table && logs.cfg.animation.unwrap_or(true) {
+            let y = list.offsets[anchor] + within;
+            for i in anchor..list.ids.len() {
+                if list.offsets[i] >= y + viewport { break; }
+                let id = list.ids[i];
+                if list.offsets[i+1] - 8. > y && list.nodes.contains_key(&id) && list.entered.insert(id) {
+                    list.nodes[&id].set_attribute("data-enter","")?;
+                }
+            }
         }
         self.rows.style().set_property("height",&format!("{}px",list.offsets.last().unwrap()))?;
         let target = (list.offsets[anchor]+within).round() as i32;
