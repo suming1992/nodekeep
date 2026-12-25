@@ -164,7 +164,9 @@ in release packages until both have verified redistribution rights or are replac
 For local comparisons only, point NODEKEEP_LOCAL_FONT_DIR at the private directory
 containing fonts.css, the beta.14 MiSans VF subsets and Twemoji Mozilla flags.
 Unset the variable and build in a fresh output directory to omit both fonts.
-Only characters used by the page trigger font requests. The service worker installs
+Opening logs also requests subsets for common ASCII endpoint characters so a
+late font swap need not lay out an entire long row again. This is nonblocking.
+Other subsets load on demand. The service worker installs
 the range declarations but leaves WOFF2 downloads to the browser HTTP cache.
 Without a cached font or network, system fonts may wrap differently. Log cards
 are measured again when fonts load. See [asset notices](web/THIRD_PARTY_NOTICES.md).

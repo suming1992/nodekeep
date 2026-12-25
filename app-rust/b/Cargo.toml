@@ -20,7 +20,7 @@ wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = [
     "Blob", "BlobPropertyBag", "EventInit", "KeyboardEvent", "MouseEvent", "Touch", "TouchList", "TouchEvent", "Clipboard", "Text",
     "AbortController", "AbortSignal", "BinaryType", "CanvasRenderingContext2d",
-    "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget",
+    "CssStyleDeclaration", "Document", "FontFaceSet", "DomRect", "Element", "Event", "EventTarget",
     "Headers", "History", "HtmlCanvasElement", "HtmlElement", "HtmlDialogElement", "HtmlTextAreaElement", "HtmlInputElement",
     "HtmlSelectElement", "Location", "MediaQueryList", "MessageEvent", "Navigator",
     "NodeList", "PageTransitionEvent", "PointerEvent", "Request", "RequestInit", "RequestRedirect", "ResizeObserver",
