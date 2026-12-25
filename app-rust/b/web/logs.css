@@ -168,6 +168,12 @@ body:has(#logs) {
   height: 20px;
   width: 20px;
 }
+#logs #log-search:placeholder-shown + #log-clear-search {
+  display: none;
+}
+#logs #log-search:placeholder-shown {
+  padding-right: 4px;
+}
 #logs #log-clear-search {
   position: absolute;
   right: 4px;
@@ -397,8 +403,8 @@ body:has(#logs) {
 }
 #logs mark {
   color: black;
-  background: #ffde57;
-  border-radius: 3px;
+  background: #ffdf20;
+  border-radius: 2px;
 }
 #log-dialog {
   padding: 0;
