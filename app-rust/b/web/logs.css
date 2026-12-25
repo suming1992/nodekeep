@@ -37,6 +37,25 @@ body:has(#logs) {
   --warning-bar: light-dark(#ff9500, #ff9f0a);
   --error-bar: light-dark(#ff3b30, #ff453a);
 }
+:root:where(:not([data-theme='system'])) #logs:where([data-style='card']) {
+  --info: light-dark(
+    oklch(from var(--color-info, #64d2ff) 0.557 min(c, 0.1) h),
+    var(--color-info, #64d2ff)
+  );
+  --warning-bar: var(--color-warning, #ff9500);
+  --error-bar: var(--color-error, #ff3b30);
+  --warn: light-dark(oklch(from var(--warning-bar) 0.569 c h), var(--warning-bar));
+  --error: light-dark(oklch(from var(--error-bar) 0.59 c h), var(--error-bar));
+  --trace: light-dark(
+    oklch(from var(--color-success, #30d158) 0.542 c h),
+    var(--color-success, #30d158)
+  );
+  --debug: light-dark(
+    oklch(from var(--color-accent, #86868b) 0.562 c h),
+    var(--color-accent, #86868b)
+  );
+  --muted: color-mix(in oklab, var(--color-base-content, var(--text)) 62%, transparent);
+}
 #log-controls {
   display: grid;
   grid-template-columns: 9rem minmax(7rem, 1fr) minmax(10rem, 2fr) auto;
