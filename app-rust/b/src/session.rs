@@ -31,7 +31,7 @@ impl Data {
         match stream {
             Stream::Logs => {
                 let batch: wire::Log = decode(bytes)?;
-                self.logs.accept(batch, reconnect);
+                self.logs.accept(batch, reconnect)?;
             }
             Stream::Connections => {
                 let batch: wire::ConnectionEvents = decode(bytes)?;

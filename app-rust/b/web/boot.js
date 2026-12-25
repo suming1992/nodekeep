@@ -1,6 +1,11 @@
 const app = document.getElementById('app')
 const recovery = document.getElementById('recovery')
-document.getElementById('reload').href = location.href
+const reload = document.getElementById('reload')
+reload.href = location.href
+reload.addEventListener('click', (event) => {
+  event.preventDefault()
+  location.reload()
+})
 
 function fail(phase) {
   app.hidden = true
@@ -13,8 +18,8 @@ function fail(phase) {
         ? 'NodeKeep 加载失败。请重新加载或返回 Vue 版。'
         : 'NodeKeep could not load. Reload or return to the Vue version.'
       : chinese
-        ? 'NodeKeep 运行异常。请重新加载或返回 Vue 版。'
-        : 'NodeKeep stopped working. Reload or return to the Vue version.'
+        ? 'NodeKeep 运行异常。内存中的日志不保证恢复。请重新加载或返回 Vue 版。'
+        : 'NodeKeep stopped working. In-memory logs may be lost. Reload or return to the Vue version.'
 }
 
 window.addEventListener('error', () => fail(app.hasAttribute('data-running') ? 'runtime' : 'load'))

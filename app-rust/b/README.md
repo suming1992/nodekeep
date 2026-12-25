@@ -146,3 +146,13 @@ input, multiple frames totaling more than L, normal batches, five violations,
 recovery after three, manual reset, truncated disconnect and malformed data.
 Compare JS heap plus WASM growth during rejection against 128 MiB. Verify the
 long Chinese line in both views and byte-for-byte export with the logs page.
+
+## Recovery
+
+Incoming log batches are decoded, labelled and reserved before commit. If
+validation fails, the entire batch is discarded, including any reset. A malformed
+message or failed replacement cannot be repaired by replaying the same bytes.
+An allocation failure cannot be resolved by immediately requesting the same
+space. The stream reconnects independently. A WASM trap invokes the bilingual
+recovery screen. Reloading recovers saved preferences and begins a new stream.
+In-memory log history is volatile and may be lost.

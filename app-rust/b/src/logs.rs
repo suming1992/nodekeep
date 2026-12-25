@@ -35,6 +35,7 @@ pub struct Logs {
     pub cfg: Options,
     pub sequence: u64,
     pub generation: u64,
+    pub received: u64,
     pub revision: u64,
     pub paused: bool,
     pub search: String,
@@ -72,30 +73,57 @@ impl Logs {
         self.clear();
         self.generation += 1;
         self.sequence = 0;
+        self.received = 0;
     }
 
-    pub fn accept(&mut self, batch: Log, reconnect: bool) {
-        if reconnect || batch.reset { self.clear(); }
-        let Some(threshold) = self.cfg.threshold() else { return; };
+    // A single frame is one transaction. All fallible work precedes reset,
+    // sequence assignment and publication, including JS label replacement.
+    pub fn accept(&mut self, batch: Log, reconnect: bool) -> Result<(), JsValue> {
+        let reset = reconnect || batch.reset;
+        let received = batch.messages.len();
+        let threshold = self.cfg.threshold();
+        let mut sequence = self.sequence;
         let date = Date::new_0();
         let time = format!("{:02}:{:02}:{:02}",date.get_hours(), date.get_minutes(), date.get_seconds());
+        let no_space = |_| JsValue::from_str("Insufficient log buffer space");
+        let mut admitted = Vec::new();
+        let mut scheduled = false;
+        let replace = if self.labels.is_empty() || self.paused { None } else {
+            let string = Reflect::get(&js_sys::global(), &"String".into())?;
+            let prototype = Reflect::get(&string, &"prototype".into())?;
+            Some(Reflect::get(&prototype, &"replace".into())?.dyn_into::<Function>()?)
+        };
         for message in batch.messages {
-            if message.level > threshold { continue; }
-            self.sequence = (self.sequence + 1).min((1 << 53) - 1);
-            self.scheduled = true;
+            if !threshold.is_some_and(|limit| message.level <= limit) { continue; }
+            sequence = (sequence + 1).min((1 << 53) - 1);
+            scheduled = true;
             if self.paused { continue; }
             let mut body = message.message;
-            if !self.labels.is_empty() {
-                let mut text = JsString::from(body.as_str());
-                for (re, label) in &self.labels { text = text.replace_by_pattern(re, label); }
-                body = text.into();
+            if let Some(replace) = &replace {
+                let mut text = JsValue::from_str(&body);
+                for (re, label) in &self.labels {
+                    text = replace.call2(&text, re, &JsValue::from_str(label))?;
+                }
+                body = text.as_string().ok_or("Invalid label replacement")?;
             }
-            self.pending.push_front(Row {
-                seq: self.sequence, time: time.clone(), body,
+            admitted.try_reserve(1).map_err(no_space)?;
+            admitted.push(Row {
+                seq: sequence, time: time.clone(), body,
                 level: LEVELS.get(message.level as usize).copied().unwrap_or("info"),
             });
         }
+        self.pending.try_reserve(admitted.len()).map_err(no_space)?;
+        let pending = if reset { 0 } else { self.pending.len() };
+        let required = pending.checked_add(admitted.len()).ok_or("Log count overflow")?;
+        self.retained.try_reserve(required).map_err(no_space)?;
+
+        if reset { self.clear(); }
+        self.received = self.received.saturating_add(received as u64);
+        self.sequence = sequence;
+        self.scheduled |= scheduled;
+        for row in admitted { self.pending.push_front(row); }
         self.flush(false);
+        Ok(())
     }
 
     pub fn flush(&mut self, force: bool) {
