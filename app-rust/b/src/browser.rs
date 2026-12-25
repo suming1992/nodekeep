@@ -44,6 +44,13 @@ impl Drop for Page {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FeedbackLifetime {
+    Persistent,
+    Page,
+    Until(f64),
+}
+
 struct App {
     window: Window,
     document: Document,
@@ -56,7 +63,7 @@ struct App {
     displayed: Option<u64>,
     phase: Option<Phase>,
     login_navigation: bool,
-    saved_until: Cell<Option<f64>>,
+    feedback_lifetime: Cell<FeedbackLifetime>,
     listeners: Vec<Listener>,
     timer: Option<(i32, Closure<dyn FnMut()>)>,
 }
@@ -174,7 +181,9 @@ impl App {
     fn navigate(&mut self, force: bool) -> Result<(), JsValue> {
         let route = self.target()?;
         if self.route == Some(route) && !force { return Ok(()); }
-        if self.saved_until.get().is_some() { self.feedback("", ""); }
+        if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
+            self.feedback("", "");
+        }
         self.page.take();
         self.route = Some(route);
         self.displayed = None;
@@ -387,8 +396,18 @@ impl App {
     }
 
     fn feedback(&self, english: &'static str, chinese: &'static str) {
-        self.saved_until.set(None);
+        self.feedback_lifetime.set(FeedbackLifetime::Persistent);
         set_text(&self.document, "feedback", self.prefs.language.text(english, chinese));
+    }
+
+    fn success(&self, english: &'static str, chinese: &'static str) {
+        self.feedback(english, chinese);
+        self.feedback_lifetime.set(FeedbackLifetime::Until(monotonic_ms() + 2000.));
+    }
+
+    fn import_notice(&self, english: &'static str, chinese: &'static str) {
+        self.feedback(english, chinese);
+        self.feedback_lifetime.set(FeedbackLifetime::Page);
     }
 
     fn report_skipped(&self, applied: bool, skipped: u32) {
@@ -398,7 +417,7 @@ impl App {
             (Language::Chinese, true) => format!("已导入支持的设置，跳过 {skipped} 个无效值。"),
             (Language::Chinese, false) => format!("未找到可导入的设置，跳过 {skipped} 个无效值。"),
         };
-        self.saved_until.set(None);
+        self.feedback_lifetime.set(FeedbackLifetime::Page);
         set_text(&self.document, "feedback", &message);
     }
 
@@ -452,12 +471,12 @@ impl App {
                         self.apply_preferences();
                         self.phase = None;
                         self.navigate(true)?;
-                        if skipped == 0 { self.feedback("Settings imported", "已导入设置"); }
+                        if skipped == 0 { self.success("Settings imported", "已导入设置"); }
                         else { self.report_skipped(true, skipped); }
                     }
                     Ok(Import::NoSupportedValues { skipped }) if skipped > 0 => self.report_skipped(false, skipped),
-                    Ok(Import::NoSupportedValues { .. }) => self.feedback("No supported settings found", "未找到可导入的设置"),
-                    Ok(Import::AlreadyImported) => self.feedback("Settings already imported", "已经导入过设置"),
+                    Ok(Import::NoSupportedValues { .. }) => self.import_notice("No supported settings found", "未找到可导入的设置"),
+                    Ok(Import::AlreadyImported) => self.import_notice("Settings already imported", "已经导入过设置"),
                     Err(()) => self.feedback("Settings could not be imported", "设置导入失败"),
                 }
             }
@@ -477,8 +496,8 @@ impl App {
                     self.setup_options(selection)?;
                     self.setup_fields()?;
                     self.refresh()?;
-                    if action == "clear-password" { self.feedback("Saved token cleared", "已清空保存的令牌"); }
-                    else { self.feedback("Backend deleted", "已删除后端"); }
+                    if action == "clear-password" { self.success("Saved token cleared", "已清空保存的令牌"); }
+                    else { self.success("Backend deleted", "已删除后端"); }
                 }
             }
             _ => {}
@@ -500,8 +519,7 @@ impl App {
         self.phase = None;
         self.navigate(true)?;
         if saved {
-            self.feedback("Settings saved", "设置已保存");
-            self.saved_until.set(Some(monotonic_ms() + 2000.));
+            self.success("Settings saved", "设置已保存");
         } else { self.feedback("Settings could not be saved", "设置保存失败"); }
         Ok(())
     }
@@ -532,7 +550,7 @@ impl App {
     }
 
     fn tick(&mut self) -> Result<(), JsValue> {
-        if self.saved_until.get().is_some_and(|end| monotonic_ms() >= end) {
+        if matches!(self.feedback_lifetime.get(), FeedbackLifetime::Until(end) if monotonic_ms() >= end) {
             self.feedback("", "");
         }
         Session::tick(&self.session, &self.window);
@@ -566,7 +584,7 @@ pub fn start() -> Result<(), JsValue> {
     let app = Rc::new(RefCell::new(App {
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,
-        displayed: None, phase: None, login_navigation: false, saved_until: Cell::new(None), listeners: Vec::new(), timer: None,
+        displayed: None, phase: None, login_navigation: false, feedback_lifetime: Cell::new(FeedbackLifetime::Persistent), listeners: Vec::new(), timer: None,
     }));
     let weak = Rc::downgrade(&app);
     let hash = Listener::new(&window, "hashchange", move |_| {
