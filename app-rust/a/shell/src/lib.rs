@@ -1,3 +1,5 @@
+#[path = "../../../traffic.rs"]
+mod traffic;
 mod charts;
 mod overlays;
 mod panel;

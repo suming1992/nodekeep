@@ -5,13 +5,14 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{CanvasRenderingContext2d as Canvas, Document, Element, HtmlCanvasElement, PointerEvent, Window};
 
 const HISTORY: usize = 60;
-const FRAME: [f64; 4] = [54.0, 12.0, 15.0, 28.0];
-
-#[derive(Clone, Copy)]
-struct Sample { second: u32, upload: u32, download: u32 }
+use crate::traffic::{self, Traffic as Sample};
 
 fn sample(second: u32) -> Sample {
-    Sample { second, upload: 9_000 + second.wrapping_mul(7907) % 55_000, download: 14_000 + second.wrapping_mul(18779) % 92_000 }
+    Sample {
+        second,
+        upload: u64::from(9_000 + second.wrapping_mul(7907) % 55_000),
+        download: u64::from(14_000 + second.wrapping_mul(18779) % 92_000),
+    }
 }
 
 struct Chart {
@@ -21,7 +22,7 @@ struct Chart {
     output: Element,
     samples: VecDeque<Sample>,
     next: u32,
-    hover: Option<usize>,
+    hover: Option<f64>,
 }
 
 impl Chart {
@@ -33,72 +34,15 @@ impl Chart {
     }
 
     fn hover(&mut self, x: f64) {
-        let rect = self.canvas.get_bounding_client_rect();
-        let [left, _, right, _] = FRAME;
-        let fraction = ((x - rect.left() - left) / (rect.width() - left - right).max(1.0)).clamp(0.0, 1.0);
-        self.hover = Some((fraction * (self.samples.len() - 1) as f64).round() as usize);
+        self.hover = Some(traffic::fraction(&self.canvas, x));
         self.draw();
     }
 
     fn draw(&self) {
-        let dpr = self.window.device_pixel_ratio().clamp(1.0, 3.0);
-        let width = f64::from(self.canvas.client_width()).max(1.0);
-        let height = f64::from(self.canvas.client_height()).max(1.0);
-        let physical = [(width * dpr).round() as u32, (height * dpr).round() as u32];
-        if self.canvas.width() != physical[0] || self.canvas.height() != physical[1] {
-            self.canvas.set_width(physical[0]);
-            self.canvas.set_height(physical[1]);
-        }
-        let [left, top, right, bottom] = FRAME;
-        let plot_width = (width - left - right).max(1.0);
-        let plot_height = (height - top - bottom).max(1.0);
-        let ctx = &self.ctx;
-        let _ = ctx.set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0);
-        ctx.clear_rect(0.0, 0.0, width, height);
-        let style = self.window.get_computed_style(&self.canvas).ok().flatten();
-        let color = |name| style.as_ref().and_then(|s| s.get_property_value(name).ok()).unwrap_or_default();
-        let axis = self.samples.iter().map(|point| point.upload.max(point.download)).max().unwrap_or(0).max(60_000).next_multiple_of(20_000);
-        let y = |value: u32| top + plot_height * (1.0 - f64::from(value) / f64::from(axis));
-        let x = |index: usize| left + plot_width * index as f64 / (self.samples.len() - 1) as f64;
-        ctx.set_font("12px system-ui");
-        ctx.set_fill_style_str(&color("--text"));
-        ctx.set_stroke_style_str(&color("--line"));
-        ctx.set_line_width(1.0);
-        for step in 0..=4 {
-            let value = axis * step / 4;
-            let y = y(value);
-            ctx.begin_path();
-            ctx.move_to(left, y);
-            ctx.line_to(width - right, y);
-            ctx.stroke();
-            let _ = ctx.fill_text(&format!("{} kB/s", value / 1000), 0.0, y + 4.0);
-        }
-        let first = self.samples.front().expect("chart prefilled");
-        let last = self.samples.back().expect("chart prefilled");
-        let _ = ctx.fill_text(&format!("{} s", first.second), left, height - 7.0);
-        let end = format!("{} s", last.second);
-        let _ = ctx.fill_text(&end, width - right - 34.0, height - 7.0);
-        for (line, palette) in [(0, "--upload"), (1, "--download")] {
-            ctx.set_stroke_style_str(&color(palette));
-            ctx.set_line_width(1.7);
-            ctx.begin_path();
-            for (index, sample) in self.samples.iter().enumerate() {
-                let value = if line == 0 { sample.upload } else { sample.download };
-                if index == 0 { ctx.move_to(x(index), y(value)); } else { ctx.line_to(x(index), y(value)); }
-            }
-            ctx.stroke();
-        }
-        if let Some(index) = self.hover {
-            ctx.set_stroke_style_str(&color("--text"));
-            ctx.set_line_width(1.0);
-            ctx.begin_path();
-            ctx.move_to(x(index), top);
-            ctx.line_to(x(index), top + plot_height);
-            ctx.stroke();
-        }
-        let point = self.hover.map_or(last, |index| &self.samples[index]);
-        self.output.set_text_content(Some(&format!("{} s · ↑ {} B/s · ↓ {} B/s", point.second, point.upload, point.download)));
-        attribute(&self.canvas, "data-latest", format!("{}, {}, {}", last.second, last.upload, last.download));
+        traffic::Plot {
+            window: &self.window, canvas: &self.canvas, ctx: &self.ctx, output: &self.output,
+            border: "--line", separator: ", ",
+        }.draw(&self.samples, self.hover, None);
     }
 }
 

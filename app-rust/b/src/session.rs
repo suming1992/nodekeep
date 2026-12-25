@@ -10,12 +10,7 @@ use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Phase { Idle, Connecting, Online, Retrying, Rejected }
 
-#[derive(Clone, Copy)]
-pub struct Traffic {
-    pub second: u32,
-    pub upload: u64,
-    pub download: u64,
-}
+use crate::traffic::Traffic;
 
 #[derive(Default)]
 pub struct Data {
