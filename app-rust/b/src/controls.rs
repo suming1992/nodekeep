@@ -29,7 +29,23 @@ struct Floating {
 impl Drop for Floating {
     fn drop(&mut self) {
         let _ = self.panel.hide_popover();
-        self.panel.remove();
+        // Keep only the inert visual during the popover exit transition.
+        if !self.tip && let Some(win) = self.panel.owner_document().and_then(|d| d.default_view()) {
+            self.panel.set_id("");
+            let _ = self.panel.set_attribute("inert","");
+            if let Ok(options) = self.panel.query_selector_all("[id]") {
+                for i in 0..options.length() {
+                    if let Some(node) = options.item(i) { node.unchecked_ref::<Element>().set_id(""); }
+                }
+            }
+            let panel = self.panel.clone();
+            let remove = wasm_bindgen::closure::Closure::once_into_js(move || panel.remove());
+            if win.set_timeout_with_callback_and_timeout_and_arguments_0(remove.unchecked_ref(),130).is_err() {
+                self.panel.remove();
+            }
+        } else {
+            self.panel.remove();
+        }
         if self.tip {
             let _ = self.anchor.remove_attribute("aria-describedby");
         } else {
@@ -78,19 +94,39 @@ impl Floating {
         }
         let below = bottom - rect.bottom() - 4.;
         let above = rect.top() - top - 4.;
-        let up = if self.tip { above >= below || above >= 140. } else { below < 160. && above > below };
         let style = self.panel.style();
         let px = |key: &str,n: f64| style.set_property(key,&format!("{n}px"));
-        px("max-width",(right-left).max(1.))?;
-        if !self.tip { px("min-width",rect.width().max(96.).min((right-left).max(1.)))?; }
+        let available = (right-left).max(1.);
+        let history = self.panel.has_attribute("data-history");
+        px("max-width", if self.tip { available.min(350.) } else { available })?;
+        if !self.tip {
+            px("min-width",rect.width().min(available))?;
+            if history { px("width",rect.width().min(available))?; }
+        }
         let cap = if self.tip { bottom-top } else { above.max(below).max(80.).min(bottom-top) };
-        px("max-height",cap.min(if self.panel.has_attribute("data-history") {256.} else {460.}).max(1.))?;
+        px("max-height",if history { cap.min(256.) } else { cap.max(1.) })?;
         let size = self.panel.get_bounding_client_rect();
-        let mut x = if self.tip { rect.left()+(rect.width()-size.width())/2. } else { rect.left() };
-        let mut y = if up { rect.top()-size.height()-4. } else { rect.bottom()+4. };
-        if self.tip && above.max(below) < size.height() {
-            if right-rect.right() >= size.width()+4. { x=rect.right()+4.; y=rect.top(); }
-            else if rect.left()-left >= size.width()+4. { x=rect.left()-size.width()-4.; y=rect.top(); }
+        let (w,h) = (size.width(),size.height());
+        let up = if self.tip { above >= h+4. || above > below } else { below < h && above > below };
+        let mut x = rect.left();
+        let mut y = if up { rect.top()-h-4. } else { rect.bottom()+4. };
+        if self.tip {
+            let cx = rect.left()+rect.width()/2.;
+            let cy = rect.top()+rect.height()/2.;
+            let side = if self.anchor.id()=="log-help" && right-rect.right() >= w+8. {
+                x=rect.right()+8.;
+                y=cy-h/2.;
+                "right"
+            } else {
+                x=cx-w/2.;
+                y=if up { rect.top()-h-8. } else { rect.bottom()+8. };
+                if up { "above" } else { "below" }
+            };
+            self.panel.set_attribute("data-side",side)?;
+            x=x.clamp(left,(right-w).max(left));
+            y=y.clamp(top,(bottom-h).max(top));
+            px("--tip-x",cx-x)?;
+            px("--tip-y",cy-y)?;
         }
         px("left",x.max(left).min((right-size.width()).max(left)))?;
         px("top",y.max(top).min((bottom-size.height()).max(top)))?;
@@ -254,12 +290,17 @@ impl Controls {
             let text = doc.create_element("span")?;
             text.set_text_content(Some(&choice.label));
             row.append_child(&text)?;
+            if choice.value == selected {
+                let check = doc.create_element("i")?;
+                check.set_inner_html(crate::icons::CHECK);
+                row.append_child(&check)?;
+            }
             if history.is_some() {
                 let remove = doc.create_element("button")?;
                 remove.set_attribute("aria-label",&format!("{delete}: {}",choice.label))?;
                 remove.set_attribute("data-delete","")?;
                 remove.set_attribute("type","button")?;
-                remove.set_text_content(Some("×"));
+                remove.set_inner_html(crate::icons::X_MARK);
                 row.append_child(&remove)?;
             }
             panel.append_child(&row)?;
