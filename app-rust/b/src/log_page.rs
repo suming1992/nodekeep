@@ -673,8 +673,14 @@ impl LogPage {
             } else if name == "seq" {
                 cell.set_attribute("style",&format!("min-width:{}em",(text.len()+1) as f64 * 0.62))?;
             }
-            if marks.is_empty() || name == "seq" { cell.set_text_content(Some(text)); }
-            else { highlight(&self.doc,&cell,text,marks)?; }
+            // Keep the level label's type scale separate from the table cell.
+            let label = if table && name == "type" {
+                let label = self.doc.create_element("span")?;
+                cell.append_child(&label)?;
+                label
+            } else { cell.clone() };
+            if marks.is_empty() || name == "seq" { label.set_text_content(Some(text)); }
+            else { highlight(&self.doc,&label,text,marks)?; }
             el.append_child(&cell)?;
         }
         Ok(el)
