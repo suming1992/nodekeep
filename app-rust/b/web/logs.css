@@ -112,7 +112,6 @@ body:has(#logs) {
   min-height: 0;
   position: relative;
   overflow-anchor: none;
-  padding-bottom: 8px;
 }
 #log-rows {
   position: relative;
@@ -308,11 +307,11 @@ body:has(#logs) {
   .search-box {
     grid-column: 2;
   }
-  #log-scroll {
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
-  }
 }
 @media (max-width: 768px) {
+  #logs[data-style='card'] #log-scroll {
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
   body:has(#logs) {
     padding: 8px;
   }
