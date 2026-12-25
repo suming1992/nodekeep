@@ -24,12 +24,14 @@ impl Drop for Listener {
 }
 
 struct Page {
+    logs: Option<Rc<crate::log_page::LogPage>>,
     chart: Option<Chart>,
     _release: Box<dyn FnOnce()>,
 }
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.logs.take();
         self.chart.take();
         // The unmount handle captured by the closure is dropped after the chart.
     }
@@ -114,7 +116,10 @@ impl App {
         self.page.take();
         self.route = Some(route);
         self.displayed = None;
-        self.document.set_title(&format!("{} | NodeKeep", route.title(self.prefs.language)));
+        let name = self.prefs.active_backend().map(|b| {
+            b.label.as_deref().filter(|s| !s.is_empty()).unwrap_or_else(|| b.endpoint.split_once("://").map_or(&b.endpoint, |v| v.1))
+        }).unwrap_or("NodeKeep");
+        self.document.set_title(&format!("{} | {}", name, route.title(self.prefs.language)));
         let links = self.document.query_selector_all("nav a[href^='#']")?;
         for index in 0..links.length() {
             if let Some(link) = links.item(index).and_then(|node| node.dyn_into::<Element>().ok()) {
@@ -141,7 +146,10 @@ impl App {
                 }
             }
         } else { None };
-        self.page = Some(Page { chart, _release: Box::new(move || drop(handle)) });
+        let logs = if route == Route::Logs {
+            Some(crate::log_page::LogPage::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
+        } else { None };
+        self.page = Some(Page { logs, chart, _release: Box::new(move || drop(handle)) });
         self.refresh()
     }
 
@@ -176,8 +184,11 @@ impl App {
         }
         let data = &session.data;
         let Some(route) = self.route else { return Ok(()); };
+        if let Some(logs) = self.page.as_ref().and_then(|p| p.logs.as_ref()) {
+            return logs.refresh();
+        }
         let rev = match route {
-            Route::Proxies => data.revisions[0], Route::Connections => data.revisions[2], Route::Logs => data.revisions[3],
+            Route::Proxies => data.revisions[0], Route::Connections => data.revisions[2],
             _ => return Ok(()),
         };
         if self.displayed == Some(rev) { return Ok(()); }
@@ -205,17 +216,6 @@ impl App {
                         cell.set_text_content(Some(&value));
                         row.append_child(&cell)?;
                     }
-                    list.append_child(&row)?;
-                }
-            }
-            Route::Logs => {
-                let list = element(&self.document, "log-rows")?;
-                list.set_text_content(None);
-                set_text(&self.document, "log-count", &format!("{} · {}", lang.text("Retained logs", "已保留日志"), data.logs.retained.len()));
-                for log in data.logs.retained.iter().take(100) {
-                    let row = self.document.create_element("li")?;
-                    row.set_attribute("data-seq", &log.seq.to_string())?;
-                    row.set_text_content(Some(&format!("{} {} {}", log.time, log.level, log.body)));
                     list.append_child(&row)?;
                 }
             }
@@ -271,6 +271,9 @@ impl App {
 
     fn change_connection(&mut self, backend: Option<settings::Backend>) {
         let mut session = self.session.borrow_mut();
+        if self.prefs.active_backend() != backend.as_ref() && self.route == Some(Route::Logs) {
+            session.data.logs.selected.clear();
+        }
         if let Some(backend) = backend { session.configure(backend); }
         else { session.forget(); }
         self.phase = None;
@@ -341,7 +344,15 @@ impl App {
             }
             "import" => {
                 let mut next = Preferences::load(&self.window, self.storage.as_ref());
-                match self.storage.as_ref().ok_or(()).and_then(|s| next.import(s)) {
+                let imported = self.storage.as_ref().ok_or(()).and_then(|storage| {
+                    let result = next.import(storage)?;
+                    if crate::log_settings::Options::import(storage)? {
+                        self.reload_logs();
+                        if !matches!(result, Import::Applied { .. }) { return Ok(Import::Applied { skipped: 0 }); }
+                    }
+                    Ok(result)
+                });
+                match imported {
                     Ok(Import::Applied { skipped }) => {
                         self.adopt_preferences(next);
                         self.apply_preferences();
@@ -397,6 +408,14 @@ impl App {
         if saved { self.feedback("Settings saved", "设置已保存"); }
         else { self.feedback("Settings could not be saved", "设置保存失败"); }
         Ok(())
+    }
+
+    fn reload_logs(&self) {
+        let cfg = crate::log_settings::Options::load(self.storage.as_ref());
+        let mut session = self.session.borrow_mut();
+        let changed = session.data.logs.cfg.level() != cfg.level();
+        session.data.logs.configure(cfg, self.prefs.active_id.as_deref().unwrap_or_default());
+        if changed && session.wanted { session.change_level(); }
     }
 
     fn reload_preferences(&mut self) -> Result<(), JsValue> {
@@ -465,8 +484,20 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let storage = Listener::new(&window, "storage", move |event| {
         let event: StorageEvent = event.unchecked_into();
+        if event.key().is_none_or(|key| key == crate::log_settings::KEY) && let Some(app) = weak.upgrade() {
+            let mut app = app.borrow_mut();
+            app.reload_logs();
+            let _ = app.navigate(true);
+        }
         if event.key().is_none_or(|key| key == settings::KEY) && let Some(app) = weak.upgrade() {
             guarded(&app, App::reload_preferences);
+        }
+    })?;
+    let weak = Rc::downgrade(&app);
+    let visible = Listener::new(&doc, "visibilitychange", move |_| {
+        if let Some(app) = weak.upgrade() {
+            let app = app.borrow();
+            if !app.document.hidden() { Session::foreground(&app.session, app.window.clone()); }
         }
     })?;
     let weak = Rc::downgrade(&app);
@@ -490,9 +521,10 @@ pub fn start() -> Result<(), JsValue> {
     let timer = window.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 250)?;
     {
         let mut app = app.borrow_mut();
-        app.listeners.extend([hash, click, change, submit, storage, hide, show]);
+        app.listeners.extend([hash, click, change, submit, storage, visible, hide, show]);
         app.timer = Some((timer, tick));
         let backend = app.prefs.active_backend().cloned();
+        app.reload_logs();
         app.change_connection(backend);
         app.apply_preferences();
         app.navigate(true)?;

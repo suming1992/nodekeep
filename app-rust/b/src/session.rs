@@ -27,16 +27,11 @@ fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T, JsValue> {
 }
 
 impl Data {
-    fn accept(&mut self, stream: Stream, bytes: &[u8], password: &str) -> Result<(), JsValue> {
+    fn accept(&mut self, stream: Stream, bytes: &[u8], reconnect: bool) -> Result<(), JsValue> {
         match stream {
             Stream::Logs => {
                 let batch: wire::Log = decode(bytes)?;
-                if batch.reset { self.logs.retained.clear(); }
-                let clock = Date::new_0().to_iso_string().as_string().unwrap_or_default();
-                self.logs.accept(batch, 6, clock.get(11..19).unwrap_or(""), |line| {
-                    if password.is_empty() { line } else { line.replace(password, "[redacted]") }
-                });
-                self.logs.publish(|_| {});
+                self.logs.accept(batch, reconnect);
             }
             Stream::Connections => {
                 let batch: wire::ConnectionEvents = decode(bytes)?;
@@ -117,6 +112,8 @@ pub struct Session {
     opened_at: f64,
     delay: f64,
     pub log_retry: Retry,
+    subscribed: bool,
+    foreground: Option<AbortController>,
 }
 
 impl Default for Session {
@@ -124,7 +121,7 @@ impl Default for Session {
         Self {
             phase: Phase::Idle, data: Data::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
-            log_retry: Retry::default(), generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
+            foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
         }
     }
 }
@@ -135,8 +132,10 @@ impl Session {
         backend.endpoint = endpoint;
         self.stop();
         if self.profile.as_ref() != Some(&backend) {
-            self.data = Data::default();
+            self.reset_backend();
         }
+        let cfg = self.data.logs.cfg.clone();
+        self.data.logs.configure(cfg, &backend.id);
         self.profile = Some(backend);
         self.wanted = true;
         self.phase = Phase::Connecting;
@@ -145,7 +144,13 @@ impl Session {
     pub fn forget(&mut self) {
         self.stop();
         self.profile = None;
-        self.data = Data::default();
+        self.reset_backend();
+    }
+
+    fn reset_backend(&mut self) {
+        let mut logs = std::mem::take(&mut self.data.logs);
+        logs.paused = false;
+        self.data = Data { logs, ..Data::default() };
     }
 
     fn close_streams(&mut self) {
@@ -159,9 +164,12 @@ impl Session {
 
     pub fn stop(&mut self) {
         self.log_retry = Retry::default();
+        self.subscribed = false;
+        self.data.logs.start();
         self.generation += 1;
         self.wanted = false;
         self.phase = Phase::Idle;
+        if let Some(probe) = self.foreground.take() { probe.abort(); }
         if let Some(probe) = self.probe.take() { probe.controller.abort(); }
         self.close_streams();
         self.retry_at = 0.0;
@@ -175,13 +183,44 @@ impl Session {
         self.delay = (self.delay * 2.0).min(8_000.0);
     }
 
+    pub fn change_level(&mut self) {
+        self.data.logs.start();
+        self.subscribed = false;
+        self.retry_logs();
+    }
+
     pub fn retry_logs(&mut self) {
+        if let Some(i) = self.streams.iter().position(|s| s.stream == Stream::Logs) {
+            let active = self.streams.remove(i);
+            let _ = active.transport.socket.close();
+        }
         self.log_retry.restart();
+    }
+
+    pub fn foreground(handle: &Rc<RefCell<Self>>, window: Window) {
+        let mut state = handle.borrow_mut();
+        if !state.wanted || state.probe.is_some() { return; }
+        let Some(profile) = state.profile.clone() else { return; };
+        let Ok(controller) = AbortController::new() else { return; };
+        if let Some(old) = state.foreground.replace(controller.clone()) { old.abort(); }
+        let weak = Rc::downgrade(handle);
+        spawn_local(async move {
+            let result = transport::probe(&window, &profile.endpoint, &profile.password, controller.clone()).await;
+            if let Some(handle) = weak.upgrade() {
+                let mut state = handle.borrow_mut();
+                if state.foreground.as_ref() != Some(&controller) { return; }
+                state.foreground = None;
+                if result.is_err() && state.profile.as_ref().is_some_and(|p| p.id == profile.id) {
+                    state.configure(profile);
+                }
+            }
+        });
     }
 
     pub fn tick(handle: &Rc<RefCell<Self>>, window: &Window) {
         let now = Date::now();
         let mut state = handle.borrow_mut();
+        state.data.logs.flush(false);
         state.closing.retain(|socket| socket.ready_state() != WebSocket::CLOSED);
         if !state.wanted || !state.closing.is_empty() { return; }
 
@@ -291,15 +330,14 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
             if let Some(session) = weak.upgrade() {
                 let mut session = session.borrow_mut();
                 if session.generation != generation { return; }
-                let Session { data, streams, profile, log_retry, .. } = &mut *session;
-                let Some(profile) = profile else { return; };
+                let Session { data, streams, subscribed, log_retry, .. } = &mut *session;
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
                     if active.bad { return; }
                     let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
-                            data.accept(stream, payload, &profile.password)?;
-                            if stream == Stream::Logs { log_retry.streak = 0; }
+                            data.accept(stream, payload, *subscribed && !active.seen)?;
+                            if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
                             Ok(())
                         }),

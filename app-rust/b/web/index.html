@@ -1,33 +1,84 @@
 <!doctype html>
-<html lang="en-US" data-release="@RELEASE@">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f6f7">
-  <title>NodeKeep</title>
-  <link rel="manifest" href="./assets/@RELEASE@/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="./assets/@RELEASE@/icons/apple-touch-icon.png">
-  <link rel="icon" href="./assets/@RELEASE@/icons/favicon.ico" sizes="48x48">
-  <link id="favicon" rel="icon" href="./assets/@RELEASE@/icons/favicon.svg" sizes="any" type="image/svg+xml"
-    data-dark-href="./assets/@RELEASE@/icons/favicon-dark.svg">
-  <script>
-    const favicon = document.getElementById('favicon')
-    const lightFavicon = favicon.getAttribute('href')
-    const colorScheme = matchMedia('(prefers-color-scheme: dark)')
-    const updateFavicon = () => { favicon.href = colorScheme.matches ? favicon.dataset.darkHref : lightFavicon }
-    colorScheme.addEventListener('change', updateFavicon)
-    updateFavicon()
-  </script>
-  <link rel="stylesheet" href="./assets/@RELEASE@/style.css">
-</head>
-<body>
-  <section id="recovery" role="status">
-    <h1>NodeKeep</h1>
-    <p id="recovery-message">Loading NodeKeep…</p>
-    <a id="reload" href="./">Reload / 重新加载</a>
-    <a id="vue-return" href="@VUE_PATH@">Return to Vue / 返回 Vue 版</a>
-  </section>
-  <div id="app" hidden></div>
-  <script type="module" src="./assets/@RELEASE@/boot.js"></script>
-</body>
+<html
+  lang="en-US"
+  data-release="@RELEASE@"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    />
+    <meta
+      name="theme-color"
+      content="#f5f6f7"
+    />
+    <title>NodeKeep</title>
+    <link
+      rel="manifest"
+      href="./assets/@RELEASE@/manifest.webmanifest"
+    />
+    <link
+      rel="apple-touch-icon"
+      href="./assets/@RELEASE@/icons/apple-touch-icon.png"
+    />
+    <link
+      rel="icon"
+      href="./assets/@RELEASE@/icons/favicon.ico"
+      sizes="48x48"
+    />
+    <link
+      id="favicon"
+      rel="icon"
+      href="./assets/@RELEASE@/icons/favicon.svg"
+      sizes="any"
+      type="image/svg+xml"
+      data-dark-href="./assets/@RELEASE@/icons/favicon-dark.svg"
+    />
+    <script>
+      const favicon = document.getElementById('favicon')
+      const lightFavicon = favicon.getAttribute('href')
+      const colorScheme = matchMedia('(prefers-color-scheme: dark)')
+      const updateFavicon = () => {
+        favicon.href = colorScheme.matches ? favicon.dataset.darkHref : lightFavicon
+      }
+      colorScheme.addEventListener('change', updateFavicon)
+      updateFavicon()
+    </script>
+    <link
+      rel="stylesheet"
+      href="./assets/@RELEASE@/style.css"
+    />
+    <link
+      rel="stylesheet"
+      href="./assets/@RELEASE@/logs.css"
+    />
+  </head>
+  <body>
+    <section
+      id="recovery"
+      role="status"
+    >
+      <h1>NodeKeep</h1>
+      <p id="recovery-message">Loading NodeKeep…</p>
+      <a
+        id="reload"
+        href="./"
+        >Reload / 重新加载</a
+      >
+      <a
+        id="vue-return"
+        href="@VUE_PATH@"
+        >Return to Vue / 返回 Vue 版</a
+      >
+    </section>
+    <div
+      id="app"
+      hidden
+    ></div>
+    <script
+      type="module"
+      src="./assets/@RELEASE@/boot.js"
+    ></script>
+  </body>
 </html>

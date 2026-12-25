@@ -68,7 +68,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + 
                 <tbody id="connections"></tbody>
             </table></div>
         }.into_any(),
-        Route::Logs => view! { <p id="log-count"></p><ol id="log-rows"></ol> }.into_any(),
+        Route::Logs => view! { <section id="logs"></section> }.into_any(),
         Route::Settings => {
             let theme = prefs.theme.value();
             view! {

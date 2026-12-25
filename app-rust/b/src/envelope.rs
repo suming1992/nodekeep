@@ -59,6 +59,8 @@ pub struct Retry {
     pub streak: u8,
     due: Option<f64>,
     manual: bool,
+    ordinary: u8,
+    oversized: bool,
     attempts: std::collections::VecDeque<f64>,
 }
 
@@ -68,14 +70,26 @@ impl Retry {
     }
 
     pub fn pending(&self) -> bool { self.manual || self.due.is_some() || self.streak >= 5 }
+    pub fn received(&mut self) {
+        self.ordinary = 0;
+        self.streak = 0;
+    }
+
     pub fn failed(&mut self, now: f64, oversized: bool) {
-        if oversized { self.streak += 1; }
-        self.due = (self.streak < 5).then(|| now + 1000. * (1 << self.streak.saturating_sub(1)) as f64);
+        self.oversized = oversized;
+        if oversized {
+            self.streak += 1;
+            self.due = (self.streak < 5).then(|| now + 1000. * (1 << (self.streak - 1)) as f64);
+        } else {
+            self.due = Some(now + [1000., 2000., 4000., 8000., 15000.][self.ordinary as usize]);
+            self.ordinary = (self.ordinary + 1).min(4);
+        }
     }
 
     pub fn take(&mut self, now: f64) -> bool {
         if std::mem::take(&mut self.manual) { return true; }
         if !self.due.is_some_and(|deadline| now >= deadline) { return false; }
+        if !self.oversized { self.due = None; return true; }
         while self.attempts.front().is_some_and(|at| now - at >= 120_000.) {
             self.attempts.pop_front();
         }
@@ -145,7 +159,7 @@ mod tests {
         }
         retry.failed(now, true);
         assert!(!retry.take(500_000.));
-        retry.streak = 0;
+        retry.received();
         retry.failed(now, true);
         assert!(!retry.take(120_999.));
         assert!(retry.take(121_000.));
@@ -153,5 +167,43 @@ mod tests {
         assert!(retry.take(121_000.));
         assert!(retry.attempts.is_empty());
         assert!(!retry.pending());
+    }
+
+    #[test]
+    fn ordinary_disconnects_ignore_the_full_oversize_window() {
+        let mut retry = Retry::default();
+        let mut now = 0.;
+        for _ in 0..4 {
+            retry.failed(now, true);
+            now += 1000.;
+            assert!(retry.take(now));
+            if retry.streak == 1 && now < 4000. { retry.received(); }
+        }
+        for delay in [1000., 2000., 4000., 8000., 15000., 15000.] {
+            retry.failed(now, false);
+            now += delay;
+            assert!(!retry.take(now - 1.));
+            assert!(retry.take(now));
+            assert_eq!(retry.streak, 1);
+            assert_eq!(retry.attempts.len(), 4);
+        }
+        retry.failed(now, true);
+        assert_eq!(retry.streak, 2);
+        assert!(!retry.take(now + 2000.));
+        assert!(retry.take(121_000.));
+    }
+
+    #[test]
+    fn alternating_good_data_does_not_reset_window() {
+        let mut retry = Retry::default();
+        for i in 0..4 {
+            retry.failed(i as f64 * 1000., true);
+            assert!(retry.take((i+1) as f64 * 1000.));
+            retry.received();
+        }
+        retry.failed(4000., true);
+        assert_eq!(retry.streak, 1);
+        assert!(!retry.take(120_999.));
+        assert!(retry.take(121_000.));
     }
 }

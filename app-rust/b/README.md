@@ -3,8 +3,13 @@
 The first-stage application shell uses Leptos 0.8.23 in CSR mode. It serves five
 main pages and `#/setup`. The overview mounts the Rust Canvas traffic chart.
 The app owns its sing-box streams and keeps their data while views are mounted
-and released. This shell shows up to 100 visible connections and 100 newest
-logs. The log state retains up to 1,000 messages.
+and released. The connections preview shows up to 100 entries. Logs use a measured
+window with 24 extra rows on each side and retain 1,000 entries by default.
+The logs page supports cards, sortable tables, browser regular expressions,
+source labels, pausing, clearing and full-history UTF-8 downloads. Log settings
+are stored independently in `nodekeep-rust-b/logs-v1`. Import fills missing
+fields once and leaves the Vue keys untouched. Search text, type and pause
+state are session-only.
 
 ## Build
 
@@ -129,7 +134,9 @@ buffers, decoded records and rendered text are outside the envelope budget.
 An oversized declaration closes the affected stream immediately. Logs keep
 their history and show one localized warning. Automatic retries wait 1, 2, 4
 and 8 seconds. A fifth consecutive violation stops them. Valid data clears the
-streak, but only four automatic log retries are allowed per rolling 120 seconds.
+streak, but only four automatic retries caused by oversized frames are allowed per rolling 120 seconds.
+Ordinary failures retry after 1, 2, 4, 8 and then 15 seconds independently. They
+leave the oversize streak and retry budget intact.
 Retry manually or switch backends to reset. Other streams retain their policy.
 
 Run cargo test --offline --locked for split headers, partial bodies, unsupported
