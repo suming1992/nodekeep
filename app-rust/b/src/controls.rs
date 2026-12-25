@@ -71,7 +71,8 @@ impl Floating {
             anchor.set_attribute("aria-expanded","true")?;
         }
         let host = anchor.closest("dialog,[data-control-host]")?.ok_or("missing floating host")?;
-        host.append_child(&panel)?;
+        if tip { anchor.after_with_node_1(&panel)?; }
+        else { host.append_child(&panel)?; }
         Ok(Self { anchor: anchor.clone().unchecked_into(), panel, tip })
     }
 
@@ -103,8 +104,27 @@ impl Floating {
             px("min-width",rect.width().min(available))?;
             if history { px("width",rect.width().min(available))?; }
         }
-        let cap = if self.tip { bottom-top } else { above.max(below).max(80.).min(bottom-top) };
-        px("max-height",if history { cap.min(256.) } else { cap.max(1.) })?;
+        if self.tip {
+            // Measure without the height clamp. The arrow contributes to
+            // scrollHeight, so it must not turn a fitting tip into a scroller.
+            let scroll = self.panel.scroll_top();
+            style.set_property("max-height","none")?;
+            if self.panel.get_bounding_client_rect().height() > bottom-top {
+                // A short dialog can leave less than one line. The popover
+                // lives in the top layer and can use the full viewport.
+                top = 8.;
+                bottom = root.client_height() as f64 - 8.;
+                self.panel.set_attribute("tabindex","0")?;
+            } else {
+                self.panel.remove_attribute("tabindex")?;
+            }
+            px("max-height",(bottom-top).max(1.))?;
+            self.panel.set_scroll_top(scroll);
+        }
+        else {
+            let cap = above.max(below).max(80.).min(bottom-top);
+            px("max-height",if history { cap.min(256.) } else { cap.max(1.) })?;
+        }
         let size = self.panel.get_bounding_client_rect();
         let (w,h) = (size.width(),size.height());
         let up = if self.tip { above >= h+4. || above > below } else { below < h && above > below };
@@ -335,7 +355,11 @@ impl Controls {
                 return self.choose(index,target.has_attribute("data-delete"));
             }
         }
-        if kind == "mouseover" && target.has_attribute("data-tip") {
+        if kind == "focusin" && target.id() != "ui-tip" && !target.has_attribute("data-tip") {
+            self.tip = None;
+        }
+        if (kind == "mouseover" || kind == "focusin" && target.matches(":focus-visible")?)
+            && target.has_attribute("data-tip") && self.tip.as_ref().is_none_or(|t| t.anchor.id()!=target.id()) {
             self.tip = None;
             let tip = Floating::new(target,true)?;
             tip.panel.set_text_content(target.get_attribute("data-tip").as_deref());
@@ -343,7 +367,8 @@ impl Controls {
             tip.place()?;
             self.tip = Some(tip);
         }
-        if kind == "mouseout" && target.has_attribute("data-tip") { self.tip = None; }
+        if kind == "mouseout" && target.has_attribute("data-tip")
+            && self.tip.as_ref().is_some_and(|t| !t.panel.has_attribute("tabindex")) { self.tip = None; }
         if kind == "click" && target.tag_name() == "DIALOG" {
             let r = target.get_bounding_client_rect();
             let mouse = event.unchecked_ref::<MouseEvent>();
@@ -353,7 +378,7 @@ impl Controls {
                 target.unchecked_ref::<HtmlDialogElement>().close();
             }
         }
-        if kind.starts_with("touch") { self.touch(target,event.unchecked_ref())?; }
+        if kind.starts_with("touch") && target.id()!="ui-tip" { self.touch(target,event.unchecked_ref())?; }
         if kind != "keydown" { return Ok(Action::Pass); }
         let key = event.unchecked_ref::<KeyboardEvent>();
         if key.is_composing() || key.key_code() == 229 {
@@ -361,6 +386,9 @@ impl Controls {
             return Ok(Action::Handled);
         }
         let name = key.key();
+        if name == "Tab" && self.tip.as_ref().is_some_and(|t| t.panel.has_attribute("tabindex")) {
+            return Ok(Action::Pass);
+        }
         if name == "Escape" || name == "Tab" {
             if name == "Escape" && self.menu.as_ref().is_some_and(|m| m.history) {
                 event.stop_propagation();

@@ -180,7 +180,7 @@ impl LogPage {
         let weak = Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(doc,"pointerdown",move |event| {
             if let Some(page) = weak.upgrade() && let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
-                && target.closest(".ui-menu,.ui-select,#log-search").ok().flatten().is_none() {
+                && target.closest(".ui-menu,.ui-select,#log-search,.ui-tip").ok().flatten().is_none() {
                 page.controls.borrow_mut().dismiss();
             }
         })?);
@@ -203,7 +203,7 @@ impl LogPage {
                 if let Some(page) = weak.upgrade() { let _ = page.controls.borrow().reposition(); }
             })?);
         }
-        for name in ["mouseover","mouseout","touchstart","touchmove","touchend","touchcancel","click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
+        for name in ["mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
             let weak = Rc::downgrade(&page);
             let listener = Listener::new(&page.root,name,move |event| {
                 if let Some(page) = weak.upgrade() && let Err(_) = page.event(event) { page.failure(); }
