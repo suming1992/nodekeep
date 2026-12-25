@@ -135,9 +135,9 @@ body:has(#logs) {
 .log-item .body {
   grid-column: 1/-1;
   min-width: 0;
-  font:
-    14px/1.375 system-ui,
-    sans-serif;
+  font-size: 14px;
+  line-height: 1.375;
+  min-height: 19.25px;
   overflow-wrap: anywhere;
 }
 .log-item :is(.seq, .time) {

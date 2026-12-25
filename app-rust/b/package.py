@@ -54,6 +54,15 @@ def package(bindings: Path, output: Path) -> None:
     digest = hashlib.sha256()
     digest.update(b"vue-return-path\0" + vue_path.encode() + b"\0")
     contents = {name: source.read_bytes() for name, source in sorted(files.items())}
+    # For local comparison only. A normal build ships no unverified fonts or imports.
+    if directory := os.environ.get("NODEKEEP_LOCAL_FONT_DIR"):
+        fonts = Path(directory)
+        ranges = fonts / "fonts.css"
+        binaries = sorted(fonts.glob("*.woff2"))
+        if ranges.is_file() and binaries:
+            contents[Path("style.css")] = b"@import './fonts/fonts.css';\n" + contents[Path("style.css")]
+            for source in [ranges, *binaries]:
+                contents[Path("fonts") / source.name] = source.read_bytes()
     file_hashes = {name: hashlib.sha256(data) for name, data in contents.items()}
     for name, file_hash in file_hashes.items():
         digest.update(name.as_posix().encode() + b"\0" + file_hash.digest())
@@ -67,6 +76,9 @@ def package(bindings: Path, output: Path) -> None:
         target = assets / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+        # Font binaries are optional. Keep the small range map available offline.
+        if name.parent == Path("fonts") and name.suffix == ".woff2":
+            continue
         checksums["./" + target.relative_to(output).as_posix()] = file_hashes[name].hexdigest()
 
     index = contents[Path("index.html")].decode().replace("@RELEASE@", release)

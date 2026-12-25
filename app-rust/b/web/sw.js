@@ -158,6 +158,8 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate' && (page === scope || page === index)) {
     event.respondWith(installedPage())
   } else if (url.pathname.startsWith(assetsPath)) {
+    // Optional unicode subsets use the browser HTTP cache and system fallback.
+    if (/^[0-9a-f]{20}\/fonts\/[^/]+\.woff2$/.test(url.pathname.slice(assetsPath.length))) return
     const version = /^([0-9a-f]{20})\/.+/.exec(url.pathname.slice(assetsPath.length))?.[1]
     if (version) {
       url.search = ''

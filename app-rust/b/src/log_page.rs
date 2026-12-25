@@ -198,6 +198,14 @@ impl LogPage {
             if let Some(page) = weak.upgrade() { let _ = page.draw(false); }
         })?);
         let weak = Rc::downgrade(&page);
+        // A newly loaded unicode subset can change wrapping without resizing the viewport.
+        if let Ok(fonts) = Reflect::get(doc, &"fonts".into())
+            && let Some(target) = fonts.dyn_ref::<web_sys::EventTarget>() {
+            page.listeners.borrow_mut().push(Listener::new(target,"loadingdone",move |_| {
+                if let Some(page) = weak.upgrade() { let _ = page.draw(true); }
+            })?);
+        }
+        let weak = Rc::downgrade(&page);
         let cb = Closure::<dyn FnMut()>::new(move || {
             if let Some(page) = weak.upgrade() {
                 let _ = page.controls.borrow().reposition();
