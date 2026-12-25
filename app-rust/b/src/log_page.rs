@@ -377,6 +377,10 @@ impl LogPage {
                 reset = false;
             }
             ("click","log-clear") => logs.clear(),
+            ("click","log-dismiss") => {
+                self.get("log-notice").set_text_content(None);
+                return Ok(());
+            }
             ("click","log-export") => return logs.export(&self.doc),
             ("click","log-hide") | ("change","log-enabled") => {
                 logs.cfg.enabled = Some(!logs.cfg.enabled.unwrap_or_default());
@@ -458,7 +462,14 @@ impl LogPage {
                 if !ok { return; }
             }
             notice.set_text_content(Some(lang.text("Copied successfully","复制成功")));
-            let clear = Closure::once_into_js(move || notice.set_text_content(None));
+            let Ok(close) = doc.create_element("button") else { return; };
+            close.set_id("log-dismiss");
+            close.set_text_content(Some("×"));
+            let _ = close.set_attribute("aria-label",lang.text("Close","关闭"));
+            let _ = notice.append_child(&close);
+            let clear = Closure::once_into_js(move || {
+                if notice.contains(Some(&close)) { notice.set_text_content(None); }
+            });
             let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(),2000);
         });
     }
