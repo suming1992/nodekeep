@@ -288,9 +288,6 @@ impl App {
 
     fn change_connection(&mut self, backend: Option<settings::Backend>) {
         let mut session = self.session.borrow_mut();
-        if self.prefs.active_backend() != backend.as_ref() && self.route == Some(Route::Logs) {
-            session.data.logs.selected.clear();
-        }
         if let Some(backend) = backend { session.configure(backend); }
         else { session.forget(); }
         self.phase = None;
@@ -444,9 +441,6 @@ impl App {
             && self.prefs.backends == next.backends
             && self.prefs.language == next.language && self.prefs.theme == next.theme {
             self.session.borrow_mut().forget();
-            if self.route == Some(Route::Logs) {
-                self.session.borrow_mut().data.logs.selected.clear();
-            }
             self.change_connection(next.active_backend().cloned());
         }
         self.adopt_preferences(next);

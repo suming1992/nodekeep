@@ -154,6 +154,8 @@ impl Session {
 
     fn reset_backend(&mut self) {
         let mut logs = std::mem::take(&mut self.data.logs);
+        // Types belong to the active backend. A same-profile retry only calls stop().
+        logs.selected.clear();
         logs.paused = false;
         self.data = Data { logs, ..Data::default() };
     }
