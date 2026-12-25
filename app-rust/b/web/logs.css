@@ -468,14 +468,15 @@
   min-height: 49px;
 }
 #logs .ui-menu [role='option'] span {
-  line-height: max(20px, 1.42857em);
+  line-height: 1.42857;
 }
 #logs :is(#log-style-trigger, #log-limit) {
-  min-height: 1.5em;
+  min-height: 32px;
+  height: auto;
   line-height: 1.42857;
 }
 #logs #log-style-trigger {
-  width: max(96px, 2em + 44px);
+  width: max(96px, 4ch + 44px);
   flex: none;
 }
 #log-limit {
