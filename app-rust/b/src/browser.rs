@@ -163,6 +163,17 @@ impl App {
             set_text(&self.document, "session-action", if session.wanted { lang.text("Disconnect", "断开") }
                 else { lang.text("Connection settings", "连接设置") });
         }
+        let warning = element(&self.document, "log-warning")?;
+        if session.log_retry.streak != 0 {
+            let message = lang.text("Log data too large. Reading stopped.", "日志数据过大，已停止读取");
+            if element(&self.document, "log-error")?.text_content().as_deref() != Some(message) {
+                set_text(&self.document, "log-error", message);
+                set_text(&self.document, "retry-logs", lang.text("Retry", "重试"));
+            }
+            warning.remove_attribute("hidden")?;
+        } else if !warning.has_attribute("hidden") {
+            warning.set_attribute("hidden", "")?;
+        }
         let data = &session.data;
         let Some(route) = self.route else { return Ok(()); };
         let rev = match route {
@@ -317,6 +328,10 @@ impl App {
 
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            "retry-logs" => {
+                self.session.borrow_mut().retry_logs();
+                self.refresh()?;
+            }
             "session" => {
                 if self.session.borrow().wanted {
                     self.session.borrow_mut().stop();

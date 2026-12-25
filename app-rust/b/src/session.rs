@@ -1,4 +1,5 @@
 use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport::{self, Connection}, wire};
+use crate::envelope::{Failure, Retry};
 use js_sys::{ArrayBuffer, Date};
 use prost::Message;
 use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
@@ -99,6 +100,7 @@ struct Active {
     _listeners: [Listener; 2],
     seen: bool,
     bad: bool,
+    oversize: bool,
 }
 
 struct Probe {
@@ -119,6 +121,7 @@ pub struct Session {
     retry_at: f64,
     opened_at: f64,
     delay: f64,
+    pub log_retry: Retry,
 }
 
 impl Default for Session {
@@ -126,7 +129,7 @@ impl Default for Session {
         Self {
             phase: Phase::Idle, data: Data::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
-            generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
+            log_retry: Retry::default(), generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
         }
     }
 }
@@ -160,6 +163,7 @@ impl Session {
     }
 
     pub fn stop(&mut self) {
+        self.log_retry = Retry::default();
         self.generation += 1;
         self.wanted = false;
         self.phase = Phase::Idle;
@@ -176,6 +180,10 @@ impl Session {
         self.delay = (self.delay * 2.0).min(8_000.0);
     }
 
+    pub fn retry_logs(&mut self) {
+        self.log_retry.restart();
+    }
+
     pub fn tick(handle: &Rc<RefCell<Self>>, window: &Window) {
         let now = Date::now();
         let mut state = handle.borrow_mut();
@@ -183,6 +191,22 @@ impl Session {
         if !state.wanted || !state.closing.is_empty() { return; }
 
         if !state.streams.is_empty() {
+            if let Some(index) = state.streams.iter().position(|s| s.stream == Stream::Logs) {
+                let log = &state.streams[index];
+                if log.bad || log.transport.terminal.is_some() || log.transport.socket.ready_state() >= WebSocket::CLOSING {
+                    let active = state.streams.remove(index);
+                    let _ = active.transport.socket.close();
+                    if !active.oversize && !matches!(active.transport.terminal, Some(7 | 12 | 16)) {
+                        state.log_retry.failed(now, false);
+                    }
+                }
+            } else if state.log_retry.take(now) {
+                let profile = state.profile.as_ref().expect("active profile");
+                match open_stream(handle, profile, Stream::Logs, state.generation) {
+                    Ok(socket) => state.streams.push(socket),
+                    Err(_) => state.log_retry.failed(now, false),
+                }
+            }
             let rejected = state.streams.iter().any(|stream| matches!(stream.transport.terminal, Some(7 | 16)));
             let failed = state.streams.iter().any(|stream| {
                 stream.bad || stream.transport.terminal.is_some() || stream.transport.socket.ready_state() >= WebSocket::CLOSING
@@ -208,6 +232,7 @@ impl Session {
                 Ok(()) => {
                     state.opened_at = now;
                     for kind in Stream::ALL {
+                        if kind == Stream::Logs && state.log_retry.pending() { continue; }
                         let profile = state.profile.as_ref().expect("active profile");
                         match open_stream(handle, profile, kind, state.generation) {
                             Ok(socket) => state.streams.push(socket),
@@ -271,25 +296,35 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
             if let Some(session) = weak.upgrade() {
                 let mut session = session.borrow_mut();
                 if session.generation != generation { return; }
-                let Session { data, streams, profile, .. } = &mut *session;
+                let Session { data, streams, profile, log_retry, .. } = &mut *session;
                 let Some(profile) = profile else { return; };
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
-                    active.bad |= match event.data().dyn_into::<ArrayBuffer>() {
+                    if active.bad { return; }
+                    let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
                             data.accept(stream, payload, &profile.password)?;
+                            if stream == Stream::Logs { log_retry.streak = 0; }
                             active.seen = true;
                             Ok(())
-                        }).is_err(),
-                        Err(_) => true,
+                        }),
+                        Err(_) => Err(Failure::Invalid),
                     };
+                    if let Err(failure) = result {
+                        active.bad = true;
+                        let _ = active.transport.socket.close();
+                        if stream == Stream::Logs && matches!(failure, Failure::Oversize | Failure::Allocation) {
+                            active.oversize = true;
+                            log_retry.failed(Date::now(), true);
+                        }
+                    }
                 }
             }
         })?;
         Ok([open, message])
     })();
     match callbacks {
-        Ok(_listeners) => Ok(Active { stream, transport: Connection::new(socket), _listeners, seen: false, bad: false }),
+        Ok(_listeners) => Ok(Active { stream, transport: Connection::new(socket), _listeners, seen: false, bad: false, oversize: false }),
         Err(error) => { let _ = socket.close(); Err(error) }
     }
 }

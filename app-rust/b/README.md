@@ -112,3 +112,30 @@ The chart publishes `data-chart-canvas`, `data-chart-timer`,
 `data-chart-observer` and `data-chart-listeners` on `<html>`. Each counter is
 zero after leaving the overview. Product proxy operations, all settings and
 connection details are later migration work.
+
+## Dashboard input limits
+
+A WebSocket message can contain any number of frames. The browser buffers that
+message before delivery. Rust reads views of the received bytes, one header
+and body at a time. It never joins the entire message to a previous fragment.
+
+The shared gRPC-Web body limit is 67,108,864 bytes, excluding the five-byte
+header. This allows 8,388,609 three-byte Chinese characters (25,165,827 bytes)
+plus protobuf fields and other rows, while bounding one partial envelope to
+67,108,869 bytes. No additional line or retention limit follows from this rule.
+Rejecting larger frames is an intentional difference from beta.14. Browser
+buffers, decoded records and rendered text are outside the envelope budget.
+
+An oversized declaration closes the affected stream immediately. Logs keep
+their history and show one localized warning. Automatic retries wait 1, 2, 4
+and 8 seconds. A fifth consecutive violation stops them. Valid data clears the
+streak, but only four automatic log retries are allowed per rolling 120 seconds.
+Retry manually or switch backends to reset. Other streams retain their policy.
+
+Run cargo test --offline --locked for split headers, partial bodies, unsupported
+compression, boundary sizes, allocation and retry behavior. In isolated headless
+Edge, use a loopback fixture for L-1/L/L+1, a tiny u32::MAX declaration, split
+input, multiple frames totaling more than L, normal batches, five violations,
+recovery after three, manual reset, truncated disconnect and malformed data.
+Compare JS heap plus WASM growth during rejection against 128 MiB. Verify the
+long Chinese line in both views and byte-for-byte export with the logs page.

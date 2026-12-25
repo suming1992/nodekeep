@@ -3,13 +3,13 @@ use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, Request, RequestInit, Response, WebSocket, Window};
 
-use crate::{settings, wire::{self, Frame}};
+use crate::{settings, wire, envelope::{Reader, Failure}};
 
 pub struct Connection {
     pub socket: WebSocket,
     pub terminal: Option<u16>,
     headers_seen: bool,
-    buffer: Vec<u8>,
+    buffer: Reader,
 }
 
 impl Connection {
@@ -17,7 +17,7 @@ impl Connection {
         Self {
             socket, terminal: None,
             headers_seen: false,
-            buffer: Vec::new(),
+            buffer: Reader::default(),
         }
     }
 
@@ -35,32 +35,24 @@ impl Connection {
         self.socket.send_with_u8_array(&[1])
     }
 
-    pub fn receive(&mut self, bytes: ArrayBuffer, mut on_message: impl FnMut(&[u8]) -> Result<(), JsValue>) -> Result<(), JsValue> {
-        if self.terminal.is_some() {
-            return Ok(());
-        }
-        let bytes = Uint8Array::new(&bytes);
-        let existing = self.buffer.len();
-        self.buffer.resize(existing + bytes.length() as usize, 0);
-        bytes.copy_to(&mut self.buffer[existing..]);
-        let mut offset = 0;
-        while let Some((part, size)) = wire::frame(&self.buffer[offset..]).map_err(JsError::new)? {
-            offset += size;
-            match part {
-                Frame::Message(payload) => on_message(payload)?,
-                Frame::Metadata(payload) => {
-                    let status = wire::status(payload);
-                    if let Some(code) = status.or(self.headers_seen.then_some(2)) {
-                        self.terminal = Some(code);
-                        break;
-                    }
-                    self.headers_seen = true;
-                }
+    pub fn receive(&mut self, bytes: ArrayBuffer, mut on_message: impl FnMut(&[u8]) -> Result<(), JsValue>) -> Result<(), Failure> {
+        if self.terminal.is_some() { return Ok(()); }
+        feed(&mut self.buffer, &Uint8Array::new(&bytes), |metadata, payload| {
+            if metadata {
+                self.terminal = wire::status(payload).or(self.headers_seen.then_some(2));
+                self.headers_seen = true;
+            } else {
+                on_message(payload).map_err(|_| Failure::Invalid)?;
             }
-        }
-        self.buffer.drain(..offset);
-        Ok(())
+            Ok(self.terminal.is_none())
+        })
     }
+}
+
+fn feed(reader: &mut Reader, bytes: &Uint8Array, deliver: impl FnMut(bool, &[u8]) -> Result<bool, Failure>) -> Result<(), Failure> {
+    reader.feed(bytes.length() as usize, |start, dst| {
+        bytes.subarray(start as u32, (start + dst.len()) as u32).copy_to(dst);
+    }, deliver)
 }
 
 pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: AbortController) -> Result<(), String> {
@@ -104,8 +96,32 @@ async fn probe_inner(
     }
     let header_status = response.headers().get("grpc-status").ok().flatten()
         .map(|value| value.parse().unwrap_or(2));
-    let promise = response.array_buffer().map_err(|_| "GetVersion response read failed")?;
-    let bytes: ArrayBuffer = JsFuture::from(promise).await.map_err(|_| "GetVersion response read failed")?
-        .unchecked_into();
-    wire::version_response(&Uint8Array::new(&bytes).to_vec(), header_status)
+    use prost::Message;
+    use js_sys::Reflect;
+    let input: web_sys::ReadableStreamDefaultReader = response.body().ok_or("Missing response")?.get_reader().unchecked_into();
+    let mut reader = Reader::default();
+    let mut status = header_status;
+    let mut valid = false;
+    let failed = "GetVersion response read failed";
+    loop {
+        let item = JsFuture::from(input.read()).await.map_err(|_| failed)?;
+        if Reflect::get(&item, &"done".into()).map_err(|_| failed)?.is_truthy() { break; }
+        let chunk = Reflect::get(&item, &"value".into()).map_err(|_| failed)?.unchecked_into();
+        if feed(&mut reader, &chunk, |metadata, payload| {
+            if metadata {
+                status = wire::status(payload).or(status);
+            } else {
+                valid = !wire::Version::decode(payload).map_err(|_| Failure::Invalid)?.version.trim().is_empty();
+            }
+            Ok(true)
+        }).is_err() {
+            controller.abort();
+            return Err(failed.into());
+        }
+    }
+    match (status, valid, reader.partial()) {
+        (Some(0), true, false) => Ok(()),
+        (Some(code), _, _) if code != 0 => Err(format!("GetVersion gRPC status {code}")),
+        _ => Err("invalid GetVersion response".into()),
+    }
 }

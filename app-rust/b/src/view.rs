@@ -41,6 +41,10 @@ pub fn Shell(vue_path: String) -> impl IntoView {
             <a id="vue-nav" href=vue_path>"Vue"</a>
         </nav>
         <p id="feedback" role="status"></p>
+        <div id="log-warning" hidden>
+            <span role="alert" id="log-error"></span>
+            <button type="button" data-action="retry-logs" id="retry-logs"></button>
+        </div>
         <main id="page"></main>
     }
 }
