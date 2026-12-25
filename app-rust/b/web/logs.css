@@ -25,7 +25,7 @@
   --warning-bar: light-dark(#ff9500, #ff9f0a);
   --error-bar: light-dark(#ff3b30, #ff453a);
 }
-:root:where(:not([data-theme='system'])) #logs:where([data-style='card']) {
+:root:where(:not([data-theme='system'])) #logs {
   --info: light-dark(
     oklch(from var(--color-info, #64d2ff) 0.557 min(c, 0.1) h),
     var(--color-info, #64d2ff)
@@ -271,16 +271,16 @@
 #log-rows .type {
   text-transform: uppercase;
 }
-.log-item[data-level='info'] .type {
+:is(.log-item, .log-tr)[data-level='info'] .type {
   color: var(--info);
 }
-.log-item[data-level='trace'] .type {
+:is(.log-item, .log-tr)[data-level='trace'] .type {
   color: var(--trace);
 }
-.log-item[data-level='debug'] .type {
+:is(.log-item, .log-tr)[data-level='debug'] .type {
   color: var(--debug);
 }
-.log-item[data-level='warning'] .type {
+:is(.log-item, .log-tr)[data-level='warning'] .type {
   color: var(--warn);
 }
 .log-item[data-level='warning'] {
@@ -289,7 +289,7 @@
 .log-item:is([data-level='error'], [data-level='fatal'], [data-level='panic']) {
   --stripe: var(--error-bar);
 }
-.log-item:is([data-level='error'], [data-level='fatal'], [data-level='panic']) .type {
+:is(.log-item, .log-tr):is([data-level='error'], [data-level='fatal'], [data-level='panic']) .type {
   color: var(--error);
 }
 #logs {
@@ -363,21 +363,6 @@
   font-size: 12px;
   line-height: 16px;
   letter-spacing: 0.3px;
-}
-.log-tr[data-level='info'] .type {
-  color: var(--table-info, light-dark(#5ac8fa, #64d2ff));
-}
-.log-tr[data-level='trace'] .type {
-  color: var(--table-success, light-dark(#34c759, #30d158));
-}
-.log-tr[data-level='debug'] .type {
-  color: var(--table-accent, #86868b);
-}
-.log-tr[data-level='warning'] .type {
-  color: var(--table-warning, var(--warning-bar));
-}
-.log-tr:is([data-level='error'], [data-level='fatal'], [data-level='panic']) .type {
-  color: var(--table-error, var(--error-bar));
 }
 .log-tr :is(.seq, .time) {
   font-variant-numeric: tabular-nums;
@@ -621,11 +606,6 @@
   }
 }
 :root[data-theme='light'] #logs {
-  --table-info: #5ac8fa;
-  --table-success: #34c759;
-  --table-accent: #86868b;
-  --table-warning: #ff9500;
-  --table-error: #ff3b30;
   --muted: #737374;
   --info: #237ea3;
   --warn: #ac6200;
@@ -636,11 +616,6 @@
   --error-bar: #ff3b30;
 }
 :root[data-theme='dark'] #logs {
-  --table-info: #64d2ff;
-  --table-success: #30d158;
-  --table-accent: #86868b;
-  --table-warning: #ff9f0a;
-  --table-error: #ff453a;
   --muted: #878789;
   --info: #64d2ff;
   --warn: #ff9f0a;
@@ -651,11 +626,6 @@
   --error-bar: #ff453a;
 }
 :root[data-theme='light-neutral'] #logs {
-  --table-info: #64748b;
-  --table-success: #6e8b78;
-  --table-accent: #57534e;
-  --table-warning: #b39468;
-  --table-error: #a86b66;
   --muted: #72716e;
   --info: #64748b;
   --warn: #8b6e43;
@@ -666,11 +636,6 @@
   --error-bar: #a86b66;
 }
 :root[data-theme='dark-neutral'] #logs {
-  --table-info: #94a3b8;
-  --table-success: oklch(0.561 0.18 167);
-  --table-accent: #88847e;
-  --table-warning: oklch(0.72 0.14 85);
-  --table-error: oklch(0.56 0.17 22);
   --muted: #8d8d8d;
   --info: #94a3b8;
   --warn: #cc9c1f;
@@ -681,11 +646,6 @@
   --error-bar: #c43e45;
 }
 :root[data-theme='halloween'] #logs {
-  --table-info: oklch(54.615% 0.215 262.88);
-  --table-success: oklch(62.705% 0.169 149.213);
-  --table-accent: oklch(64.8% 0.223 136.073);
-  --table-warning: oklch(66.584% 0.157 58.318);
-  --table-error: oklch(65.72% 0.199 27.33);
   --muted: #828180;
   --info: #6382bf;
   --warn: #d97708;
@@ -696,11 +656,6 @@
   --error-bar: #f35248;
 }
 :root[data-theme='forest'] #logs {
-  --table-info: oklch(72.06% 0.191 231.6);
-  --table-success: oklch(64.8% 0.15 160);
-  --table-accent: oklch(70.628% 0.119 185.713);
-  --table-warning: oklch(84.71% 0.199 83.87);
-  --table-error: oklch(71.76% 0.221 22.18);
   --muted: #848282;
   --info: #00b5ff;
   --warn: #ffbe00;
@@ -711,11 +666,6 @@
   --error-bar: #ff5861;
 }
 :root[data-theme='dracula'] #logs {
-  --table-info: oklch(88.263% 0.093 212.846);
-  --table-success: oklch(87.099% 0.219 148.024);
-  --table-accent: oklch(83.392% 0.124 66.558);
-  --table-warning: oklch(95.533% 0.134 112.757);
-  --table-error: oklch(68.22% 0.206 24.43);
   --muted: #929396;
   --info: #8be9fd;
   --warn: #f1fa8c;
@@ -726,11 +676,6 @@
   --error-bar: #ff5555;
 }
 :root[data-theme='night'] #logs {
-  --table-info: oklch(68.455% 0.148 237.251);
-  --table-success: oklch(78.452% 0.132 181.911);
-  --table-accent: oklch(72.36% 0.176 350.048);
-  --table-warning: oklch(83.242% 0.139 82.95);
-  --table-error: oklch(71.785% 0.17 13.118);
   --muted: #7c808b;
   --info: #0ca5e9;
   --warn: #f4bf51;
@@ -741,11 +686,6 @@
   --error-bar: #fb7085;
 }
 :root[data-theme='dim'] #logs {
-  --table-info: oklch(86.078% 0.142 206.182);
-  --table-success: oklch(86.171% 0.142 166.534);
-  --table-accent: oklch(74.229% 0.133 311.379);
-  --table-warning: oklch(86.163% 0.142 94.818);
-  --table-error: oklch(82.418% 0.099 33.756);
   --muted: #889ca6;
   --info: #28ebff;
   --warn: #efd057;
@@ -756,11 +696,6 @@
   --error-bar: #ffae9b;
 }
 :root[data-theme='nord'] #logs {
-  --table-info: oklch(69.207% 0.062 332.664);
-  --table-success: oklch(76.827% 0.074 131.063);
-  --table-accent: oklch(77.464% 0.062 217.469);
-  --table-warning: oklch(85.486% 0.089 84.093);
-  --table-error: oklch(60.61% 0.12 15.341);
   --muted: #656a74;
   --info: #83607d;
   --warn: #836626;
@@ -771,11 +706,6 @@
   --error-bar: #bf616a;
 }
 :root[data-theme='sunset'] #logs {
-  --table-info: oklch(85.559% 0.085 206.015);
-  --table-success: oklch(85.56% 0.085 144.778);
-  --table-accent: oklch(71.294% 0.166 299.844);
-  --table-warning: oklch(85.569% 0.084 74.427);
-  --table-error: oklch(85.511% 0.078 16.886);
   --muted: #728798;
   --info: #89e0eb;
   --warn: #f1c892;
@@ -786,11 +716,6 @@
   --error-bar: #febbbd;
 }
 :root[data-theme='abyss'] #logs {
-  --table-info: oklch(74% 0.16 232.661);
-  --table-success: oklch(79% 0.209 151.711);
-  --table-accent: oklch(43% 0 0);
-  --table-warning: oklch(84.8% 0.1962 84.62);
-  --table-error: oklch(65% 0.1985 24.22);
   --muted: #8c826f;
   --info: #00bafe;
   --warn: #ffbf00;
@@ -801,11 +726,6 @@
   --error-bar: #f04e4f;
 }
 :root[data-theme='cupcake'] #logs {
-  --table-info: oklch(68% 0.169 237.323);
-  --table-success: oklch(69% 0.17 162.48);
-  --table-accent: oklch(90% 0.076 70.697);
-  --table-warning: oklch(79% 0.184 86.047);
-  --table-error: oklch(64% 0.246 16.439);
   --muted: #76677b;
   --info: #2f76a4;
   --warn: #916900;
@@ -816,11 +736,6 @@
   --error-bar: #fe1c55;
 }
 :root[data-theme='dark-daisyui5'] #logs {
-  --table-info: oklch(74% 0.16 232.661);
-  --table-success: oklch(76% 0.177 163.223);
-  --table-accent: oklch(77% 0.152 181.912);
-  --table-warning: oklch(82% 0.189 84.429);
-  --table-error: oklch(71% 0.194 13.428);
   --muted: #828c92;
   --info: #00bafe;
   --warn: #fcb700;
@@ -831,11 +746,6 @@
   --error-bar: #ff637d;
 }
 :root[data-theme='light-monet'] #logs {
-  --table-info: oklch(74% 0.16 232.661);
-  --table-success: oklch(76% 0.177 163.223);
-  --table-accent: var(--tertiary, oklch(76.76% 0.184 183.61));
-  --table-warning: oklch(82% 0.189 84.429);
-  --table-error: oklch(71% 0.194 13.428);
   --muted: #6b727b;
   --info: #287ca4;
   --warn: #996d00;
@@ -846,11 +756,6 @@
   --error-bar: #ff637d;
 }
 :root[data-theme='dark-monet'] #logs {
-  --table-info: oklch(74% 0.16 232.661);
-  --table-success: oklch(76% 0.177 163.223);
-  --table-accent: var(--tertiary, oklch(74.51% 0.167 183.61));
-  --table-warning: oklch(82% 0.189 84.429);
-  --table-error: oklch(71% 0.194 13.428);
   --muted: #848b97;
   --info: #00bafe;
   --warn: #fcb700;
