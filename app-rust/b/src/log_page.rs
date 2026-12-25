@@ -632,7 +632,8 @@ impl LogPage {
             if dirty { list.measure(); }
             for i in start..end {
                 let node: &HtmlElement = list.nodes[&list.ids[i]].unchecked_ref();
-                node.style().set_property("transform",&format!("translateY({}px)",list.offsets[i]))?;
+                // Individual translate precedes scale, keeping the virtual offset unscaled.
+                node.style().set_property("translate",&format!("0 {}px",list.offsets[i]))?;
                 node.set_attribute("data-index",&i.to_string())?;
                 node.toggle_attribute_with_force("data-even",i % 2 == 0)?;
             }

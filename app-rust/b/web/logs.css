@@ -164,12 +164,6 @@
   height: 20px;
   width: 20px;
 }
-#logs #log-search:placeholder-shown + #log-clear-search {
-  display: none;
-}
-#logs #log-search:placeholder-shown {
-  padding-right: 4px;
-}
 #logs #log-clear-search {
   position: absolute;
   right: 4px;
@@ -321,7 +315,7 @@
   min-height: 0;
   height: calc(21px + 2 * var(--cell-y));
   color: color-mix(in srgb, var(--text) 60%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--color-base-300) 60%, transparent);
+  border-bottom: 1px solid transparent;
 }
 #logs #log-header button {
   display: flex;
@@ -473,12 +467,19 @@
   border-top: 1px solid var(--edge);
   min-height: 49px;
 }
+#logs .ui-menu [role='option'] span {
+  line-height: max(20px, 1.42857em);
+}
+#logs :is(#log-style-trigger, #log-limit) {
+  min-height: 1.5em;
+  line-height: 1.42857;
+}
 #logs #log-style-trigger {
-  width: 96px;
+  width: max(96px, 2em + 44px);
   flex: none;
 }
 #log-limit {
-  width: 80px;
+  width: max(80px, 5ch + 1.1rem + 4px);
   flex: none;
 }
 #log-rule {
@@ -556,9 +557,14 @@
     width: min(128px, 50%);
   }
 }
+#logs #log-dismiss {
+  margin-left: 8px;
+  background: transparent;
+  border-color: currentColor;
+}
 #log-notice:not(:empty) {
   position: fixed;
-  bottom: 16px;
+  bottom: calc(16px + max(var(--dock), env(safe-area-inset-bottom)));
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 16px;
