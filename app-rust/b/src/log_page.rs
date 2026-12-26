@@ -124,7 +124,7 @@ impl LogPage {
                 <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">{cross}</button></div>
                 </div>
                 <div class="log-actions">
-                    <button id="log-settings" aria-label="{settings}">{settings_icon}</button>
+                    <button id="log-settings" aria-label="{settings}" aria-haspopup="dialog">{settings_icon}</button>
                     <button id="log-export" aria-label="{download}">{download_icon}</button>
                     <button id="log-hide"></button>
                     <button id="log-pause"></button>
@@ -293,6 +293,7 @@ impl LogPage {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return Ok(()); };
         let id = target.id();
         let kind = event.type_();
+        if kind=="click" { Controls::focus_trigger(&target)?; }
         if kind=="keydown" && self.history.composing.get() {
             if target.has_attribute("data-select") { event.prevent_default(); }
             return Ok(());
@@ -385,7 +386,7 @@ impl LogPage {
                 dialog.show_modal()?;
                 dialog.focus()?;
                 let focus = Closure::once_into_js(move || {
-                    if dialog.open() { let _ = dialog.focus(); }
+                    if dialog.open() && !dialog.matches(":focus-within").unwrap_or(true) { let _ = dialog.focus(); }
                 });
                 if let Some(w) = self.doc.default_view() { w.request_animation_frame(focus.unchecked_ref())?; }
                 return Ok(());

@@ -237,6 +237,15 @@ pub fn sync(select: &HtmlSelectElement) -> Result {
 }
 
 impl Controls {
+    // Safari doesn't focus buttons on mouse click. Run before borrowing the
+    // controls or session: focus can synchronously commit a search on blur.
+    pub fn focus_trigger(target: &Element) -> Result {
+        if target.matches("button[data-select],button[aria-haspopup=dialog]")? {
+            target.dyn_ref::<HtmlElement>().ok_or("invalid trigger")?.focus()?;
+        }
+        Ok(())
+    }
+
     pub fn reposition(&self) -> Result {
         if let Some(menu) = &self.menu { menu.floating.place()?; }
         if let Some(tip) = &self.tip {
