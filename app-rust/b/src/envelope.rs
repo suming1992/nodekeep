@@ -249,3 +249,19 @@ mod tests {
         assert!(retry.take(121_000.));
     }
 }
+
+// Only the pending probe may start streams, and only once.
+pub fn take_probe<T: PartialEq>(pending: &mut Option<T>, completed: &T) -> bool {
+    if pending.as_ref() != Some(completed) { return false; }
+    *pending = None;
+    true
+}
+
+#[test]
+fn late_probe_cannot_consume_replacement_or_subscribe_twice() {
+    let mut pending = Some(3);
+    assert!(!take_probe(&mut pending, &1));
+    assert!(!take_probe(&mut pending, &2));
+    assert!(take_probe(&mut pending, &3));
+    assert!(!take_probe(&mut pending, &3));
+}

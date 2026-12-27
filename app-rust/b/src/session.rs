@@ -93,11 +93,6 @@ struct Active {
     oversize: bool,
 }
 
-struct Probe {
-    controller: AbortController,
-    done: Option<Result<(), String>>,
-}
-
 pub struct Session {
     pub phase: Phase,
     pub data: Data,
@@ -106,7 +101,7 @@ pub struct Session {
     profile: Option<Backend>,
     streams: Vec<Active>,
     closing: Vec<WebSocket>,
-    probe: Option<Probe>,
+    probe: Option<AbortController>,
     generation: u64,
     retry_at: f64,
     startup: Startup,
@@ -136,6 +131,9 @@ impl Session {
         // result is compared with the active UUID at completion (A-B-A).
         let foreground = self.foreground.take();
         self.stop();
+        // stop detached all listeners and requested close. Old generations
+        // need no close handshake before a new session starts.
+        self.closing.clear();
         self.foreground = foreground;
         if self.profile.as_ref() != Some(&backend) {
             self.reset_backend();
@@ -178,7 +176,7 @@ impl Session {
         self.wanted = false;
         self.phase = Phase::Idle;
         if let Some(probe) = self.foreground.take() { probe.abort(); }
-        if let Some(probe) = self.probe.take() { probe.controller.abort(); }
+        if let Some(probe) = self.probe.take() { probe.abort(); }
         self.close_streams();
         self.retry_at = 0.0;
         self.delay = 500.0;
@@ -221,6 +219,8 @@ impl Session {
                 if result.is_err() && state.wanted
                     && let Some(current) = state.profile.clone().filter(|p| p.id == profile.id) {
                     state.configure(current);
+                    drop(state);
+                    Self::tick(&handle, &window);
                 }
             }
         });
@@ -269,16 +269,30 @@ impl Session {
             return;
         }
 
-        if let Some(probe) = &mut state.probe {
-            let Some(result) = probe.done.take() else { return; };
-            state.probe = None;
+        if state.probe.is_some() || now < state.retry_at { return; }
+        let Some(profile) = &state.profile else { return; };
+        let endpoint = profile.endpoint.clone();
+        let password = profile.password.clone();
+        let Ok(controller) = AbortController::new() else { state.retry(now); return; };
+        let weak = Rc::downgrade(handle);
+        let generation = state.generation;
+        let window = window.clone();
+        state.attempts += 1;
+        state.probe = Some(controller.clone());
+        spawn_local(async move {
+            let result = transport::probe(&window, &endpoint, &password, controller.clone()).await;
+            let Some(handle) = weak.upgrade() else { return; };
+            let mut state = handle.borrow_mut();
+            if !state.wanted || state.generation != generation
+                || !crate::envelope::take_probe(&mut state.probe, &controller) { return; }
+            let now = crate::browser::monotonic_ms();
             match result {
                 Ok(()) => {
                     state.startup = Startup::new(now);
                     for kind in Stream::ALL {
                         if kind == Stream::Logs && state.log_retry.pending() { continue; }
                         let profile = state.profile.as_ref().expect("active profile");
-                        match open_stream(handle, profile, kind, state.generation) {
+                        match open_stream(&handle, profile, kind, state.generation) {
                             Ok(socket) => state.streams.push(socket),
                             Err(_) => { state.retry(now); break; }
                         }
@@ -289,27 +303,6 @@ impl Session {
                     state.phase = Phase::Rejected;
                 }
                 Err(_) => state.retry(now),
-            }
-            return;
-        }
-
-        if now < state.retry_at { return; }
-        let Some(profile) = &state.profile else { return; };
-        let endpoint = profile.endpoint.clone();
-        let password = profile.password.clone();
-        let Ok(controller) = AbortController::new() else { state.retry(now); return; };
-        let weak = Rc::downgrade(handle);
-        let generation = state.generation;
-        let window = window.clone();
-        state.attempts += 1;
-        state.probe = Some(Probe { controller: controller.clone(), done: None });
-        spawn_local(async move {
-            let result = transport::probe(&window, &endpoint, &password, controller).await;
-            if let Some(session) = weak.upgrade() {
-                let mut session = session.borrow_mut();
-                if session.generation == generation && let Some(probe) = &mut session.probe {
-                    probe.done = Some(result);
-                }
             }
         });
     }

@@ -343,9 +343,12 @@ impl App {
     }
 
     fn change_connection(&mut self, backend: Option<settings::Backend>) {
-        let mut session = self.session.borrow_mut();
-        if let Some(backend) = backend { session.configure(backend); }
-        else { session.forget(); }
+        if let Some(backend) = backend {
+            self.session.borrow_mut().configure(backend);
+            Session::tick(&self.session, &self.window);
+        } else {
+            self.session.borrow_mut().forget();
+        }
         self.phase = None;
         self.displayed = None;
         self.login_navigation = false;
@@ -655,7 +658,10 @@ pub fn start() -> Result<(), JsValue> {
         if event.unchecked_into::<PageTransitionEvent>().persisted() && let Some(app) = weak.upgrade() {
             guarded(&app, |app| {
                 app.reload_preferences(false)?;
-                app.change_connection(app.prefs.active_backend().cloned());
+                // Reload may already have started a changed backend.
+                if app.session.borrow().phase == Phase::Idle {
+                    app.change_connection(app.prefs.active_backend().cloned());
+                }
                 app.refresh()
             });
         }
