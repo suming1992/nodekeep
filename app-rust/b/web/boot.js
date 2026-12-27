@@ -22,10 +22,34 @@ function fail(phase) {
         : 'NodeKeep stopped working. In-memory logs may be lost. Reload or return to the Vue version.'
 }
 
-window.addEventListener('error', () => fail(app.hasAttribute('data-running') ? 'runtime' : 'load'))
-window.addEventListener('unhandledrejection', () =>
-  fail(app.hasAttribute('data-running') ? 'runtime' : 'load'),
-)
+// Other page scripts and browser diagnostics share these global events.
+// Only attribute failures to this release's modules. Rust panics also have
+// their own hook, and module/WASM loading is guarded below.
+const sources = [
+  import.meta.url,
+  new URL('./dashboard.js', import.meta.url).href,
+  new URL('./dashboard_bg.wasm', import.meta.url).href,
+]
+function reportFailure(filename, error) {
+  if (
+    sources.includes(filename) ||
+    (typeof error?.stack === 'string' &&
+      error.stack
+        .split('\n')
+        .some((line) =>
+          sources.some(
+            (url) =>
+              line.includes(' ' + url + ':') ||
+              line.includes('(' + url + ':') ||
+              line.includes('@' + url + ':'),
+          ),
+        ))
+  ) {
+    fail(app.hasAttribute('data-running') ? 'runtime' : 'load')
+  }
+}
+window.addEventListener('error', (event) => reportFailure(event.filename, event.error))
+window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
 try {
   const { default: init } = await import('./dashboard.js')
