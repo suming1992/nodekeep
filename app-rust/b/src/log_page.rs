@@ -230,7 +230,10 @@ impl LogPage {
             }
         });
         let observer = ResizeObserver::new(cb.as_ref().unchecked_ref())?;
-        observer.observe(&page.scroll);
+        // The scrollport's content box changes when measuring rows removes
+        // its scrollbar. Observe the layout inputs instead of that output.
+        observer.observe(&page.root);
+        observer.observe(&page.get("log-controls"));
         observer.observe(&page.get("log-dialog"));
         *page.observer.borrow_mut() = Some((observer,cb));
         page.refresh()?;
@@ -542,6 +545,15 @@ impl LogPage {
     }
 
     fn draw(&self, resized: bool) -> Result {
+        self.draw_once(resized)?;
+        // Settle one scrollbar transition without feeding the observer.
+        if self.list.borrow().width != self.scroll.client_width() {
+            self.draw_once(true)?;
+        }
+        Ok(())
+    }
+
+    fn draw_once(&self, resized: bool) -> Result {
         let Ok(session) = self.session.try_borrow() else { return Ok(()); };
         let logs = &session.data.logs;
         let mut list = self.list.borrow_mut();
