@@ -329,6 +329,8 @@
   border-bottom: 1px solid transparent;
 }
 #logs #log-header button {
+  width: 100%;
+  justify-content: start;
   display: flex;
   align-items: center;
   gap: 4px;
