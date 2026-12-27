@@ -1,5 +1,7 @@
 //! Log-only, page-lifetime matchers. Never used for authentication or persisted.
-use memchr::memmem::Finder;
+#[path = "escape.rs"]
+mod escape;
+use memchr::{memchr, memchr3, memmem::Finder};
 use std::{borrow::Cow, ops::Range};
 
 const MASK: &str = "[redacted]";
@@ -7,8 +9,20 @@ const LIMIT: usize = 64 * 1024 * 1024;
 
 struct Pattern {
     finder: Finder<'static>,
-    next: Option<usize>,
+    failure: Vec<usize>,
+    // Source positions of the last needle.len() bytes on the main path.
+    starts: Vec<usize>,
+    present: [bool;256],
     marker_offset: Option<usize>,
+}
+
+// Only ambiguous spellings need extra paths. For the same source position
+// and prefix length the earliest start subsumes every later match.
+#[derive(Clone,Copy,Ord,PartialOrd,Eq,PartialEq)]
+struct Path {
+    at: usize,
+    matched: usize,
+    start: usize,
 }
 
 #[derive(Default)]
@@ -16,65 +30,203 @@ pub struct Redactor {
     patterns: Vec<Pattern>,
 }
 
-impl Redactor {
-    pub fn remember(&mut self, password: &str) -> bool {
-        if password.is_empty() { return false; }
-        let before = self.patterns.len();
-        let mut add = |s: &str| {
-            if !self.patterns.iter().any(|p| p.finder.needle() == s.as_bytes()) {
-                self.patterns.push(Pattern { finder: Finder::new(s).into_owned(), next: None, marker_offset: MASK.find(s) });
+// Lazily allocate one bit per source byte, never a range per occurrence.
+// Coalesce adjacent and overlapping runs before setting bits. This bounds
+// space even for alternating single-byte hits at the frame limit.
+#[derive(Default)]
+struct Coverage {
+    bits: Vec<u64>,
+    pending: Range<usize>,
+}
+
+impl Coverage {
+    fn add(&mut self, span: Range<usize>, size: usize) -> Result<(),()> {
+        if self.pending.is_empty() { self.pending = span; }
+        else if span.start <= self.pending.end && self.pending.start <= span.end {
+            self.pending.start = self.pending.start.min(span.start);
+            self.pending.end = self.pending.end.max(span.end);
+        } else {
+            if self.bits.is_empty() {
+                let n = size.div_ceil(64);
+                self.bits.try_reserve_exact(n).map_err(|_| ())?;
+                self.bits.resize(n,0);
             }
-        };
-        add(password);
-        // Encode the needle only. Never decode or normalize unrelated log bytes.
-        if password.bytes().any(|b| !unreserved(b)) {
-            for hex in [b"0123456789ABCDEF", b"0123456789abcdef"] {
-                let mut encoded = String::new();
-                for b in password.bytes() {
-                    if unreserved(b) { encoded.push(b as char); }
-                    else {
-                        encoded.push('%');
-                        encoded.push(hex[(b >> 4) as usize] as char);
-                        encoded.push(hex[(b & 15) as usize] as char);
-                    }
-                }
-                add(&encoded);
-            }
+            self.flush();
+            self.pending = span;
         }
-        if password.contains(['"', '\\']) {
-            // Valid backend passwords contain no control characters.
-            let escaped = password.replace('\\', "\\\\").replace('"', "\\\"");
-            add(&escaped);
-        }
-        before != self.patterns.len()
+        Ok(())
     }
 
-    // One cursor per pattern, including overlapping occurrences. Emit sorted,
-    // merged intervals without storing a potentially huge list of matches.
-    fn intervals(&mut self, text: &str, mut emit: impl FnMut(Range<usize>)) {
-        let bytes = text.as_bytes();
-        for p in &mut self.patterns { p.next = p.finder.find(bytes); }
-        let mut active: Option<Range<usize>> = None;
-        while let Some((start,p)) = self.patterns.iter_mut()
-            .filter_map(|p| p.next.map(|i| (i,p))).min_by_key(|(i,_)| *i)
-        {
-            p.next = p.finder.find(&bytes[start+1..]).map(|i| start+1+i);
-            // Skip only hits contained in a literal marker, even on first
-            // receipt. A longer credential spanning the marker still matches.
-            if let Some(first) = p.marker_offset {
-                let needle = p.finder.needle();
-                if (first..=MASK.len()-needle.len()).any(|i| {
-                    start >= i && MASK.as_bytes()[i..].starts_with(needle)
-                        && bytes[start-i..].starts_with(MASK.as_bytes())
-                }) { continue; }
-            }
-            let span = start..start+p.finder.needle().len();
-            match &mut active {
-                Some(a) if span.start <= a.end => a.end = a.end.max(span.end),
-                _ => if let Some(last) = active.replace(span) { emit(last); },
+    fn flush(&mut self) {
+        let Range{start,end} = self.pending;
+        let (a,b) = (start/64,(end-1)/64);
+        let left = u64::MAX << (start%64);
+        let right = u64::MAX >> (63-(end-1)%64);
+        if a==b { self.bits[a] |= left & right; }
+        else {
+            self.bits[a] |= left;
+            self.bits[a+1..b].fill(u64::MAX);
+            self.bits[b] |= right;
+        }
+    }
+
+    fn intervals(&self, mut emit: impl FnMut(Range<usize>)) {
+        if self.bits.is_empty() {
+            if !self.pending.is_empty() { emit(self.pending.clone()); }
+            return;
+        }
+        let mut start = None;
+        for (i,&word) in self.bits.iter().enumerate() {
+            let mut pos = 0;
+            while pos < 64 {
+                let rest = word >> pos;
+                if let Some(a) = start {
+                    pos += rest.trailing_ones() as usize;
+                    if pos < 64 { emit(a..i*64+pos); start=None; }
+                } else {
+                    pos += rest.trailing_zeros() as usize;
+                    if pos < 64 { start=Some(i*64+pos); }
+                }
             }
         }
-        if let Some(last) = active { emit(last); }
+        if let Some(a) = start { emit(a..self.bits.len()*64); }
+    }
+}
+
+impl Pattern {
+    fn hit(&self, src: &[u8], span: Range<usize>, out: &mut Coverage) -> Result<(),()> {
+        let needle = self.finder.needle();
+        if let Some(first) = self.marker_offset
+            && span.len()==needle.len()
+            && (first..=MASK.len()-needle.len()).any(|i|
+                span.start>=i && MASK.as_bytes()[i..].starts_with(needle)
+                && src[span.start-i..].starts_with(MASK.as_bytes())) {
+            return Ok(());
+        }
+        out.add(span,src.len())
+    }
+
+    fn scan(&mut self, src: &[u8], specials: bool, out: &mut Coverage) -> Result<(),()> {
+        let key = self.finder.needle();
+        let encoded = specials || (self.present[b' ' as usize] && memchr(b'+',src).is_some());
+        let mut matched = 0;
+        if !encoded {
+            // Skip the common no-hit case with memmem. After the first hit,
+            // KMP keeps overlaps linear even on a long periodic credential.
+            let Some(first) = self.finder.find(src) else { return Ok(()); };
+            for (i,&b) in src.iter().enumerate().skip(first) {
+                while matched>0 && key[matched]!=b { matched=self.failure[matched-1]; }
+                if key[matched]==b { matched+=1; }
+                if matched==key.len() {
+                    self.hit(src,i+1-matched..i+1,out)?;
+                    matched=self.failure[matched-1];
+                }
+            }
+            return Ok(());
+        }
+
+        let mut cursor = 0;
+        let mut next = 0;
+        let mut last_byte = 0;
+        let uniform = self.failure[key.len()-1] == key.len()-1;
+        let (mut paths,mut work) = (Vec::<Path>::new(),Vec::new());
+        for (i,&raw) in src.iter().enumerate() {
+            let mut buf = [0;4];
+            let token = escape::token(&src[i..],&mut buf);
+            let mut scalar = [0;4];
+            // Some emitters quote UTF-8 bytes, others Latin-1 code points.
+            let mut latin = token.filter(|(_,v)| raw==b'\\' && v.len()==1 && v[0]>=128)
+                .map(|(n,v)| (n,(v[0] as char).encode_utf8(&mut scalar).as_bytes()));
+            let mut decode = token.filter(|(_,v)| self.present[v[0] as usize]);
+            if decode.is_none() { decode = latin.take().filter(|(_,v)| self.present[v[0] as usize]); }
+            // A run of literal backslashes is at least as long as its
+            // unescaped version. A final slash can still start another token.
+            if uniform && raw==b'\\' && src.get(i+1)==Some(&raw) { decode=None; }
+            let mut advance = |work:&mut Vec<Path>,start:usize, len:usize, width:usize, bytes:&[u8]| -> Result<(),()> {
+                if !key[len..].starts_with(bytes) { return Ok(()); }
+                let at=i+width;
+                let matched=len+bytes.len();
+                if matched==key.len() { self.hit(src,start..at,out)?; }
+                else {
+                    work.try_reserve(1).map_err(|_| ())?;
+                    work.push(Path{at,matched,start});
+                }
+                Ok(())
+            };
+            for path in paths.drain(..) {
+                if path.at!=i {
+                    work.try_reserve(1).map_err(|_| ())?;
+                    work.push(path);
+                    continue;
+                }
+                advance(&mut work,path.start,path.matched,1,&src[i..i+1])?;
+                for (width,value) in [decode,latin].into_iter().flatten() {
+                    advance(&mut work,path.start,path.matched,width,value)?;
+                }
+            }
+            if i < next {
+                // A secret may start inside another valid escape spelling.
+                // The same final byte already belongs to the KMP suffixes.
+                if i+1 != next || raw != last_byte {
+                    advance(&mut work,i,0,1,&src[i..i+1])?;
+                }
+                for (width,value) in [decode,latin].into_iter().flatten() { advance(&mut work,i,0,width,value)?; }
+            } else {
+                // Follow decoded bytes with a single KMP cursor. Only fork if
+                // the introducer itself could be literal in this credential.
+                // In a uniform run, an encoded percent or ampersand
+                // already covers the literal introducer at that position.
+                if (!uniform && decode.is_some() && self.present[raw as usize]) || latin.is_some() {
+                    let mut prefix=matched;
+                    loop {
+                        let start=if prefix==0 {i} else {self.starts[(cursor+key.len()-prefix)%key.len()]};
+                        if decode.is_some() { advance(&mut work,start,prefix,1,&src[i..i+1])?; }
+                        if let Some((width,value))=latin { advance(&mut work,start,prefix,width,value)?; }
+                        if prefix==0 {break;}
+                        prefix=self.failure[prefix-1];
+                    }
+                }
+                let (width,value)=decode.unwrap_or((1,&src[i..i+1]));
+                next=i+width;
+                last_byte=value[value.len()-1];
+                for &b in value {
+                    self.starts[cursor]=i;
+                    cursor=(cursor+1)%key.len();
+                    while matched>0 && key[matched]!=b { matched=self.failure[matched-1]; }
+                    if key[matched]==b { matched+=1; }
+                    if matched==key.len() {
+                        self.hit(src,self.starts[cursor]..next,out)?;
+                        matched=self.failure[matched-1];
+                    }
+                }
+            }
+            if work.len()>1 {
+                work.sort_unstable();
+                work.dedup_by_key(|p| (p.at,p.matched));
+            }
+            std::mem::swap(&mut paths,&mut work);
+        }
+        Ok(())
+    }
+}
+
+impl Redactor {
+    pub fn remember(&mut self, password:&str) -> bool {
+        let key=password.as_bytes();
+        if key.is_empty() || self.patterns.iter().any(|p| p.finder.needle()==key) { return false; }
+        let mut present=[false;256];
+        for &b in key { present[b as usize]=true; }
+        let mut failure=vec![0;key.len()];
+        for i in 1..key.len() {
+            let mut n=failure[i-1];
+            while n>0 && key[n]!=key[i] { n=failure[n-1]; }
+            failure[i]=n+usize::from(key[n]==key[i]);
+        }
+        self.patterns.push(Pattern{
+            finder:Finder::new(key).into_owned(),present,failure,
+            starts:vec![0;key.len()],marker_offset:MASK.find(password),
+        });
+        true
     }
 
     pub fn apply(&mut self, text: &mut Cow<'static,str>, masked: &mut bool) {
@@ -98,8 +250,12 @@ impl Redactor {
     fn replace(&mut self, text: &mut String,
                reserve: impl FnOnce(&mut String,usize) -> Result<(),()>) -> Result<bool,()> {
         if self.patterns.is_empty() { return Ok(false); }
+        let specials = memchr3(b'%',b'\\',b'&',text.as_bytes()).is_some();
+        let mut covered = Coverage::default();
+        for pattern in &mut self.patterns { pattern.scan(text.as_bytes(),specials,&mut covered)?; }
+        if !covered.bits.is_empty() { covered.flush(); }
         let (mut kept,mut count) = (text.len(),0usize);
-        self.intervals(text,|r| { kept -= r.len(); count += 1; });
+        covered.intervals(|r| { kept -= r.len(); count += 1; });
         if count == 0 { return Ok(false); }
         let size = count.checked_mul(MASK.len()).and_then(|n| n.checked_add(kept));
         let mut out = String::new();
@@ -107,7 +263,7 @@ impl Redactor {
             return Err(());
         };
         let mut last = 0;
-        self.intervals(text,|r| {
+        covered.intervals(|r| {
             out.push_str(&text[last..r.start]);
             out.push_str(MASK);
             last = r.end;
@@ -117,10 +273,6 @@ impl Redactor {
         *text = out;
         Ok(true)
     }
-}
-
-fn unreserved(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"-._~".contains(&b)
 }
 
 #[cfg(test)]
@@ -204,5 +356,53 @@ mod tests {
         let mut masked = true;
         r.apply(&mut body,&mut masked);
         assert!(matches!(body,Cow::Borrowed(MASK)));
+    }
+
+    #[test]
+    fn scalar_spellings_with_raw_ambiguous_prefixes() {
+        let n=nonce();
+        let mut r=Redactor::default();
+        r.remember(&format!("{n} /\\+&é中😀"));
+        let mut t=[
+            format!(r"{n}+%2f%5C+&amp;&#xE9;\u4e2D\ud83D\uDE00"),
+            format!(r"{n} \/\\%2b&#38;\xE9\U00004E2d\U0001f600"),
+            format!(r"{n}%20/\x5C+&\xc3\xA9中&#128512;"),
+            format!(r"{n}+%2F\\+&amp;&eacute;%e4%B8%aD😀"),
+        ].join("。");
+        assert!(r.run(&mut t).unwrap() && t==[MASK;4].join("。"));
+        let mut r=Redactor::default();
+        r.remember(&format!("+ {n}"));
+        r.remember(&format!("%41{n}"));
+        r.remember(&format!("41{n}"));
+        r.remember(&format!("\\u{n}"));
+        let mut t=format!("++{n}。%41{n}。\\u{n}");
+        assert!(r.run(&mut t).unwrap() && t==[MASK;3].join("。"));
+    }
+
+    #[test]
+    fn preserve_nonmatching_bytes_and_literal_token_interiors() {
+        let mut r=Redactor::default();
+        let n=nonce();
+        let mut text=format!(r"前%2F%zz\ud800&#x110000;{n}%2520後");
+        let original=text.clone();
+        r.remember(&format!("{n} "));
+        assert!(!r.run(&mut text).unwrap() && text==original);
+        r.remember(&format!("2F{n} "));
+        let mut text=format!("%2F{n}%20🙂");
+        assert!(r.run(&mut text).unwrap() && text==format!("%{MASK}🙂"));
+    }
+
+    #[test]
+    fn merged_ranges_cross_words_and_patterns() {
+        for n in 0..129 {
+            let mut c=Coverage::default();
+            for span in [n+63..n+133,n..n+17,n+18..n+63,n+192..n+193] {
+                c.add(span,322).unwrap();
+            }
+            c.flush();
+            let mut ranges=Vec::new();
+            c.intervals(|r| ranges.push(r));
+            assert_eq!(ranges,[n..n+17,n+18..n+133,n+192..n+193]);
+        }
     }
 }
