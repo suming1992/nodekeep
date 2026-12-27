@@ -104,12 +104,12 @@ impl LogPage {
 
     pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("logs").ok_or("missing logs root")?;
-        // Start common URL and endpoint glyphs before the first log arrives.
+        // Warm all printable ASCII subsets, including punctuation in structured logs.
         // Otherwise a late subset can force a second layout of an entire long row.
         // Never block mounting or suppress normal fallback and remeasurement.
         let load = doc.fonts().load_with_text(
             "14px MiSans-VF",
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/?@[]-._+",
+            r##" !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"##,
         );
         wasm_bindgen_futures::spawn_local(async move {
             let _ = wasm_bindgen_futures::JsFuture::from(load).await;
