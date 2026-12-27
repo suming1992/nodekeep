@@ -240,9 +240,9 @@ impl Controls {
     // Safari doesn't focus buttons on mouse click. Run before borrowing the
     // controls or session: focus can synchronously commit a search on blur.
     pub fn activate_trigger(target: &Element) -> Result<bool> {
-        if target.matches("button[data-select],button[aria-haspopup=dialog]")? {
-            target.dyn_ref::<HtmlElement>().ok_or("invalid trigger")?.focus()?;
-        }
+        let Some(target) = target.closest("button[data-select],button[data-open-dialog],button[aria-haspopup=dialog]")?
+            else { return Ok(false); };
+        target.dyn_ref::<HtmlElement>().ok_or("invalid trigger")?.focus()?;
         let Some(id) = target.get_attribute("data-open-dialog") else { return Ok(false); };
         let document = target.owner_document().ok_or("unmounted trigger")?;
         let dialog = document.get_element_by_id(&id).ok_or("missing dialog")?.dyn_into::<HtmlDialogElement>()?;

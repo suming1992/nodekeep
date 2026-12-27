@@ -720,3 +720,11 @@
     }
   }
 }
+
+#logs .ui-select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+#logs .search-box input::placeholder {
+  color: light-dark(rgb(29 29 31 / 66%), rgb(245 245 247 / 50%));
+}
