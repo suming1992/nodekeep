@@ -72,8 +72,7 @@
   opacity: 0.5;
   pointer-events: none;
 }
-.ui-menu [data-active],
-.ui-menu [role='option']:hover {
+.ui-menu [data-active] {
   background: var(--background);
 }
 .ui-tip {
