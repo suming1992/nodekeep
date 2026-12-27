@@ -1,5 +1,5 @@
 use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport::{self, Connection}, wire};
-use crate::envelope::{Failure, Retry};
+use crate::envelope::{Failure, Retry, Startup};
 use js_sys::ArrayBuffer;
 use prost::Message;
 use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
@@ -109,7 +109,7 @@ pub struct Session {
     probe: Option<Probe>,
     generation: u64,
     retry_at: f64,
-    opened_at: f64,
+    startup: Startup,
     delay: f64,
     pub log_retry: Retry,
     subscribed: bool,
@@ -121,7 +121,7 @@ impl Default for Session {
         Self {
             phase: Phase::Idle, data: Data::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
-            foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, opened_at: 0.0, delay: 500.0,
+            foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
     }
 }
@@ -256,13 +256,15 @@ impl Session {
             if rejected {
                 state.stop();
                 state.phase = Phase::Rejected;
-            } else if failed || (state.phase != Phase::Online && now - state.opened_at > 10_000.0) {
+            } else if failed {
                 state.retry(now);
             } else if state.streams.iter().all(|stream| {
                 stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
             }) {
                 state.phase = Phase::Online;
                 state.delay = 500.0;
+            } else if state.phase != Phase::Online && state.startup.expired(now) {
+                state.retry(now);
             }
             return;
         }
@@ -272,7 +274,7 @@ impl Session {
             state.probe = None;
             match result {
                 Ok(()) => {
-                    state.opened_at = now;
+                    state.startup = Startup::new(now);
                     for kind in Stream::ALL {
                         if kind == Stream::Logs && state.log_retry.pending() { continue; }
                         let profile = state.profile.as_ref().expect("active profile");

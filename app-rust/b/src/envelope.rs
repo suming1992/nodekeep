@@ -54,6 +54,48 @@ impl Reader {
     }
 }
 
+// The browser may run an overdue interval before queued socket messages.
+// Only the first tick crossing the deadline can yield, and only if at
+// least two normal 250 ms intervals elapsed. Never move the deadline.
+#[derive(Default)]
+pub struct Startup {
+    opened_at: f64,
+    previous: f64,
+}
+
+impl Startup {
+    pub fn new(now: f64) -> Self { Self { opened_at: now, previous: now } }
+
+    pub fn expired(&mut self, now: f64) -> bool {
+        let last = std::mem::replace(&mut self.previous, now);
+        now - self.opened_at > 10_000.0
+            && (last - self.opened_at > 10_000.0 || now - last <= 500.0)
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::Startup;
+
+    #[test]
+    fn regular_missing_data_keeps_original_deadline() {
+        let mut attempt = Startup::new(123.);
+        for i in 1..=40 { assert!(!attempt.expired(123. + 250. * i as f64)); }
+        assert!(attempt.expired(10124.));
+    }
+
+    #[test]
+    fn delayed_tick_yields_only_once_per_attempt() {
+        let mut attempt = Startup::new(0.);
+        assert!(!attempt.expired(31000.));
+        assert!(attempt.expired(31001.));
+        let mut next = Startup::new(32000.);
+        assert!(!next.expired(41500.));
+        assert!(!next.expired(42101.));
+        assert!(next.expired(65000.));
+    }
+}
+
 #[derive(Default)]
 pub struct Retry {
     pub streak: u8,
