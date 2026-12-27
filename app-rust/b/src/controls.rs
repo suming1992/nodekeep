@@ -383,7 +383,7 @@ impl Controls {
         if let Some(row) = option {
             if kind == "mousedown" { event.prevent_default(); return Ok(Action::Handled); }
             let index: usize = row.get_attribute("data-option").and_then(|s| s.parse().ok()).unwrap_or_default();
-            if kind == "mouseover" && let Some(menu) = self.menu.as_mut()
+            if kind == "pointermove" && let Some(menu) = self.menu.as_mut()
                 && menu.index != index && menu.values.get(index).is_some_and(|item| !item.disabled) {
                 menu.highlight(index)?;
             }

@@ -202,7 +202,7 @@ impl LogPage {
                 if let Some(page) = weak.upgrade() { let _ = page.controls.borrow().reposition(); }
             })?);
         }
-        for name in ["mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
+        for name in ["pointermove","mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","click","input","change","contextmenu","keydown","mousedown","focusout","compositionstart","compositionend"] {
             let weak = Rc::downgrade(&page);
             let listener = Listener::new(&page.root,name,move |event| {
                 if let Some(page) = weak.upgrade() && let Err(_) = page.event(event) { page.failure(); }
