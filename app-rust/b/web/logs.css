@@ -59,7 +59,7 @@
 #logs {
   --edge: color-mix(in srgb, var(--text) 8%, transparent);
 }
-#logs :is(button, input, select) {
+#logs :is(button, input, select):where(:not([data-close-dialog])) {
   min-width: 0;
   min-height: 0;
   height: 32px;
@@ -118,7 +118,6 @@
 .log-query,
 .log-actions,
 .search-box,
-.dialog-head,
 .hide-check {
   display: flex;
   align-items: center;
@@ -147,7 +146,7 @@
   margin-left: auto;
   gap: 8px;
 }
-#logs button:where(.log-actions button, #log-clear-search, #log-close, #log-help, [data-delete]) {
+#logs button:where(.log-actions button, #log-clear-search, #log-help, [data-delete]) {
   display: grid;
   place-items: center;
   width: 32px;
@@ -425,61 +424,6 @@
   background: #ffdf20;
   border-radius: 2px;
 }
-#log-dialog {
-  padding: 0;
-  border: 0;
-  background: var(--panel);
-  color: var(--text);
-  border-radius: 12px;
-  width: 512px;
-  max-width: 100%;
-  max-height: calc(100dvh - 32px);
-  overflow: hidden;
-  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 25%);
-}
-#log-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-#log-dialog::backdrop {
-  background: rgb(0 0 0 / 40%);
-}
-.dialog-head {
-  padding: 8px 16px;
-  line-height: 24px;
-  justify-content: space-between;
-  border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
-}
-#logs #log-close {
-  width: 24px;
-  height: 24px;
-  margin-right: -8px;
-}
-.dialog-body {
-  overflow: auto;
-  padding: 16px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.dialog-body > * {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 16px;
-  gap: 12px;
-  min-height: 48px;
-  overflow-wrap: anywhere;
-}
-.dialog-body > :first-child {
-  border-radius: 12px 12px 0 0;
-}
-.dialog-body > :last-child {
-  border-radius: 0 0 12px 12px;
-}
-.dialog-body > * + * {
-  border-top: 1px solid var(--edge);
-  min-height: 49px;
-}
 #logs .ui-menu [role='option'] span {
   line-height: calc(20 / 14);
 }
@@ -538,35 +482,8 @@
       translate 320ms cubic-bezier(0.34, 1.4, 0.64, 1),
       opacity 320ms;
   }
-  #log-dialog[open] {
-    animation: log-modal 350ms ease-out;
-  }
-  @keyframes log-modal {
-    from {
-      opacity: 0;
-      transform: scale(0.95);
-    }
-  }
-  @keyframes log-sheet {
-    from {
-      transform: translateY(100%);
-    }
-  }
 }
 @media (max-width: 767.98px) {
-  #log-dialog {
-    width: 100%;
-    margin: auto 0 0;
-    border-radius: 12px 12px 0 0;
-    min-height: 40dvh;
-    max-height: 85dvh;
-  }
-  #log-dialog[open] {
-    animation-name: log-sheet;
-  }
-  .dialog-body {
-    padding-bottom: calc(16px + env(safe-area-inset-bottom));
-  }
   #log-rule {
     width: min(128px, 50%);
   }

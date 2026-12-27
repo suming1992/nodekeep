@@ -139,7 +139,7 @@
   }
 }
 @media (max-width: 768px) {
-  #log-dialog .dialog-head {
+  .ui-dialog .dialog-head {
     flex-shrink: 0;
   }
 }
@@ -150,4 +150,104 @@
 }
 #logs .search-box input::placeholder {
   color: light-dark(rgb(29 29 31 / 66%), rgb(245 245 247 / 50%));
+}
+
+.ui-dialog {
+  padding: 0;
+  border: 0;
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 12px;
+  width: 512px;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 25%);
+}
+.ui-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ui-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.dialog-head {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  line-height: 24px;
+  justify-content: space-between;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+.ui-dialog [data-close-dialog] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  margin-right: -8px;
+}
+.dialog-body {
+  overflow: auto;
+  padding: 16px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.dialog-body > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  gap: 12px;
+  min-height: 48px;
+  overflow-wrap: anywhere;
+}
+.dialog-body > :first-child {
+  border-radius: 12px 12px 0 0;
+}
+.dialog-body > :last-child {
+  border-radius: 0 0 12px 12px;
+}
+.dialog-body > * + * {
+  border-top: 1px solid var(--edge);
+  min-height: 49px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-dialog[open] {
+    animation: ui-modal 350ms ease-out;
+  }
+  @keyframes ui-modal {
+    from {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+  }
+  @keyframes ui-sheet {
+    from {
+      transform: translateY(100%);
+    }
+  }
+}
+@media (max-width: 767.98px) {
+  .ui-dialog {
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 12px 12px 0 0;
+    min-height: 40dvh;
+    max-height: 85dvh;
+  }
+  .ui-dialog[open] {
+    animation-name: ui-sheet;
+  }
+  .dialog-body {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
 }

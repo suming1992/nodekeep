@@ -124,7 +124,7 @@ impl LogPage {
                 <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">{cross}</button></div>
                 </div>
                 <div class="log-actions">
-                    <button id="log-settings" aria-label="{settings}" aria-haspopup="dialog">{settings_icon}</button>
+                    <button id="log-settings" data-open-dialog="log-dialog" aria-label="{settings}" aria-haspopup="dialog">{settings_icon}</button>
                     <button id="log-export" aria-label="{download}">{download_icon}</button>
                     <button id="log-hide"></button>
                     <button id="log-pause"></button>
@@ -140,13 +140,13 @@ impl LogPage {
                     {stack}<span>{empty}</span>
                 </div>
             </div>
-            <dialog id="log-dialog" aria-labelledby="log-dialog-title">
-                <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" aria-label="close">{cross}</button></div>
+            <dialog class="ui-dialog" id="log-dialog" aria-labelledby="log-dialog-title">
+                <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" data-close-dialog aria-label="close">{cross}</button></div>
                 <div class="dialog-body">
                     <label>{style}<select id="log-style"><option value="card">{card}</option><option value="table">{table}</option></select></label>
                     <label>{limit}<input type="number" max="9999" id="log-limit"></label>
                     <label>{rule}<input type="text" id="log-rule"></label>
-                    <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled"></div>
+                    <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" data-tip-right aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled"></div>
                 </div>
             </dialog><div id="log-notice" role="status"></div>"#,
             stack=icons::CIRCLE_STACK,up=icons::ARROW_UP_CIRCLE,down=icons::ARROW_DOWN_CIRCLE,
@@ -190,8 +190,7 @@ impl LogPage {
             page.listeners.borrow_mut().push(Listener::new(&target,name,move |_| {
                 if let Some(page) = weak.upgrade() {
                     if name=="close" {
-                        // A queued close event may arrive after the next showModal.
-                        if !page.get("log-dialog").has_attribute("open") { page.controls.borrow_mut().dismiss(); }
+                        page.controls.borrow_mut().dialog_closed(&page.get("log-dialog"));
                     }
                     else { let _ = page.controls.borrow().reposition(); }
                 }
@@ -296,7 +295,7 @@ impl LogPage {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else { return Ok(()); };
         let id = target.id();
         let kind = event.type_();
-        if kind=="click" { Controls::focus_trigger(&target)?; }
+        if kind=="click" && Controls::activate_trigger(&target)? { return Ok(()); }
         if kind=="keydown" && self.history.composing.get() {
             if target.has_attribute("data-select") { event.prevent_default(); }
             return Ok(());
@@ -383,23 +382,6 @@ impl LogPage {
         let mut reset = true;
         match (kind.as_str(),id.as_str()) {
             ("mousedown" | "keydown","log-type") => return self.choices(logs),
-            ("click","log-settings") => {
-                let dialog: web_sys::HtmlDialogElement = self.get("log-dialog").unchecked_into();
-                drop(session);
-                dialog.show_modal()?;
-                dialog.focus()?;
-                let focus = Closure::once_into_js(move || {
-                    if dialog.open() && !dialog.matches(":focus-within").unwrap_or(true) { let _ = dialog.focus(); }
-                });
-                if let Some(w) = self.doc.default_view() { w.request_animation_frame(focus.unchecked_ref())?; }
-                return Ok(());
-            }
-            ("click","log-close") => {
-                self.controls.borrow_mut().dismiss();
-                drop(session);
-                self.get("log-dialog").unchecked_into::<web_sys::HtmlDialogElement>().close();
-                return Ok(());
-            }
             ("click","log-pause") => {
                 logs.paused = !logs.paused;
                 if !logs.paused { logs.flush(true); }

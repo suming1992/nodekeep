@@ -133,7 +133,7 @@ impl Floating {
         if self.tip {
             let cx = rect.left()+rect.width()/2.;
             let cy = rect.top()+rect.height()/2.;
-            let side = if self.anchor.id()=="log-help" && right-rect.right() >= w+8. {
+            let side = if self.anchor.has_attribute("data-tip-right") && right-rect.right() >= w+8. {
                 x=rect.right()+8.;
                 y=cy-h/2.;
                 "right"
@@ -239,11 +239,34 @@ pub fn sync(select: &HtmlSelectElement) -> Result {
 impl Controls {
     // Safari doesn't focus buttons on mouse click. Run before borrowing the
     // controls or session: focus can synchronously commit a search on blur.
-    pub fn focus_trigger(target: &Element) -> Result {
+    pub fn activate_trigger(target: &Element) -> Result<bool> {
         if target.matches("button[data-select],button[aria-haspopup=dialog]")? {
             target.dyn_ref::<HtmlElement>().ok_or("invalid trigger")?.focus()?;
         }
-        Ok(())
+        let Some(id) = target.get_attribute("data-open-dialog") else { return Ok(false); };
+        let document = target.owner_document().ok_or("unmounted trigger")?;
+        let dialog = document.get_element_by_id(&id).ok_or("missing dialog")?.dyn_into::<HtmlDialogElement>()?;
+        // Focus the opener before showModal so the native dialog restores it
+        // on close, backdrop click, swipe and Escape alike.
+        dialog.show_modal()?;
+        dialog.focus()?;
+        if let Some(window) = document.default_view() {
+            let focus = wasm_bindgen::closure::Closure::once_into_js(move || {
+                if dialog.open() && !dialog.matches(":focus-within").unwrap_or(true) { let _ = dialog.focus(); }
+            });
+            window.request_animation_frame(focus.unchecked_ref())?;
+        }
+        Ok(true)
+    }
+
+    pub fn dialog_closed(&mut self, dialog: &Element) {
+        // A queued close event may arrive after the next showModal.
+        if !dialog.has_attribute("open") { self.dismiss(); }
+    }
+
+    fn close_dialog(&mut self, dialog: &HtmlDialogElement) {
+        self.dismiss();
+        dialog.close();
     }
 
     pub fn reposition(&self) -> Result {
@@ -382,13 +405,17 @@ impl Controls {
         }
         if kind == "mouseout" && target.has_attribute("data-tip")
             && self.tip.as_ref().is_some_and(|t| !t.panel.has_attribute("tabindex")) { self.tip = None; }
+        if kind == "click" && target.closest("[data-close-dialog]")?.is_some()
+            && let Some(dialog) = target.closest("dialog")? {
+            self.close_dialog(dialog.unchecked_ref());
+            return Ok(Action::Handled);
+        }
         if kind == "click" && target.tag_name() == "DIALOG" {
             let r = target.get_bounding_client_rect();
             let mouse = event.unchecked_ref::<MouseEvent>();
             let (x,y) = (mouse.client_x() as f64,mouse.client_y() as f64);
             if x<r.left() || x>r.right() || y<r.top() || y>r.bottom() {
-                self.dismiss();
-                target.unchecked_ref::<HtmlDialogElement>().close();
+                self.close_dialog(target.unchecked_ref());
             }
         }
         if kind.starts_with("touch") && target.id()!="ui-tip" { self.touch(target,event.unchecked_ref())?; }
@@ -465,8 +492,7 @@ impl Controls {
                 style.remove_property("translate")?;
                 if active && (dy >= (dialog.client_height() as f64*0.2).clamp(72.,120.) ||
                     (dy>=48. && dy/(Date::now()-start).max(1.)>=0.5)) {
-                    self.dismiss();
-                    dialog.close();
+                    self.close_dialog(dialog);
                 }
             }
         }
