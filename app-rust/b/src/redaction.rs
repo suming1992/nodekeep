@@ -7,6 +7,53 @@ use std::{borrow::Cow, ops::Range};
 const MASK: &str = "[redacted]";
 const LIMIT: usize = 64 * 1024 * 1024;
 
+// A necessary condition only: each ASCII byte must occur literally or
+// be producible by a single escape. Keep false positives for the exact
+// matcher. Never combine decoded output into new escape spellings.
+struct Alphabet {
+    possible: [bool; 128],
+}
+
+impl Alphabet {
+    fn new(src: &[u8]) -> Self {
+        let mut literal = [false; 256];
+        for &b in src { literal[b as usize] = true; }
+        let mut possible = [false; 128];
+        possible.copy_from_slice(&literal[..128]);
+        possible[b' ' as usize] |= literal[b'+' as usize];
+
+        // %HH, xHH, uHHHH and UHHHHHHHH need both low hex digits.
+        // Quoted punctuation already occurs literally. A Latin-1 byte
+        // above 127 cannot produce ASCII when re-encoded as UTF-8.
+        if literal[b'%' as usize] || literal[b'\\' as usize] {
+            let mut digits = [false; 16];
+            for (i, &ch) in b"0123456789abcdef".iter().enumerate() {
+                digits[i] = literal[ch as usize] || literal[ch.to_ascii_uppercase() as usize];
+            }
+            for (b, flag) in possible.iter_mut().enumerate() {
+                *flag |= digits[b >> 4] && digits[b & 15];
+            }
+        }
+
+        // Named references need not contain either hex digit. Include
+        // every output byte, including two-code-point HTML names.
+        if literal[b'&' as usize] && literal[b';' as usize] {
+            for i in memchr::memchr_iter(b'&', src) {
+                if let Some((_, value)) = escape::token(&src[i..], &mut [0; 4]) {
+                    for &b in value {
+                        if b.is_ascii() { possible[b as usize] = true; }
+                    }
+                }
+            }
+        }
+        Self { possible }
+    }
+
+    fn admits(&self, key: &[u8]) -> bool {
+        key.iter().all(|&b| !b.is_ascii() || self.possible[b as usize])
+    }
+}
+
 struct Pattern {
     finder: Finder<'static>,
     failure: Vec<usize>,
@@ -106,9 +153,8 @@ impl Pattern {
         out.add(span,src.len())
     }
 
-    fn scan(&mut self, src: &[u8], specials: bool, out: &mut Coverage) -> Result<(),()> {
+    fn scan(&mut self, src: &[u8], encoded: bool, region: Range<usize>, out: &mut Coverage) -> Result<(),()> {
         let key = self.finder.needle();
-        let encoded = specials || (self.present[b' ' as usize] && memchr(b'+',src).is_some());
         let mut matched = 0;
         if !encoded {
             // Skip the common no-hit case with memmem. After the first hit,
@@ -130,7 +176,8 @@ impl Pattern {
         let mut last_byte = 0;
         let uniform = self.failure[key.len()-1] == key.len()-1;
         let (mut paths,mut work) = (Vec::<Path>::new(),Vec::new());
-        for (i,&raw) in src.iter().enumerate() {
+        for i in region {
+            let raw = src[i];
             let mut buf = [0;4];
             let token = escape::token(&src[i..],&mut buf);
             let mut scalar = [0;4];
@@ -250,9 +297,42 @@ impl Redactor {
     fn replace(&mut self, text: &mut String,
                reserve: impl FnOnce(&mut String,usize) -> Result<(),()>) -> Result<bool,()> {
         if self.patterns.is_empty() { return Ok(false); }
-        let specials = memchr3(b'%',b'\\',b'&',text.as_bytes()).is_some();
+        let src = text.as_bytes();
+        let mut first = memchr3(b'%', b'\\', b'&', src);
+        let form = self.patterns.iter().any(|p| p.present[b' ' as usize]);
+        if form && let Some(i) = memchr(b'+', src) {
+            first = Some(first.map_or(i, |old| old.min(i)));
+        }
+        // Share the filter across passwords. Avoid the setup on small logs.
+        let large = src.len() >= 4096 && first.is_some();
+        let alphabet = large.then(|| Alphabet::new(src));
         let mut covered = Coverage::default();
-        for pattern in &mut self.patterns { pattern.scan(text.as_bytes(),specials,&mut covered)?; }
+        let mut last = None;
+        for pattern in &mut self.patterns {
+            let key = pattern.finder.needle();
+            if alphabet.as_ref().is_some_and(|a| !a.admits(key)) { continue; }
+            let mut region = 0..src.len();
+            if large && let Some(begin) = first {
+                let end = *last.get_or_insert_with(|| {
+                    let mut i = memchr::memrchr3(b'%', b'\\', b'&', src).unwrap_or(0);
+                    if form { i = i.max(memchr::memrchr(b'+', src).unwrap_or(0)); }
+                    // Numeric references may have arbitrarily many leading
+                    // zeroes. Only a surrogate pair can overlap a later
+                    // introducer and extend farther than a short escape.
+                    let width = escape::token(&src[i..], &mut [0;4]).map_or(0, |(n,_)| n);
+                    i.saturating_add(width.max(12))
+                });
+                let window = begin.saturating_sub(key.len())..end.saturating_add(key.len()).min(src.len());
+                if window.len() < src.len()/2 {
+                    // A hit involving any token can only extend by at most
+                    // key.len() literal bytes on either side. Keep absolute
+                    // offsets, including for literal marker suppression.
+                    pattern.scan(src, false, 0..src.len(), &mut covered)?;
+                    region = window;
+                }
+            }
+            pattern.scan(src, first.is_some(), region, &mut covered)?;
+        }
         if !covered.bits.is_empty() { covered.flush(); }
         let (mut kept,mut count) = (text.len(),0usize);
         covered.intervals(|r| { kept -= r.len(); count += 1; });
@@ -404,5 +484,43 @@ mod tests {
             c.intervals(|r| ranges.push(r));
             assert_eq!(ranges,[n..n+17,n+18..n+133,n+192..n+193]);
         }
+    }
+
+    #[test]
+    fn large_shared_filter_preserves_literal_and_encoded_hits() {
+        let n = nonce();
+        let prefix = "中".repeat(2000);
+        let mut r = Redactor::default();
+        for suffix in ["Z", " ", "é", "&", "😀", "Q"] {
+            r.remember(&format!("{n}{suffix}"));
+        }
+        for encoded in ["%5a", "+", r"\xE9", "&amp;", r"\uD83D\uDE00", "&#81;", r"\U00000051"] {
+            let mut text = format!("{prefix}{n}Z。{n}{encoded}。{n}Q{prefix}");
+            assert!(r.run(&mut text).unwrap());
+            assert!(text == format!("{prefix}{MASK}。{MASK}。{MASK}{prefix}"));
+        }
+    }
+
+    #[test]
+    fn sparse_window_keeps_long_numeric_tokens_and_crossing_matches() {
+        let mut r = Redactor::default();
+        let n = nonce();
+        r.remember(&format!("{n}Z{n}"));
+        let pad = "~".repeat(20000);
+        let mut text = format!("{pad}{n}&#{}90;{n}Z{n}{pad}", "0".repeat(6000));
+        assert!(r.run(&mut text).unwrap());
+        assert!(text == format!("{pad}{MASK}{pad}"));
+    }
+
+    #[test]
+    fn dense_input_keeps_ambiguous_matches_and_unrelated_bytes() {
+        let n = nonce();
+        let mut r = Redactor::default();
+        r.remember(&format!("{n}+ "));
+        r.remember(&format!("{n}%41"));
+        let pad = r"%25\u0041&amp;".repeat(512);
+        let mut text = format!("{pad}{n}++{n}%41{pad}");
+        assert!(r.run(&mut text).unwrap());
+        assert!(text == format!("{pad}{MASK}{pad}"));
     }
 }
