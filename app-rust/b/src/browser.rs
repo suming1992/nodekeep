@@ -631,9 +631,9 @@ pub fn start() -> Result<(), JsValue> {
             if let Some(route) = app.route { let _ = app.navigation(route); }
         }
         if event.key().is_none_or(|key| key == crate::log_settings::KEY) && let Some(app) = weak.upgrade() {
-            let mut app = app.borrow_mut();
+            let app = app.borrow();
             app.reload_logs();
-            let _ = app.navigate(true);
+            if let Some(page) = app.page.as_ref().and_then(|p| p.logs.as_ref()) { let _ = page.sync_settings(); }
         }
         if event.key().is_none_or(|key| key == settings::KEY) && let Some(app) = weak.upgrade() {
             guarded(&app, |app| app.reload_preferences(true));

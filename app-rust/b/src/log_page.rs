@@ -503,6 +503,25 @@ impl LogPage {
         });
     }
 
+    // A storage event is not navigation. Preserve local search, focus,
+    // modal state and the current row, including across a style change.
+    pub fn sync_settings(&self) -> Result {
+        let session = self.session.borrow();
+        let cfg = &session.data.logs.cfg;
+        self.select("log-level").set_value(cfg.level());
+        self.select("log-style").set_value(if cfg.table() { "table" } else { "card" });
+        for (id,value) in [("log-limit",cfg.limit.unwrap_or(1000.).to_string()),
+                           ("log-rule",cfg.hide.clone().unwrap_or_default())] {
+            let input = self.input(id);
+            if !input.matches(":focus")? && input.value() != value { input.set_value(&value); }
+        }
+        drop(session);
+        for id in ["log-search","log-level-trigger","log-style-trigger"] {
+            if self.controls.borrow().opened(id) { self.open_menu(&self.get(id))?; }
+        }
+        self.refresh()
+    }
+
     pub fn refresh(&self) -> Result {
         let session = self.session.borrow();
         let logs = &session.data.logs;
@@ -577,7 +596,7 @@ impl LogPage {
         let changed = list.revision != Some(logs.revision);
         if list.generation != logs.generation || list.table != logs.cfg.table() || width != list.width || resized {
             if list.generation != logs.generation || list.table != logs.cfg.table() {
-                top = 0.;
+                if list.generation != logs.generation { top = 0.; }
                 list.entered.clear();
                 list.nodes.clear();
                 self.rows.set_text_content(None);
