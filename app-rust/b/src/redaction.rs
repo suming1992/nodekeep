@@ -54,6 +54,45 @@ impl Alphabet {
     }
 }
 
+// Necessary ASCII adjacency across any two consecutive literal bytes or
+// decoded tokens. Never use the graph to accept a match. The non-ASCII
+// alternatives of a Latin-1 byte escape cannot add an ASCII pair.
+struct Pairs([u64; 256]);
+
+impl Pairs {
+    fn mark(&mut self, a: u8, b: u8) {
+        if a.is_ascii() && b.is_ascii() {
+            self.0[2 * a as usize + (b >> 6) as usize] |= 1 << (b & 63);
+        }
+    }
+
+    fn new(src: &[u8]) -> Self {
+        let mut pairs = Self([0; 256]);
+        for (i, &b) in src.iter().enumerate() {
+            if i > 0 { pairs.mark(src[i-1], b); }
+            if !matches!(b, b'%' | b'+' | b'&' | b'\\') { continue; }
+            let mut buf = [0; 4];
+            let Some((width, value)) = escape::token(&src[i..], &mut buf) else { continue; };
+            if i > 0 { pairs.mark(src[i-1], value[0]); }
+            for p in value.windows(2) { pairs.mark(p[0], p[1]); }
+            let rest = &src[i+width..];
+            if let Some(&next) = rest.first() {
+                let last = value[value.len()-1];
+                pairs.mark(last, next);
+                if let Some((_, decoded)) = escape::token(rest, &mut [0; 4]) {
+                    pairs.mark(last, decoded[0]);
+                }
+            }
+        }
+        pairs
+    }
+
+    fn admits(&self, key: &[u8]) -> bool {
+        key.windows(2).all(|p| !p[0].is_ascii() || !p[1].is_ascii()
+            || self.0[2 * p[0] as usize + (p[1] >> 6) as usize] & (1 << (p[1] & 63)) != 0)
+    }
+}
+
 struct Pattern {
     finder: Finder<'static>,
     failure: Vec<usize>,
@@ -308,9 +347,14 @@ impl Redactor {
         let alphabet = large.then(|| Alphabet::new(src));
         let mut covered = Coverage::default();
         let mut last = None;
+        let mut pairs = None;
         for pattern in &mut self.patterns {
             let key = pattern.finder.needle();
             if alphabet.as_ref().is_some_and(|a| !a.admits(key)) { continue; }
+            if large && pattern.failure[key.len()-1] != key.len()-1
+                && !pairs.get_or_insert_with(|| Pairs::new(src)).admits(key) {
+                continue;
+            }
             let mut region = 0..src.len();
             if large && let Some(begin) = first {
                 let end = *last.get_or_insert_with(|| {
@@ -522,5 +566,18 @@ mod tests {
         let mut text = format!("{pad}{n}++{n}%41{pad}");
         assert!(r.run(&mut text).unwrap());
         assert!(text == format!("{pad}{MASK}{pad}"));
+    }
+
+    #[test]
+    fn pair_filter_includes_literal_and_adjacent_escape_paths() {
+        for (source, key) in [
+            ("a%42c", "aBc"), ("%41&#66;\\u0043", "ABC"),
+            ("&fjlig;+%2b", "fj +"), ("x%41", "x%4"), ("x%41%42", "1B"),
+            ("&#x41;&amp;Z", "A&Z"), ("\\xE9%41", "éA"),
+        ] {
+            let pairs = Pairs::new(source.as_bytes());
+            assert!(pairs.admits(key.as_bytes()));
+        }
+        assert!(!Pairs::new(b"abcdef").admits(b"ace"));
     }
 }
