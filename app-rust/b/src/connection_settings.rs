@@ -296,3 +296,34 @@ impl Page {
         Ok(false)
     }
 }
+
+impl Page {
+    pub(super) fn sort_event(&self,e:&web_sys::PointerEvent)->Result {
+        let mut drag=self.drag.borrow_mut();
+        let Some(active)=drag.as_mut().filter(|d|d.matches(e)) else {return Ok(())};
+        let result=match e.type_().as_str() {
+            "pointermove"=>{active.update(e)?;return Ok(())},
+            "pointerup"=>active.update(e)?,
+            "pointercancel"=>None,
+            _=>return Ok(())
+        };
+        drag.take();
+        drop(drag);
+        let Some(controls::Move{from_list,from,to_list,to})=result else {return Ok(())};
+        let mut s=self.state.borrow_mut();
+        if from_list=="labels" && to_list=="labels" {
+            let labels=s.cfg.source_labels.get_or_insert_default();
+            if from>=labels.len(){return Ok(())}
+            let label=labels.remove(from);
+            labels.insert(to.min(labels.len()),label);
+            drop(s);
+            return self.labels_changed(true)
+        }
+        s.move_field(&from_list,from,&to_list,to);
+        self.fields(&s)?;
+        s.revision=None;
+        self.save(&s);
+        drop(s);
+        self.refresh()
+    }
+}

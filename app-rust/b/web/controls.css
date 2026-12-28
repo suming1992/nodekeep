@@ -325,3 +325,8 @@
 .dialog-body > .ui-block {display:block}
 .ui-menu[data-for=cn-tab-all] i {order:-1}
 .ui-menu[data-for=cn-tab-all] [aria-selected=false]::before {content:"";width:16px;flex:none}
+[data-sort-item]:not(:has([data-sort-handle]),:disabled),[data-sort-handle]{touch-action:none;cursor:grab;user-select:none}
+[data-dragging]{opacity:.4}
+[data-drop=down]{translate:0 6px}
+[data-drop=right]{translate:6px 0}
+@media(prefers-reduced-motion:no-preference){[data-sort-item]{transition:translate 150ms}}

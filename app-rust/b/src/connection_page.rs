@@ -33,6 +33,7 @@ struct State {
 pub struct Page {
     backends: Vec<(String,String)>,
     root: Element, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>,
+    drag: RefCell<Option<controls::SortDrag>>,
     controls: RefCell<Controls>, history: History,
     state: RefCell<State>, listeners: RefCell<Vec<Listener>>,
 }
@@ -53,7 +54,7 @@ impl Page {
         cfg.migrate_labels();
         let backends = backends.iter().map(|b|(b.id.clone(),b.label.clone().filter(|v|!v.is_empty()).unwrap_or_else(||b.id.clone()))).collect();
         let Filters {all, search, source} = session.borrow().connection_filters.clone();
-        let page = Rc::new(Self {backends, root, session, lang, storage, controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let page = Rc::new(Self {backends, root, session, lang, storage, drag: Default::default(), controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_attribute("data-control-host", "")?;
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
@@ -83,6 +84,7 @@ impl Page {
             let weak = Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(doc, name, move|e|{
                 if let Some(p) = weak.upgrade() {
+                    if let Some(pointer)=e.dyn_ref::<web_sys::PointerEvent>() {let _=p.sort_event(pointer);}
                     if matches!(name, "pointerup"|"pointercancel") {p.release(&e)}
                     let _ = p.resize(e);
                 }
@@ -90,7 +92,7 @@ impl Page {
         }
         let weak = Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(), "blur", move |_| {
-            if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None;}
+            if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None; p.drag.borrow_mut().take();}
         })?);
         page.mount_controls(doc)?;
         page.mount_settings()?;
@@ -144,6 +146,13 @@ impl Page {
 
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
+        if e.type_()=="keydown" && e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape" && self.drag.borrow_mut().take().is_some() {
+            e.prevent_default();
+            return Ok(())
+        }
+        if e.type_()=="pointerdown" {
+            *self.drag.borrow_mut()=controls::SortDrag::start(&target,e.unchecked_ref())?;
+        }
         if e.type_()=="click" && target.closest("[data-op=settings]")?.is_some() {
             self.settings_dialog(false)?;
         }

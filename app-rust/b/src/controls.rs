@@ -524,3 +524,108 @@ impl History {
         true
     }
 }
+
+// Sorting is opt-in. Leave the model untouched until pointerup so Escape,
+// losing capture or cancelling a touch can discard the preview atomically.
+pub struct Move {
+    pub from_list: String,
+    pub from: usize,
+    pub to_list: String,
+    pub to: usize,
+}
+
+pub struct SortDrag {
+    item: Element,
+    dialog: Element,
+    body: Element,
+    pointer: i32,
+    origin: (i32,i32),
+    ghost: Option<HtmlElement>,
+    preview: Option<Element>,
+    step: std::rc::Rc<std::cell::Cell<i32>>,
+    timer: Option<(i32,wasm_bindgen::closure::Closure<dyn FnMut()>)>,
+}
+
+impl Drop for SortDrag {
+    fn drop(&mut self) {
+        if let Some((timer,_))=&self.timer && let Some(w)=web_sys::window() {w.clear_interval_with_handle(*timer)}
+        let _=self.dialog.release_pointer_capture(self.pointer);
+        if let Some(ghost)=&self.ghost {ghost.remove()}
+        if let Some(el)=&self.preview {let _=el.remove_attribute("data-drop");}
+        let _=self.item.remove_attribute("data-dragging");
+    }
+}
+
+impl SortDrag {
+    pub fn start(target:&Element,e:&web_sys::PointerEvent)->Result<Option<Self>> {
+        if e.button()!=0 || !e.is_primary() || target.closest("[data-no-drag]")?.is_some() {return Ok(None)}
+        let Some(item)=target.closest("[data-sort-item]:not(:disabled)")? else {return Ok(None)};
+        if item.query_selector("[data-sort-handle]")?.is_some() && target.closest("[data-sort-handle]")?.is_none() {return Ok(None)}
+        let Some(dialog)=item.closest("dialog")? else {return Ok(None)};
+        let Some(body)=item.closest(".dialog-body")? else {return Ok(None)};
+        Ok(Some(Self{item,dialog,body,pointer:e.pointer_id(),origin:(e.client_x(),e.client_y()),
+            ghost:None,preview:None,step:Default::default(),timer:None}))
+    }
+
+    pub fn matches(&self,e:&web_sys::PointerEvent)->bool {self.pointer==e.pointer_id()}
+
+    fn begin(&mut self)->Result {
+        let r=self.item.get_bounding_client_rect();
+        let ghost=self.item.clone_node_with_deep(true)?.unchecked_into::<HtmlElement>();
+        ghost.remove_attribute("data-sort-item")?;
+        ghost.set_attribute("inert","")?;
+        ghost.set_attribute("aria-hidden","true")?;
+        ghost.set_attribute("style",&format!("position:fixed;pointer-events:none;opacity:.8;z-index:40;margin:0;width:{}px;height:{}px;left:{}px;top:{}px",r.width(),r.height(),r.left(),r.top()))?;
+        self.dialog.set_pointer_capture(self.pointer)?;
+        self.dialog.append_child(&ghost)?;
+        self.ghost=Some(ghost);
+        self.item.set_attribute("data-dragging","")?;
+        let step=self.step.clone();
+        let body=self.body.clone();
+        let scroll=wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move ||{
+            if step.get()!=0 {body.set_scroll_top(body.scroll_top()+step.get())}
+        });
+        let id=web_sys::window().unwrap().set_interval_with_callback_and_timeout_and_arguments_0(scroll.as_ref().unchecked_ref(),24)?;
+        self.timer=Some((id,scroll));
+        Ok(())
+    }
+
+    pub fn update(&mut self,e:&web_sys::PointerEvent)->Result<Option<Move>> {
+        let (x,y)=(e.client_x(),e.client_y());
+        let (dx,dy)=(x-self.origin.0,y-self.origin.1);
+        if self.ghost.is_none() {
+            if e.type_()!="pointermove" || dx*dx+dy*dy<=16 {return Ok(None)}
+            self.begin()?;
+        }
+        e.prevent_default();
+        self.ghost.as_ref().unwrap().style().set_property("translate",&format!("{dx}px {dy}px"))?;
+        let r=self.body.get_bounding_client_rect();
+        self.step.set(if (y as f64)<r.top()+40. {-10} else if (y as f64)>r.bottom()-40. {10} else {0});
+        if let Some(old)=self.preview.take(){old.remove_attribute("data-drop")?}
+        let doc=self.item.owner_document().ok_or("detached field")?;
+        let Some(hit)=doc.element_from_point(x as f32,y as f32) else {return Ok(None)};
+        let Some(dest)=hit.closest("[data-sort-list]")? else {return Ok(None)};
+        if !self.dialog.contains(Some(&dest)) {return Ok(None)}
+        let source=self.item.closest("[data-sort-list]")?.ok_or("missing source")?;
+        let from_list=source.get_attribute("data-sort-list").unwrap_or_default();
+        let to_list=dest.get_attribute("data-sort-list").unwrap_or_default();
+        let from=self.item.get_attribute("data-sort-item").and_then(|v|v.parse().ok()).ok_or("missing index")?;
+        let vertical=to_list=="labels" || dest.closest(".cn-columns")?.is_some();
+        let items=dest.query_selector_all("[data-sort-item]")?;
+        let mut to=0;
+        for i in 0..items.length() {
+            let other=items.item(i).unwrap().unchecked_into::<Element>();
+            if other==self.item {continue}
+            let b=other.get_bounding_client_rect();
+            let before=if vertical {(y as f64)<b.top()+b.height()/2.}
+                else {(y as f64)<b.top() || (y as f64)<=b.bottom() && (x as f64)<b.left()+b.width()/2.};
+            if before {
+                other.set_attribute("data-drop",if vertical {"down"} else {"right"})?;
+                self.preview=Some(other);
+                break
+            }
+            to+=1;
+        }
+        Ok(Some(Move{from_list,from,to_list,to}))
+    }
+}
