@@ -81,7 +81,7 @@ pub fn commit(s:&Storage,m:Map)->Result<(),()>{
     Ok(())
 }
 pub fn recover(s:&Storage)->Result<(),()>{
-    let mut m=load(s).or_else(|_|CURRENT.with(|v|v.borrow().clone()).ok_or(()))?;
+    let mut m=match load(s){Ok(m)=>m,Err(_)=>inherit(s)?};
     quarantine(&mut m);
     commit(s,m)?;
     UNSAFE.with(|v|v.set(false));
@@ -168,9 +168,17 @@ pub fn decode(k:&str,v:&str)->Option<V>{
         for key in p[side].as_array()?{out[id(key.as_str()?,false)]=json!(side)}
       }out},
       "table-expanded"=>{let mut out=Vec::new();for (path,on) in parse()?.as_object()?{
-        if on.as_bool()?{let mut s=String::new();for part in path.split('>'){
-          let (key,name)=part.split_once(':')?; s.push_str(&format!("/{}:{}:{name}",id(key,false),name.len()));
-        }out.push(s)}
+        if on.as_bool()?{let mut s=String::new();let mut rest=path.as_str();
+          loop{
+            let (key,name)=rest.split_once(':')?;
+            let split=name.match_indices('>').find(|(i,_)|!name[..*i].ends_with('=')
+                &&name[*i+1..].split_once(':').is_some_and(|(k,_)|field(&json!(k)).is_some()));
+            let n=split.map_or(name.len(),|(i,_)|i);
+            s.push_str(&format!("/{}:{n}:{}",id(key,false),&name[..n]));
+            if split.is_none(){break}
+            rest=&name[n+1..];
+          }
+        out.push(s)}
       }json!(out)},
       "table-sorting"|"logs-table-sorting"=>{let mut list=serde_json::from_str::<Vec<crate::sorting::Sort>>(v).ok()?;
         if k=="table-sorting"{for sort in &mut list{sort.id=id(&sort.id,false).to_owned()}}
@@ -221,6 +229,7 @@ pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
     m.insert(C.into(),c.to_string());m.insert(L.into(),l.to_string());m.insert(P.into(),p.to_string());Ok(())
 }
 pub fn init(s:&Storage)->Result<(),()>{
+    SKIPPED.with(|n|n.set(0));
     seed(s).inspect_err(|_|{
         let mut m=Map::new();
         m.insert(P.into(),json!({"backends_imported":true}).to_string());
@@ -233,10 +242,22 @@ fn seed(s:&Storage)->Result<(),()>{
     UNSAFE.with(|v|v.set(false));
     if read(KEY)?.is_some(){
         let m=snapshot(s)?;
-        if let Some(n)=m.get("skipped").and_then(|s|s.parse::<usize>().ok()){SKIPPED.with(|v|v.set(v.get()+n))}
         CURRENT.with(|v|v.replace(Some(m)));
         return Ok(())
     }
+    let mut m=inherit(s)?;
+    if unsafe_storage(){quarantine(&mut m)}
+    if commit(s,m.clone()).is_err(){
+        quarantine(&mut m);
+        MEMORY_ONLY.with(|v|v.set(true));
+        CURRENT.with(|v|v.replace(Some(m)));
+    }
+    Ok(())
+}
+
+
+fn inherit(s:&Storage)->Result<Map,()>{
+    let read=|k:&str|s.get_item(k).map_err(|_|());
     let stable=read("nodekeep-beta/reset")?.is_none();
     let old=|k:&str|->Result<Option<String>,()>{let own=read(&format!("nodekeep-beta/{k}"))?;
         if own.is_none()&&stable&&!k.starts_with("cache/"){read(k)}else{Ok(own)}};
@@ -253,14 +274,9 @@ fn seed(s:&Storage)->Result<(),()>{
           "ip-check-secondary-api"=>old("config/geoip-info-api")?.filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")),
           _=>None}}
         if let Some(mut v)=val{
-            if matches!(k,"connection-table-columns"|"connection-card-lines"|"source-ip-label-list"|"table-grouping")
-                &&let Ok(mut items)=serde_json::from_str::<V>(&v){
-                    clean_list(k,&mut items);v=items.to_string()
-                }
             if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v.parse::<bool>().is_err(){skip()}
             if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
-            if k=="geoip-info-api"&&v=="ipip.net"{v="ip.sb".into()}
-            if matches!(k,"default-theme"|"dark-theme"){v=match v.as_str(){"dark-apple"=>"dark","lofi"|"wireframe"=>"light","black"|"business"=>"dark-neutral",_=>&v}.into()}
+            v=normalize(k,v);
             changes.insert(k.into(),v);
         }
     }
@@ -294,21 +310,16 @@ fn seed(s:&Storage)->Result<(),()>{
     if p["language"].is_null()&&!changes.contains_key("language")&&web_sys::window().and_then(|w|w.navigator().language()).is_some_and(|l|l.starts_with("zh")){p["language"]=json!("Chinese")}
     p["imported"]=json!(true);p["backends_imported"]=json!(true);m.insert(P.into(),p.to_string());
     project(&mut m,&changes,true)?;
-    if skipped()>0{m.insert("skipped".into(),skipped().to_string());}
-    if unsafe_storage(){quarantine(&mut m)}
-    if commit(s,m.clone()).is_err(){
-        quarantine(&mut m);
-        MEMORY_ONLY.with(|v|v.set(true));
-        CURRENT.with(|v|v.replace(Some(m)));
-    }
-    Ok(())
+    Ok(m)
 }
-
 
 // The only exception to read-only inheritance: explicitly erased secrets
 // must not survive in a pre-v2 Rust profile. Never touch Vue credentials.
 pub fn erase_legacy_password(s:&Storage,id:&str)->Result<(),()>{
     let Some(raw)=s.get_item(P).map_err(|_|())?else{return Ok(())};
+    if serde_json::from_str::<settings::Preferences>(&raw).is_err(){
+        return s.set_item(P,r#"{"backends_imported":true,"backends":[]}"#).map_err(|_|())
+    }
     let mut data:V=serde_json::from_str(&raw).map_err(|_|())?;
     let mut changed=false;
     for profile in data["backends"].as_array_mut().into_iter().flatten(){
@@ -318,4 +329,20 @@ pub fn erase_legacy_password(s:&Storage,id:&str)->Result<(),()>{
     }
     if changed{s.set_item(P,&data.to_string()).map_err(|_|())?}
     Ok(())
+}
+
+pub fn normalize(k:&str,mut v:String)->String{
+    if matches!(k,"connection-table-columns"|"connection-card-lines"|"source-ip-label-list"|"table-grouping")
+        &&let Ok(mut items)=serde_json::from_str::<V>(&v){
+            clean_list(k,&mut items);v=items.to_string()
+        }
+    if k=="geoip-info-api"&&v=="ipip.net"{v="ip.sb".into()}
+    if matches!(k,"default-theme"|"dark-theme"){v=match v.as_str(){"dark-apple"=>"dark","lofi"|"wireframe"=>"light","black"|"business"=>"dark-neutral",_=>&v}.into()}
+    v
+}
+pub fn import_value(k:&str,v:String)->(String,usize){
+    let before=skipped();
+    let v=normalize(k,v);
+    let n=SKIPPED.with(|count|count.replace(before))-before;
+    (v,n)
 }

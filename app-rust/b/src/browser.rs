@@ -189,6 +189,7 @@ impl App {
     fn navigate(&mut self, force: bool) -> Result<(), JsValue> {
         let route = self.target()?;
         if self.route == Some(route) && !force { return Ok(()); }
+        if self.route!=Some(route){element(&self.document,"skip-notice")?.set_attribute("hidden","")?;}
         if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
             self.feedback("", "");
         }
@@ -373,7 +374,8 @@ impl App {
             selected
         };
         next.active_id = Some(id.clone());
-        if next.save(self.storage.as_ref()).is_err() {
+        let changed=self.prefs.backend(&id).is_some_and(|b|next.backend(&id).is_some_and(|n|n.password!=b.password));
+        if (changed&&self.storage.as_ref().is_none_or(|s|crate::migration::erase_legacy_password(s,&id).is_err()))||next.save(self.storage.as_ref()).is_err() {
             self.feedback("Settings could not be saved", "设置保存失败");
             return Ok(());
         }
@@ -409,9 +411,11 @@ impl App {
     }
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            "dismiss-skip"=>element(&self.document,"skip-notice")?.set_attribute("hidden","")?,
             "recover-storage"=>{
                 if self.storage.as_ref().is_some_and(|s|crate::migration::recover(s).is_ok()){
                     self.storage_warning()?;self.reload_preferences(false)?;
+                    self.import_notice("Restored readable settings or defaults where unavailable. Automatic disconnect is off.","已恢复可读旧设置，无旧值的项目使用默认值。自动断开保持关闭。");
                 }else{self.feedback("Enable storage or free space first","请允许本地存储或清理空间后重试")}
             }
             "import-file"|"export-settings"|"import-url"|"reset-settings"|"save-import"=>{
@@ -442,7 +446,7 @@ impl App {
             "import" => {
                 if self.storage.as_ref().is_some_and(|s|crate::migration::init(s).is_ok()){
                     let n=crate::migration::skipped();
-                    if n>0{set_text(&self.document,"feedback",&format!("已跳过无效设置 / Invalid settings skipped: {n}"))}
+                    if n>0{crate::transfer::notice(&self.window,n)}
                     else{self.import_notice("Settings already imported", "已经导入过设置");}
                 }else{self.feedback("Settings could not be imported","设置导入失败")}
             }
@@ -540,6 +544,7 @@ pub fn start() -> Result<(), JsValue> {
     std::panic::set_hook(Box::new(|_| runtime_failure()));
     let window = web_sys::window().ok_or("Missing window")?;
     let doc = window.document().ok_or("Missing document")?;
+    let resumed=crate::transfer::resumed(&window);
     let host = element(&doc, "app")?.dyn_into::<HtmlElement>()?;
     leptos::mount::mount_to(host.clone(), view::shell).forget();
     let messages=doc.create_element("div")?;
@@ -656,12 +661,12 @@ pub fn start() -> Result<(), JsValue> {
         app.change_connection(backend);
         app.apply_preferences();
         app.navigate(true)?;
-        let count=crate::migration::skipped();
-        if count>0{set_text(&doc,"feedback",&format!("已跳过无效设置 / Invalid settings skipped: {count}"));}
+        let count=resumed.unwrap_or_else(crate::migration::skipped);
+        if count>0{crate::transfer::notice(&window,count)}
     }
     if let Some(s)=&app.borrow().storage{
         let _=crate::transfer::apply(&window,s);
-        let _=crate::transfer::action(&window,s,"auto-url");
+        if resumed.is_none(){let _=crate::transfer::action(&window,s,"auto-url");}
     }
     host.set_attribute("data-running", "")?;
     for name in ["click","animationend"] {

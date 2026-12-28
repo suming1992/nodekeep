@@ -8,6 +8,35 @@ const AUTO:&str="auto-import-settings";
 const DEFAULT:&str="./zashboard-settings.json";
 const SKIP:&str="skip-confirm";
 const LIMIT:usize=8*1024*1024;
+const HASH:&str="auto-import-settings-hash";
+const MARK:&str="nk-import:";
+thread_local! {static STARTED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+
+// Consume before route canonicalization. A reload after importing must never
+// initiate a second fetch, even if storage rejects the next read or write.
+pub fn resumed(w:&Window)->Option<usize>{
+    let h=w.history().ok()?;
+    let state=h.state().ok()?.as_string()?;
+    let n=state.strip_prefix(MARK)?.parse().ok()?;
+    let _=h.replace_state(&JsValue::NULL,"");
+    Some(n)
+}
+fn digest(data:&Map)->String{
+    let mut hash=0i32;
+    for (i,(k,v)) in data.iter().enumerate(){
+        for c in [if i==0{""}else{"|"},k,":",v].into_iter().flat_map(str::encode_utf16){
+            hash=hash.wrapping_mul(31).wrapping_add(c as i32)
+        }
+    }
+    format!("{:08x}",hash.unsigned_abs())
+}
+fn comparable(k:&str,v:&str)->Option<V>{
+    match k{
+        "language"=>Some(json!(v.starts_with("zh"))),
+        "source-ip-label-list"=>Some(json!(serde_json::from_str::<Vec<crate::log_settings::Label>>(v).ok()?)),
+        _=>decode(k,v)
+    }
+}
 fn encode(field:&str,v:&V)->String{
     let key=|v:&V|id(v.as_str().unwrap_or(""),true).to_string();
     let convert=|a:&V|a.as_array().into_iter().flatten().map(key).collect::<Vec<_>>();
@@ -103,11 +132,12 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             commit(s,m).map_err(|_|JsValue::NULL)?;apply(w,s)
         },
         "import-url"|"auto-url"|"import-file"=>{
-            if name=="auto-url"&&m.get(&slot(AUTO)).map(String::as_str)!=Some("true"){return Ok(())}
+            if name=="auto-url"&&(STARTED.with(|v|v.replace(true))||unsafe_storage()||m.get(&slot(AUTO)).map(String::as_str)!=Some("true")){return Ok(())}
             let w=w.clone();let s=s.clone();let name=name.to_owned();
             wasm_bindgen_futures::spawn_local(async move{
-                if receive(&w,&s,&name,m).await.is_err()&&let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
-                    el.set_text_content(Some("导入失败，设置未更改 / Import failed, settings unchanged"))
+                if let Err(error)=receive(&w,&s,&name,m).await&&let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
+                    let key=error.as_string().filter(|k|keys().any(|known|k==known)).unwrap_or_default();
+                    el.set_text_content(Some(&format!("导入失败，设置未更改 / Import failed, settings unchanged {key}")))
                 }
             });Ok(())
         },
@@ -132,21 +162,76 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         JsFuture::from(r.text()?).await?
     }.as_string().ok_or(JsValue::NULL)?;
     if text.len()>LIMIT{return Err(JsValue::NULL)}
-    let data:Map=serde_json::from_str(&text).map_err(|_|JsValue::NULL)?;
+    let mut data:Map=serde_json::from_str(&text).map_err(|_|JsValue::NULL)?;
+    let hash=digest(&data);
+    if name=="auto-url"&&m.get(HASH)==Some(&hash){return Ok(())}
     let current=export(&m).map_err(|_|JsValue::NULL)?;
     let mut delta=Map::new();
-    for (key,v) in data{
-        let k=key.strip_prefix("config/").filter(|k|keys().any(|a|a==*k)).ok_or(JsValue::NULL)?;
-        if remote&&k==URL&&v.is_empty(){continue}
-        if matches!(k,URL|"geoip-country-database-url"|"geoip-asn-database-url")&&!v.is_empty(){valid_url(w,&v)?;}
-        if current.get(k)!=Some(&v){delta.insert(k.into(),v);}
+    let mut skipped=0;
+    for (old,new) in [
+        ("use-connection-card","connection-display-style"),("use-connecticon-card","connection-display-style"),
+        ("connecticon-table-size","connection-table-size"),("show-seleted-for-now-node","show-selected-for-now-node"),
+        ("earth-origin-source","earth-ip-info-api")
+    ]{
+        if let Some(v)=data.remove(&format!("config/{old}")){
+            let key=format!("config/{new}");
+            if data.contains_key(&key){skipped+=1;continue}
+            let value=match new{
+                "connection-display-style"=>match v.as_str(){"true"=>"card","false"=>"table",_=>return Err(new.into())},
+                "earth-ip-info-api"=>match v.as_str(){"china"=>"ipip.net","global"=>"ip.sb",_=>{skipped+=1;continue}},
+                _=>&v
+            };
+            data.insert(key,value.into());
+        }
     }
-    if delta.is_empty(){return Ok(())}
-    project(&mut m,&delta,false).map_err(|_|JsValue::NULL)?;
+    if let Some(v)=data.get("config/geoip-info-api").cloned().filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")){
+        data.entry("config/ip-check-secondary-api".into()).or_insert(v);
+    }
+    for (key,v) in data{
+        let raw=key.strip_prefix("config/").ok_or(JsValue::NULL)?;
+        if matches!(raw,"css-enabled"|SKIP|HASH|"__proto__"|"constructor"|"")||raw.contains('/'){return Err(JsValue::NULL)}
+        let Some(k)=keys().find(|a|*a==raw)else{skipped+=1;continue};
+        if remote&&k==URL&&v.is_empty(){continue}
+        let (v,count)=import_value(k,v);
+        skipped+=count;
+        if k=="table-expanded"&&matches!(v.as_str(),"true"|"false"){skipped+=1;continue}
+        let Some(value)=comparable(k,&v)else{
+            if k=="table-expanded"{skipped+=1;continue}
+            return Err(k.into())
+        };
+        if matches!(k,URL|"geoip-country-database-url"|"geoip-asn-database-url"|"speedtest-url")&&!v.is_empty(){
+            valid_url(w,&v).map_err(|_|JsValue::from_str(k))?;
+        }
+        if k=="group-test-urls"{
+            for row in value.as_array().into_iter().flatten(){
+                valid_url(w,row["url"].as_str().ok_or(k)?).map_err(|_|JsValue::from_str(k))?;
+            }
+        }
+        if current.get(k).and_then(|old|comparable(k,old)).as_ref()!=Some(&value){delta.insert(k.into(),v);}
+    }
+    if skipped>0{notice(w,skipped)}
     let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"custom-css"|URL|"disconnect-on-rule-disable"));
-    if (!remote||sensitive||m.get(&slot(SKIP)).map(String::as_str)!=Some("true"))&&!w.confirm_with_message(&format!("确认覆盖设置？ Apply settings?\n{}",delta.keys().cloned().collect::<Vec<_>>().join("\n")))?{return Ok(())}
-    if delta.contains_key("custom-css"){m.insert(slot("css-enabled"),"false".into());}
+    let ask=!remote||sensitive||m.get(&slot(SKIP)).map(String::as_str)!=Some("true");
+    if !delta.is_empty(){project(&mut m,&delta,false).map_err(|_|JsValue::NULL)?}
+    let apply=!delta.is_empty()&&(!ask||w.confirm_with_message(&format!("确认覆盖设置？ Apply settings?\n{}",delta.keys().cloned().collect::<Vec<_>>().join("\n")))?);
+    if !apply{m=original.clone()}
+    if remote&&(apply||name=="auto-url"){m.insert(HASH.into(),hash);}
+    if apply&&delta.contains_key("custom-css"){m.insert(slot("css-enabled"),"false".into());}
     if load(s).ok().as_ref()!=Some(&original){return Err(JsValue::NULL)}
-    commit(s,m).map_err(|_|JsValue::NULL)?;
-    w.location().reload()
+    if m!=original{commit(s,m).map_err(|_|JsValue::NULL)?}
+    if apply{
+        // If the browser refuses a history marker, do not risk a reload loop.
+        if w.history().and_then(|h|h.replace_state(&format!("{MARK}{skipped}").into(),"")).is_ok(){
+            w.location().reload()?
+        }else if let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
+            el.set_text_content(Some("已保存，请刷新 / Saved. Reload to apply"))
+        }
+    }
+    Ok(())
+}
+pub fn notice(w:&Window,n:usize){
+    if let Some(doc)=w.document()&&let Some(el)=doc.get_element_by_id("skip-notice"){
+        if let Some(msg)=doc.get_element_by_id("skip-count"){msg.set_text_content(Some(&format!("已跳过无效设置 / Invalid settings skipped: {n}")))}
+        let _=el.remove_attribute("hidden");
+    }
 }
