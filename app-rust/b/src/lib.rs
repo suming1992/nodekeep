@@ -37,3 +37,5 @@ mod connections;
 mod connection_fields;
 #[cfg(target_arch = "wasm32")]
 mod connection_page;
+#[cfg(target_arch = "wasm32")]
+mod connection_detail;

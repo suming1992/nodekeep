@@ -50,6 +50,16 @@ pub struct Group {
     pub tag: String,
     #[prost(string, tag = "4")]
     pub selected: String,
+    #[prost(message, repeated, tag = "6")]
+    pub items: Vec<GroupItem>,
+}
+
+#[derive(Message)]
+pub struct GroupItem {
+    #[prost(string, tag = "1")]
+    pub tag: String,
+    #[prost(int32, tag = "4")]
+    pub delay: i32,
 }
 
 #[derive(Message)]
