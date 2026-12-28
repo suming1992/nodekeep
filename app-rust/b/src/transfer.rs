@@ -246,7 +246,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         if current.get(k).and_then(|old|comparable(k,old)).as_ref()!=Some(&value){delta.insert(k.into(),v);}
     }
     if skipped>0{notice(w,skipped)}
-    let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"custom-css"|URL|"disconnect-on-rule-disable"|"auto-import-settings"|"auto-ip-check"|"auto-connection-check"|"custom-background-image"|"icon-reflect-list"|"geoip-country-database-url"|"geoip-asn-database-url"|"geoip-info-api"|"earth-ip-info-api"|"ip-check-primary-api"|"ip-check-secondary-api"|"speedtest-url"|"group-test-urls"|"custom-themes"));
+    let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"custom-css"|URL|"disconnect-on-rule-disable"|"auto-import-settings"|"auto-ip-check"|"auto-connection-check"|"custom-background-image"|"icon-reflect-list"|"geoip-country-database-url"|"geoip-asn-database-url"|"geoip-info-api"|"earth-ip-info-api"|"ip-check-primary-api"|"ip-check-secondary-api"|"speedtest-url"|"group-test-urls"|"custom-themes"));
     let ask=!remote||sensitive||m.get(&slot(SKIP)).map(String::as_str)!=Some("true");
     if !delta.is_empty(){project(&mut m,&delta,false).map_err(|_|JsValue::NULL)?}
     let apply=if delta.is_empty(){false}else if !ask{true}else{

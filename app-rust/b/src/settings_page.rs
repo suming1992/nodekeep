@@ -64,7 +64,6 @@ impl Model{
         match item.key{
             "dark-theme"=>val("auto-theme")=="true",
             "blur-intensity"|"dashboard-transparent"=>!val("custom-background-image").is_empty(),
-            "auto-disconnect-idle-udp-time"=>val("auto-disconnect-idle-udp")=="true",
             "scroll-animation-effect"|"swipe-in-pages"|"disable-pull-to-refresh"=>self.mobile,
             "swipe-in-tabs"=>self.mobile&&val("swipe-in-pages")=="true",
             "keyboard-shortcuts"|"show-statistics-when-sidebar-collapsed"|"number-of-charts-in-sidebar"=>!self.mobile,
@@ -142,8 +141,8 @@ impl Model{
                 note=t("Updates are not checked automatically. Replace the dashboard files manually from a NodeKeep release. The dashboard does not upgrade the core.","默认不检查更新，面板也不会触发内核升级。请自行下载 NodeKeep 发布包并替换静态文件（目标 Releases 地址以仓库迁移上线后为准）。");
                 format!("<a id=updates target=_blank rel=noreferrer href='https://github.com/suming1992/nodekeep/releases'>{}</a>",t("View releases","查看发布"))
             },
-            "auto-disconnect-idle-udp-time"|"low-latency"|"medium-latency"|"proxy-group-icon-size"|"proxy-group-icon-margin"=>{
-                let unit=if k.ends_with("time"){extra="sub";t("min","分钟")}else if k.ends_with("latency"){"ms"}else{""};
+            "low-latency"|"medium-latency"|"proxy-group-icon-size"|"proxy-group-icon-margin"=>{
+                let unit=if k.ends_with("latency"){"ms"}else{""};
                 format!("<input class=ui-input type=number step=any id='{k}' value='{v}' data-pref='{k}'>{unit}")
             },
             "geoip-country-database-url"|"geoip-asn-database-url"=>{
@@ -154,10 +153,6 @@ impl Model{
                 format!("<input class=ui-input type=url id='{k}' value='{url}' data-pref='{k}'><button data-clear='{k}' aria-label='{}'>{}</button>",t("Clear","清空"),icons::X_MARK)
             },
             _ if matches!(r.default,"true"|"false")=>{
-                if k=="auto-disconnect-idle-udp"{
-                    note=t("Requires continuous backend updates and may not trigger on some sing-box versions.","依赖后端持续上报，部分 sing-box 版本上可能不触发");
-                    tip=t("Close UDP connections after the configured period with no traffic.","启用后，NodeKeep 会在观测到 UDP 连接连续无上下行流量达到设定时间时关闭该连接。")
-                }
                 if k=="disable-pull-to-refresh"{tip=t("Turn this on if scrolling triggers refreshes.","上下滚动时经常卡顿或误触发下拉刷新时，可尝试开启。")}
                 if k=="swipe-in-tabs"{extra="sub"}
                 format!("<input class=ui-switch role=switch type=checkbox id='{k}' data-pref='{k}' {}>",checked(value=="true"))
@@ -372,7 +367,7 @@ impl App{
             if preset=="basic"{
                 for group in &GROUP[3..]{m.hidden.insert(group.to_string(),true);}
                 for r in &ITEMS{
-                    if matches!(r.key,"emoji"|"language"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"geoip-info-api"|"scroll-animation-effect"|"swipe-in-pages"|"swipe-in-tabs"|"disable-pull-to-refresh"|"number-of-charts-in-sidebar"|"two-columns"|"proxy-preview-type"|"proxy-card-size"|"proxy-group-icon-size"|"proxy-group-icon-margin"){m.hidden.insert(r.anchor.into(),true);}
+                    if matches!(r.key,"emoji"|"language"|"geoip-info-api"|"scroll-animation-effect"|"swipe-in-pages"|"swipe-in-tabs"|"disable-pull-to-refresh"|"number-of-charts-in-sidebar"|"two-columns"|"proxy-preview-type"|"proxy-card-size"|"proxy-group-icon-size"|"proxy-group-icon-margin"){m.hidden.insert(r.anchor.into(),true);}
                 }
             }
         }else{
@@ -443,11 +438,10 @@ impl App{
                 out.set_text_content(Some(&format!("{value}{}",if id=="blur-intensity"{"px"}else{"%"})))
             }
         }
-        if id=="auto-disconnect-idle-udp"{self.session.borrow_mut().data.connections.reset_idle()}
         if id=="scroll-animation-effect"{self.root.toggle_attribute_with_force("data-bounce",value=="true")?;}
         if id=="disable-pull-to-refresh"{self.root.toggle_attribute_with_force("data-no-pull",value=="true")?;}
         if id=="split-overview-page"{self.navigation(Route::Settings)?}
-        if matches!(id,"auto-theme"|"font"|"connection-display-style"|"swipe-in-pages"|"auto-disconnect-idle-udp"){
+        if matches!(id,"auto-theme"|"font"|"connection-display-style"|"swipe-in-pages"){
             self.render_settings()?;
             if let Some(el)=self.document.get_element_by_id(&format!("{id}-trigger")).or_else(||self.document.get_element_by_id(id)){el.unchecked_ref::<HtmlElement>().focus()?}
         }else if let Some(el)=self.document.get_element_by_id(id)&&let Some(sel)=el.dyn_ref::<HtmlSelectElement>(){
@@ -622,7 +616,7 @@ impl App{
             if kind!="change"{return Ok(())}
             if input.type_()=="checkbox"{value=input.checked().to_string()}
             if input.type_()=="number"{
-                let (min,max)=match id.as_str(){"proxy-group-icon-size"=>(8.,64.),"proxy-group-icon-margin"=>(0.,32.),"auto-disconnect-idle-udp-time"=>(1.,f64::MAX),_=>(1.,10000.)};
+                let (min,max)=match id.as_str(){"proxy-group-icon-size"=>(8.,64.),"proxy-group-icon-margin"=>(0.,32.),_=>(1.,10000.)};
                 value=value.parse::<f64>().ok().filter(|n|n.is_finite()).unwrap_or(min).clamp(min,max).to_string();
                 input.set_value(&value)
             }

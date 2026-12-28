@@ -40,7 +40,7 @@ fn clean_list(k:&str,v:&mut V){
 pub fn unsafe_storage()->bool{UNSAFE.with(Cell::get)}
 fn quarantine(m:&mut Map){
     UNSAFE.with(|v|v.set(true));
-    for k in ["automatic-disconnection","auto-disconnect-idle-udp","disconnect-on-rule-disable"]{
+    for k in ["automatic-disconnection","disconnect-on-rule-disable"]{
         m.insert(slot(k),"false".into());
     }
 }
@@ -283,8 +283,8 @@ fn inherit(s:&Storage)->Result<Map,()>{
           "ip-check-secondary-api"=>old("config/geoip-info-api")?.filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")),
           _=>None}}
         if let Some(mut v)=val{
-            if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v.parse::<bool>().is_err(){skip()}
-            if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
+            if matches!(k,"automatic-disconnection"|"disconnect-on-rule-disable")&&v.parse::<bool>().is_err(){skip()}
+            if matches!(k,"automatic-disconnection"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
             v=normalize(k,v);
             changes.insert(k.into(),v);
         }

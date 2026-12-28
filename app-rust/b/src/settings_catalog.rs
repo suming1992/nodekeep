@@ -34,7 +34,7 @@ const SECTION: [&str;13] = [
     "Display|展示方式",
     "Client identification and labels|客户端识别与标注"
 ];
-const ITEMS:[Item;43]=[
+const ITEMS:[Item;41]=[
     Item { group:0, section:0, anchor:"backendSettings.backendSwitch", key:"backend", label:"Backend|后端", default:"" },
     Item { group:1, section:1, anchor:"generalSettings.zashboardSettings.autoSwitchTheme", key:"auto-theme", label:"Auto-switch theme|自动切换主题", default:"true" },
     Item { group:1, section:1, anchor:"generalSettings.zashboardSettings.defaultTheme", key:"default-theme", label:"Default theme|默认主题", default:"light" },
@@ -48,8 +48,6 @@ const ITEMS:[Item;43]=[
     Item { group:1, section:2, anchor:"generalSettings.zashboardSettings.actions", key:"config", label:"Actions|操作", default:"" },
     Item { group:1, section:2, anchor:"generalSettings.zashboardSettings.language", key:"language", label:"Language|面板语言", default:"" },
     Item { group:1, section:2, anchor:"generalSettings.zashboardSettings.autoUpgradeDashboard", key:"updates", label:"Dashboard updates|面板更新", default:"" },
-    Item { group:1, section:3, anchor:"generalSettings.autoDisconnectIdleUDP", key:"auto-disconnect-idle-udp", label:"Auto-disconnect idle UDP connections|自动断开空闲UDP", default:"false" },
-    Item { group:1, section:3, anchor:"generalSettings.autoDisconnectIdleUDPTime", key:"auto-disconnect-idle-udp-time", label:"UDP idle time|UDP空闲时间", default:"300" },
     Item { group:1, section:3, anchor:"generalSettings.IPInfoAPI", key:"geoip-info-api", label:"IP info API|IP信息API", default:"ip.sb" },
     Item { group:1, section:3, anchor:"generalSettings.geoipCountryDatabaseURL", key:"geoip-country-database-url", label:"GeoIP country database URL|GeoIP 国家库地址", default:"" },
     Item { group:1, section:3, anchor:"generalSettings.geoipASNDatabaseURL", key:"geoip-asn-database-url", label:"GeoIP ASN database URL|GeoIP ASN 库地址", default:"" },

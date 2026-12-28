@@ -545,9 +545,6 @@ pub fn start() -> Result<(), JsValue> {
                 let changed=crate::migration::reload(storage);
                 let has=|k:&str|changed.iter().any(|v|v==k);
                 a.storage_warning()?;
-                if has(&crate::migration::slot("auto-disconnect-idle-udp"))||crate::migration::unsafe_storage(){
-                    a.session.borrow_mut().data.connections.reset_idle()
-                }
                 if has(crate::migration::L){a.reload_logs();}
                 if has(&crate::migration::slot("custom-css"))||has(&crate::migration::slot("css-enabled")){crate::transfer::apply(&a.window,storage)?}
                 if changed.iter().any(|k|k.ends_with("-theme")||k.ends_with("-themes")||k.ends_with("/font")||k.ends_with("/emoji")||k.ends_with("-image")||k.ends_with("-intensity")||k.ends_with("-transparent")){a.appearance()?}

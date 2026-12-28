@@ -202,7 +202,7 @@ mod actions {
                     proxies.refresh();
                     if automatic() {
                         for id in s.data.connections.published().matching_group(&group) {
-                            if let Ok(promise)=s.disconnect(&window,Some(&id),false) {
+                            if let Ok(promise)=s.disconnect(&window,Some(&id)) {
                                 spawn_local(async move {let _=JsFuture::from(promise).await;});
                             }
                         }

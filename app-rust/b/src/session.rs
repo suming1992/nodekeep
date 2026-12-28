@@ -114,10 +114,10 @@ impl Default for Session {
 impl Session {
     // A request belongs to this session and connection incarnation. Every
     // caller awaits the same result. The all-connections RPC is independent.
-    pub fn disconnect(&self,w:&Window,id:Option<&str>,live:bool)->Result<js_sys::Promise,JsValue>{
+    pub fn disconnect(&self,w:&Window,id:Option<&str>)->Result<js_sys::Promise,JsValue>{
         let Some(id)=id else{return self.close_row(w,None)};
         let connections=&self.data.connections;
-        let row=if live{&connections.live}else{connections.published()}.active.get(id).ok_or(JsValue::NULL)?;
+        let row=connections.published().active.get(id).ok_or(JsValue::NULL)?;
         self.close_row(w,Some((id,row.created_at)))
     }
     pub fn close_row(&self,w:&Window,target:Option<(&str,i64)>)->Result<js_sys::Promise,JsValue>{
@@ -138,24 +138,6 @@ impl Session {
         self.in_flight.borrow_mut().insert(key,call.clone());
         Ok(call)
     }
-    fn close_idle(&mut self,weak:std::rc::Weak<RefCell<Session>>){
-        let Some(window)=web_sys::window()else{return};
-        let generation=self.generation;
-        for (id,start,serial) in std::mem::take(&mut self.data.connections.due){
-            if self.data.connections.live.active.get(&id).is_none_or(|r|r.created_at!=start){continue}
-            let Ok(call)=self.disconnect(&window,Some(&id),true)else{
-                self.data.connections.retry_idle(&id,serial);continue
-            };
-            let weak=weak.clone();
-            spawn_local(async move{
-                if wasm_bindgen_futures::JsFuture::from(call).await.is_err()&&let Some(s)=weak.upgrade(){
-                    let mut s=s.borrow_mut();
-                    if s.generation==generation{s.data.connections.retry_idle(&id,serial)}
-                }
-            })
-        }
-    }
-
     pub fn configure(&mut self, mut backend: Backend) {
         let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
         backend.endpoint = endpoint;
@@ -406,20 +388,16 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
                     if active.bad { return; }
-                    let mut due=Vec::new();
                     let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
                             let reset = !active.seen && (stream == Stream::Connections || *subscribed);
                             data.accept(stream, payload, reset)?;
-                            // Each gRPC message has its own decisions, even in one WebSocket frame.
-                            if stream==Stream::Connections{due.append(&mut data.connections.due)}
                             if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
                             Ok(())
                         }),
                         Err(_) => Err(Failure::Invalid),
                     };
-                    if stream==Stream::Connections{data.connections.due=due}
                     if let Err(failure) = result {
                         active.bad = true;
                         let _ = active.transport.socket.close();
@@ -428,9 +406,6 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                             log_retry.failed(crate::browser::monotonic_ms(), true);
                         }
                     }
-                }
-                if stream==Stream::Connections&&!session.data.connections.due.is_empty(){
-                    session.close_idle(weak.clone());
                 }
                 drop(session);
                 if stream == Stream::Logs { crate::browser::publish_logs(false); }
