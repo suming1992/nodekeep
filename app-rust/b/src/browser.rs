@@ -232,6 +232,7 @@ impl App {
         if route==Route::Settings{self.render_settings()?}
         self.phase = None;
         if route == Route::Setup {
+            self.setup_config()?;
             self.setup()?;
         }
         let chart = if route == Route::Overview {

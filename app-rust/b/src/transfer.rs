@@ -92,7 +92,7 @@ fn input(w:&Window,k:&str)->Result<HtmlInputElement,JsValue>{
 }
 pub fn mount(w:&Window,s:&Storage){
     if let Ok(el)=input(w,URL){el.set_value(&read(s,&slot(URL)).unwrap_or(DEFAULT.into()))}
-    for k in [AUTO,SKIP,"css-enabled"]{if let Ok(el)=input(w,k){el.set_checked((k==SKIP)^(read(s,&slot(k)).as_deref()==Some("true")))}}
+    for k in [AUTO,SKIP]{if let Ok(el)=input(w,k){el.set_checked((k==SKIP)^(read(s,&slot(k)).as_deref()==Some("true")))}}
 }
 pub fn apply(w:&Window,s:&Storage)->Result<(),JsValue>{
     let doc=w.document().ok_or(JsValue::NULL)?;
@@ -137,7 +137,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
         "save-import"=>{
             let url=input(w,URL)?.value();valid_url(w,&url)?;
             m.insert(slot(URL),url);
-            for k in [AUTO,SKIP,"css-enabled"]{m.insert(slot(k),((k==SKIP)^input(w,k)?.checked()).to_string());}
+            for k in [AUTO,SKIP]{m.insert(slot(k),((k==SKIP)^input(w,k)?.checked()).to_string());}
             commit(s,m).map_err(|_|JsValue::NULL)?;apply(w,s)
         },
         "import-url"|"auto-url"|"import-file"=>{

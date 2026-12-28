@@ -1,4 +1,4 @@
-#page:has(#settings){background:var(--background);border:0;padding:0 0 var(--dock);overflow-x:hidden;scroll-padding-bottom:var(--dock)}
+#page:has(#settings:not([data-setup])){background:var(--background);border:0;padding:0 0 var(--dock);overflow-x:hidden;scroll-padding-bottom:var(--dock)}
 #page:has(#settings)>h1{display:none}
 #settings{--st-sub:light-dark(#6f6f71,#767677);--edge:color-mix(in srgb,var(--text) 10%,transparent);--st-hover:color-mix(in srgb,var(--text) 5%,transparent);font-size:14px;line-height:20px;margin:auto;max-width:1024px}
 #settings :is(h2,h3,h4){margin:0}
@@ -87,7 +87,16 @@
 #settings.index article i{width:36px;height:36px;background:var(--background);border-radius:8px}
 #settings.index article i svg{width:20px;height:20px}
 #settings.index article button+button{border-top:1px solid var(--edge)}
-#settings:not(.wide) [data-anchor]{scroll-margin-top:68px}
+#page:has(#settings.single){scroll-padding-top:48px}
+#page:has(#settings.single[data-search]){scroll-padding-top:88px}
+#settings #st-clear{position:absolute;right:4px;top:4px;padding:4px;height:24px;z-index:2}
+#settings #st-query:placeholder-shown+#st-clear{display:none}
+#settings #st-query{padding-right:30px}
+#settings #st-custom{width:min(672px,100%)}
+#settings #st-config [data-action=reset-settings]{height:24px;margin-left:auto;margin-right:8px}
+#settings[data-setup]{position:absolute;width:0;height:0}
+#be-start #setup-config{margin-left:auto;flex:none;font-size:12px;min-height:24px;background:none;border:0}
+@media(min-width:769px){#be-start #setup-config{position:fixed;right:16px;top:16px}}
 @media(max-width:768px){
  #settings:not(.wide) aside{background:var(--panel)}
  #settings:not(.wide) article{margin:12px}

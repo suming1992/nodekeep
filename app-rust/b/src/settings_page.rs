@@ -210,7 +210,7 @@ impl Model{
         let custom=format!("<button id=st-customize data-open-dialog=st-custom title='{customize}' aria-label='{customize}'>{}{}</button>",icons::ADJUSTMENTS_HORIZONTAL,if self.wide{t("Customize","自定义")}else{""});
         let status=format!("<button class=st-status data-action=be-list><i class=st-dot></i><span>{}</span></button>",escape(backend));
         let placeholder=t("Search settings","搜索设置");
-        let search=format!("<div class=st-search>{}<input type=search class=ui-input id=st-query placeholder='{placeholder}' aria-label='{placeholder}' autocomplete=off><div id=st-results></div></div>",icons::MAGNIFYING_GLASS);
+        let search=format!("<div class=st-search>{}<input type=text class=ui-input id=st-query placeholder='{placeholder}' aria-label='{placeholder}' autocomplete=off><button id=st-clear aria-label='{}'>{}</button><div id=st-results></div></div>",icons::MAGNIFYING_GLASS,t("Clear","清空"),icons::X_MARK);
         let mut top=String::new();
         let mut nav=String::new();
         for i in self.groups(){
@@ -238,7 +238,7 @@ impl Model{
 impl Model{
     fn config(&self)->String{
         let t=|a,b|self.lang.text(a,b);
-        let mut body=format!("<button data-action=reset-settings>{}</button><h3>{}</h3><div class=st-card>",t("Restore defaults","恢复默认设置"),t("JSON file","JSON 文件"));
+        let mut body=format!("<h3>{}</h3><div class=st-card>",t("JSON file","JSON 文件"));
         for (label,action,icon) in [(t("Export settings to file","导出设置到文件"),"data-action=export-settings",icons::ARROW_UP_TRAY),(t("Import settings from file","从文件导入设置"),"id=st-file",icons::ARROW_DOWN_TRAY)]{
             let note=if action=="data-action=export-settings"{t("<small>Includes source labels, group names and URL tokens. Excludes backend addresses and passwords.</small>","<small>不含后端地址和密码。包含来源标签、分组名称和自定义网址中的令牌。</small>")}else{""};
             body+=&format!("<div class=st-row><span>{label}{note}</span><button {action} aria-label='{label}'>{icon}</button></div>")
@@ -248,18 +248,23 @@ impl Model{
         for (id,label) in [("auto-import-settings",t("Auto-import from URL","自动从 URL 导入设置")),("skip-confirm",t("Confirm before overwriting local settings","覆盖本地设置前确认"))]{
             body+=&format!("<label class=st-row>{label}<input class=ui-switch type=checkbox role=switch id={id}></label>")
         }
-        body+="</div><input hidden type=checkbox id=css-enabled><div role=status id=st-error></div>";
-        dialog("st-config",t("Dashboard settings","面板配置"),&body,self.lang)
+        body+="</div><div role=status id=st-error></div>";
+        dialog("st-config",t("Dashboard settings","面板配置"),&body,self.lang).replacen("</strong>",&format!("</strong><button data-action=reset-settings>{}</button>",t("Restore defaults","恢复默认设置")),1)
     }
 }
 
 fn run(f:impl FnOnce(&mut App)->Res){
     APP.with(|slot|{
-        if let Some(app)=slot.borrow().as_ref()&&let Ok(mut a)=app.try_borrow_mut()&&a.route==Some(Route::Settings)
+        if let Some(app)=slot.borrow().as_ref()&&let Ok(mut a)=app.try_borrow_mut()&&matches!(a.route,Some(Route::Settings|Route::Setup))
             &&f(&mut a).is_err(){ui::notice("settings",a.prefs.language.text("Settings operation failed","设置操作失败"),"failure")}
     })
 }
 impl App{
+    pub(super) fn setup_config(&self)->Res{
+        element(&self.document,"settings")?.set_inner_html(&Model::new(self).config());
+        if let Some(s)=&self.storage{transfer::mount(&self.window,s)}
+        Ok(())
+    }
     fn go_settings(&mut self,url:&str)->Res{
         let history=self.window.history()?;
         let single=self.root.client_width()<900;
@@ -449,6 +454,11 @@ impl App{
                 return self.store_setting(&k,String::new())
             }
             match id.as_str(){
+                "st-clear"=>{
+                    let input=element(&self.document,"st-query")?.unchecked_into::<HtmlInputElement>();
+                    input.set_value("");input.focus()?;
+                    element(&self.document,"st-results")?.set_inner_html("");
+                }
                 "st-file"=>element(&self.document,"settings-file")?.unchecked_ref::<HtmlInputElement>().click(),
                 "st-url-reset"=>element(&self.document,"import-settings-url")?.unchecked_ref::<HtmlInputElement>().set_value("./zashboard-settings.json"),
                 "st-back"=>{
@@ -497,12 +507,13 @@ impl App{
     pub(super) fn install_settings(&mut self,host:&HtmlElement)->Res{
         for kind in ["click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
-                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings").ok().flatten().is_some(){
+                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#setup-config").ok().flatten().is_some(){
                     run(|a|a.setting_event(&e,&target))
                 }
             })?)
         }
         self.listeners.push(Listener::new(&self.window,"resize",|_|run(|a|{
+            if a.route!=Some(Route::Settings){return Ok(())}
             let el=element(&a.document,"settings")?;
             let mobile=a.window.inner_width()?.as_f64().unwrap_or(1200.)<=768.;
             if el.matches(".wide")?!=(a.root.client_width()>=900)||el.has_attribute("data-mobile")!=mobile{return a.render_settings()}

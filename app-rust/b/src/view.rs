@@ -93,10 +93,11 @@ pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + 
         Route::Setup => {
             view! {
                 <div class="be-card" id="be-start">
-                    <header><img src=logo.clone() alt="" width="40" height="40"/><div>"NodeKeep"<small>"sing-box Dashboard"</small></div></header>
+                    <header><img src=logo.clone() alt="" width="40" height="40"/><div>"NodeKeep"<small>"sing-box Dashboard"</small></div><button id="setup-config" data-open-dialog="st-config">{lang.text("Dashboard settings","面板配置")}</button></header>
                     <div id="be-setup"></div>
                     <button data-action="import" hidden>{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
                 </div>
+                <div id="settings" data-setup="" data-control-host=""></div>
             }.into_any()
         }
     };
