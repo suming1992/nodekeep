@@ -413,7 +413,10 @@ impl Page {
         let c = &mut s.cfg;
         let (field, k) = key.split_once(':').unwrap_or((key, ""));
         match field {
-            "sort" => c.sort = value.into(), "cardGroup" => {c.card_group = value.into();
+            "sort" => {
+                c.sort = value.into();
+                c.desc = numeric(value) || value == "time";
+            }, "cardGroup" => {c.card_group = value.into();
                 s.card_open.clear()},
             "lines" => {let mut lines = value.lines().take(12).map(|line|line.split_whitespace().filter(|v|*v != "geo" && KEYS.contains(v)).map(String::from).collect::<Vec<_>>()).filter(|v|!v.is_empty()).collect::<Vec<_>>();
                 if !lines.is_empty() {
@@ -424,8 +427,7 @@ impl Page {
             "show" => {if on && !c.columns.iter().any(|x|x == k) {c.columns.push(k.into())} else if !on && c.columns.len()>1 {c.columns.retain(|x|x != k)}},
             "width" => if let Ok(n) = value.parse::<i32>() {c.widths.insert(k.into(), n.clamp(40, 1400));
                 c.manual = true},
-            "pin" => {c.pinned.insert(k.into(), value.into());
-                c.manual = true},
+            "pin" => {c.pinned.insert(k.into(), value.into());},
             "group" => {c.groups.retain(|x|x != k);
                 if on && groupable(k) {c.groups.push(k.into())}c.expanded.clear()},
             _ => {}
@@ -520,8 +522,7 @@ impl Page {
                 return Ok(())
             },
             "group-column" => {if s.cfg.groups.contains(&key) {s.cfg.groups.retain(|v|v != &key)} else {s.cfg.groups.push(key)}s.cfg.expanded.clear();},
-            "pin-column" => {if s.cfg.pinned.get(&key).is_some_and(|v|v == "left") {s.cfg.pinned.remove(&key);} else {s.cfg.pinned.insert(key, "left".into());
-                    s.cfg.manual = true;}},
+            "pin-column" => {if s.cfg.pinned.get(&key).is_some_and(|v|v == "left") {s.cfg.pinned.remove(&key);} else {s.cfg.pinned.insert(key, "left".into());}},
             "sort" if key != "close" => crate::sorting::toggle(&mut s.cfg.sorts, &key, e.unchecked_ref::<web_sys::MouseEvent>().shift_key(), numeric(&key)),
             "up"|"down" => if let Some(i) = s.cfg.columns.iter().position(|v|v == &key) {
                 let j = if op == "up" {i.saturating_sub(1)} else {(i+1).min(s.cfg.columns.len()-1)};
@@ -547,9 +548,20 @@ impl Page {
         let opts = js_sys::Object::new();
         let collator = js_sys::Intl::Collator::new(&locales, &opts).compare();
         let cmp = |x: &str, y: &str|collator.call2(&JsValue::UNDEFINED, &x.into(), &y.into()).ok().and_then(|v|v.as_f64()).map(|v|v.total_cmp(&0.)).unwrap_or_else( || x.cmp(y));
+        // Header-only natural order must not affect the base disconnect order.
+        js_sys::Reflect::set(&opts, &"numeric".into(), &JsValue::TRUE)?;
+        let natural = js_sys::Intl::Collator::new(&locales, &opts).compare();
+        let natural_order = s.rows.len() > 10;
         let compare = |a: &(Rc<Row>, bool), b: &(Rc<Row>, bool), k: &str|{
             let num = |x: &(Rc<Row>, bool)|match k {"dl"|"ul" => x.0.speed(k == "dl", x.1), "download" => x.0.downlink_total, "upload" => x.0.uplink_total, _ => start(&x.0)};
-            if numeric(k) || k == "time" {num(a).cmp(&num(b))} else {cmp(&d.value(&a.0, a.1, k), &d.value(&b.0, b.1, k))}
+            if numeric(k) || k == "time" {return num(a).cmp(&num(b))}
+            let x = d.value(&a.0, a.1, k);
+            let y = d.value(&b.0, b.1, k);
+            if natural_order && matches!(k, "source"|"port") {
+                return natural.call2(&JsValue::UNDEFINED, &x.into(), &y.into()).ok()
+                    .and_then(|v|v.as_f64()).map_or(std::cmp::Ordering::Equal, |v|v.total_cmp(&0.));
+            }
+            cmp(&x, &y)
         };
         let primary = s.rows.iter().map(|(r, closed)|{
             let value = match sort {
@@ -570,7 +582,7 @@ impl Page {
                 for key in &c.sorts {
                     if key.id == "geo" || !KEYS[1..].contains(&key.id.as_str()) {continue}
                     let o = compare(a, b, &key.id);
-                    if !o.is_eq() {return if key.desc {o.reverse()} else {o}}
+                    if !o.is_eq() {return if key.desc != (key.id == "time") {o.reverse()} else {o}}
                 }std::cmp::Ordering::Equal
             });}
         s.columns = c.columns.iter().filter(|v|v.as_str() != "geo" && KEYS.contains(&v.as_str())).cloned().collect();
@@ -668,6 +680,7 @@ impl Page {
                 }};
             let (node, last) = match old.remove(&id) {Some(n) => n, None => (doc.create_element(if s.card {"div"} else {"tr"})?, String::new())};
             if html != last {node.set_inner_html(&html)}
+            node.toggle_attribute_with_force("data-stripe", i % 2 == 0)?;
             node.set_attribute("data-op", op)?;
             node.set_attribute("class", if op == "group" {"cn-group"} else if dim {"cn-row dim"} else {"cn-row"})?;
             if op == "group" {node.set_attribute("data-key", key)?;
@@ -726,13 +739,14 @@ fn attrs(s: &State, k: &str) -> String {
     if s.cfg.manual {
         let w = width(&s.cfg, k);
         style = format!("width:{w}px;min-width:{w}px;max-width:{w}px;");
-        if let Some(side) = s.cfg.pinned.get(k).filter(|v|matches!(v.as_str(), "left"|"right")) {
+    }
+    if let Some(side) = s.cfg.pinned.get(k).filter(|v|matches!(v.as_str(), "left"|"right")) {
             let offset: i32 = s.columns.iter().filter(|v|s.cfg.pinned.get(*v) == Some(side)).enumerate().filter_map(|(i, v)|{
                 let at = s.columns.iter().filter(|v|s.cfg.pinned.get(*v) == Some(side)).position(|v|v == k)?;
                 ((i<at) == (side == "left") && v != k).then( || width(&s.cfg, v))
             }).sum();
             style += &format!("position:sticky;{side}:{offset}px;z-index:1;background:var(--panel);");
-        }}
+    }
     format!(r#"class="{}" style="{style}""#, if numeric(k) {"num-col"} else {""})
 }
 

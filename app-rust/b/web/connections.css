@@ -41,7 +41,7 @@
 #cn-list td.num-col{text-align:right}
 #cn-list th.num-col>div{justify-content:flex-end}
 #cn-list tr[data-op]{cursor:pointer}
-#cn-list tbody tr:nth-child(odd){background:color-mix(in srgb,var(--text) 3%,var(--panel))}
+#cn-list tbody tr[data-stripe]{background:color-mix(in srgb,var(--text) 3%,var(--panel))}
 #cn-list tbody tr:hover{background:var(--edge)}
 #cn-list .unit{font-size:12px;line-height:0}
 #cn-list :not(.dim)>td :is(.unit,.is-zero){color:var(--num)}
@@ -91,7 +91,9 @@
 }
 #connections :is(button,select,input){min-height:0}
 #cn-order button{flex:none}
-#cn-scroll{scrollbar-width:none}
+#cn-scroll{scrollbar-width:thin}
+#cn-list table:not(.manual) td:is([data-col=host],[data-col=rule],[data-col=chains])>.num{display:block;max-width:576px;overflow:hidden;text-overflow:ellipsis}
+#cn-list table:not(.manual) td[data-col=host]>.num{max-width:320px}
 #cn-list tr.cn-space{background:transparent;pointer-events:none}
 #cn-list .cn-space td{padding:0;border:0;height:0}
 @container(max-width:860px){
