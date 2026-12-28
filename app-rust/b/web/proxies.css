@@ -33,10 +33,10 @@
 .px-now span{display:flex;align-items:center}
 .px-now [data-link]:hover{padding:0 4px;margin:0 -4px;border-radius:8px;background:var(--color-base-300);cursor:pointer}
 .px-speed{gap:12px;font:inherit;font-size:13px;line-height:16px;font-variant-numeric:tabular-nums;flex:none}
-.px-speed>span{min-width:72px;justify-content:flex-end;white-space:pre}
+.px-speed>span{align-items:baseline;min-width:72px;justify-content:flex-end;white-space:pre}
 .px-speed small,.px-speed .zero{color:light-dark(#757576,#9f9fa1)}
 .px-speed small{font-size:10px;line-height:0}
-.px-speed svg{width:12px!important;height:12px!important;stroke-width:2;margin-right:4px;color:light-dark(#34c759,#30d158)}
+.px-speed svg{align-self:center;width:12px!important;height:12px!important;stroke-width:2;margin-right:4px;color:light-dark(#34c759,#30d158)}
 .px-speed .zero svg{opacity:.45}.px-speed span+span svg{color:light-dark(#5ac8fa,#64d2ff)}
 .px-t0{--tone:light-dark(#2a7d57,#55a57d);--node:light-dark(#31835d,#55a57d);--block:#55a57d}
 .px-t1{--tone:light-dark(#ac5900,#ffc504);--node:light-dark(#b35f00,#ffc504);--block:light-dark(#e99622,#ffc504)}
@@ -249,7 +249,7 @@
 /* Detail actions share connection button styles. */
 #connections #cn-proxies :is(.px-title,.px-pill,.px-line>[data-p=filter],.px-path button){min-height:0;border:0}
 #connections #cn-proxies .px-path button:not([aria-pressed=true]):not(:hover){background:none}
-#connections #cn-proxies .px-title{height:24px}
+#connections #cn-proxies .px-title{height:24px;padding:0}
 #connections #cn-proxies .px-line>[data-p=filter]{height:24px}
 #cn-proxies .px-card{margin-top:3px}
 #cn-proxies .px-card .px-body{margin-top:12px}
@@ -280,3 +280,6 @@
 .px-card:has(>.ui-retiring){position:relative}
 .ui-retiring{position:absolute;inset:80px 16px auto;overflow:hidden;max-height:432px;pointer-events:none;background:var(--panel);animation:ui-content .26s reverse both}
 @media(max-width:768px){.ui-retiring{top:96px}}
+#proxies .ui-dialog:focus{outline:none}
+#px-mobile .px-speed{gap:12px}
+:is(#proxies,#cn-proxies) [data-p=filter] svg{width:14px;height:14px;color:color-mix(in srgb,var(--text) 70%,transparent)}
