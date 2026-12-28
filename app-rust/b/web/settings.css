@@ -141,7 +141,7 @@
 @media(max-width:768px) and (prefers-reduced-motion:no-preference){
  #page[data-arrival=next]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-enter .35s cubic-bezier(.32,.72,0,1)}
  #page[data-arrival=prev]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-enter-back .35s cubic-bezier(.32,.72,0,1)}
- #page[data-bounce] :is(#logs[data-style=card] .log-item,#connections[data-layout=card] .cn-row,#px-list .px-card){animation:st-bounce .32s ease-out}
+ #page[data-bounce] :is(#logs[data-style=card] .log-item,#connections[data-layout=card] .cn-row,#px-list .px-card:not(.mini)){animation:st-bounce .32s ease-out}
 }
 @media(min-width:769px) and (prefers-reduced-motion:no-preference){
  #page[data-arrival]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-appear .2s ease-out}

@@ -142,6 +142,12 @@ impl Page {
         self.refresh(true)
     }
     pub fn path(&self,start:String){self.chain.replace((start.clone(),start));self.seen.set(None);}
+    // The phone entry animation scales cards about their centre. Save and
+    // restore the layout edge, independent of which frame the user saw.
+    fn card_top(node:&Element)->f64{
+        let rect=node.get_bounding_client_rect();
+        rect.top()+(rect.height()-node.unchecked_ref::<HtmlElement>().offset_height() as f64)*0.5
+    }
     fn save_anchor(&self,root:&Element)->Result{
         let Some(store)=web_sys::window().unwrap().session_storage()? else{return Ok(())};
         let top=root.get_bounding_client_rect().top();
@@ -150,8 +156,8 @@ impl Page {
         let mut name=String::new();
         for i in 0..cards.length(){
             let node=cards.item(i).unwrap().unchecked_into::<Element>();
-            let r=node.get_bounding_client_rect();
-            if r.bottom()>top&&r.top()<first{first=r.top();name=attr(&node,"data-group");}
+            let y=Self::card_top(&node);
+            if y+node.unchecked_ref::<HtmlElement>().offset_height() as f64>top&&y<first{first=y;name=attr(&node,"data-group");}
         }
         let value=serde_json::json!({"item":name,"offset":first-top,"scrollTop":root.scroll_top()});
         store.set_item("nodekeep-rust-b/px-scroll",&value.to_string())

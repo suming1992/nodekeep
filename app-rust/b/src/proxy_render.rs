@@ -281,7 +281,7 @@ impl Page {
                     for i in 0..cards.length(){
                         let node=cards.item(i).unwrap().unchecked_into::<Element>();
                         if attr(&node,"data-group")==name{
-                            y=(node.get_bounding_client_rect().top()-root.get_bounding_client_rect().top()-value["offset"].as_f64().unwrap_or(0.)).round() as i32;
+                            y=(Self::card_top(&node)-root.get_bounding_client_rect().top()-value["offset"].as_f64().unwrap_or(0.)).round() as i32;
                             break
                         }
                     }
