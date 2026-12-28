@@ -34,6 +34,7 @@ fn cidr(ip: IpAddr, key: &str) -> bool {
 #[serde(default)]
 pub struct Options {
     pub mode: String, pub closed_only: bool, pub quick: bool, pub exclude: String, pub hidden: bool,
+    pub source_labels: Option<Vec<crate::log_settings::Label>>,
     pub labels: BTreeMap<String, String>, pub history: Option<Vec<String>>, pub full: bool, pub reverse: bool,
     pub columns: Vec<String>, pub widths: BTreeMap<String, i32>, pub pinned: BTreeMap<String, String>, pub manual: bool, pub small: bool,
     pub sorts: Vec<Sort>, pub groups: Vec<String>, pub expanded: BTreeSet<String>,
@@ -43,7 +44,7 @@ pub struct Options {
 impl Default for Options {
 
     fn default() -> Self {
-        Self {mode: "auto".into(), closed_only: false, quick: false, exclude: "direct|dns-out".into(), hidden: false, labels: BTreeMap::new(), history: Some(vec![]), full: true, reverse: false,
+        Self {mode: "auto".into(), closed_only: false, quick: false, exclude: "direct|dns-out".into(), hidden: false, source_labels: None, labels: BTreeMap::new(), history: Some(vec![]), full: true, reverse: false,
             columns: KEYS[..10].iter().map(|s|s.to_string()).collect(), widths: BTreeMap::new(), pinned: BTreeMap::new(), manual: false, small: false, sorts: vec![], groups: vec![], expanded: BTreeSet::new(),
             lines: ["host time", "type download upload", "chains dl close"].map(|s|s.split_whitespace().map(String::from).collect()).to_vec(), card_group: String::new(), sort: "host".into(), desc: false}
     }
@@ -51,13 +52,29 @@ impl Default for Options {
 
 impl Options {
 
+    pub fn migrate_labels(&mut self) {
+        if self.source_labels.is_some() {return}
+        let mut labels = Vec::new();
+        for (backend, lines) in &self.labels {
+            for (key, name) in lines.lines().filter_map(|line|line.split_once('=')) {
+                if !key.is_empty() {
+                    labels.push(crate::log_settings::Label {key:key.into(),label:name.into(),scope:Some(vec![backend.clone()])});
+                }
+            }
+        }
+        // Keep the old map untouched for rollback. An empty new list is authoritative.
+        self.source_labels = Some(labels);
+    }
+
     pub fn label(&self, ip: &str, backend: &str) -> String {
         if ip.is_empty() {return "Inner".into()}
         let bare = ip.split('%').next().unwrap_or(ip);
         let addr = bare.parse::<IpAddr>().ok();
-        let rules: Vec<_>=self.labels.get(backend).into_iter().flat_map(|s|s.lines()).filter_map(|s|s.split_once('=')).filter(|(k, _)|!k.is_empty()).collect();
+        let rules = self.source_labels.as_deref().unwrap_or_default();
         for priority in 0..4 {
-            for &(key, name) in &rules {
+            for rule in rules {
+                if rule.key.is_empty() || rule.label.is_empty() || rule.scope.as_ref().is_some_and(|ids|!ids.is_empty() && !ids.iter().any(|id|id==backend)) {continue}
+                let (key,name)=(rule.key.as_str(),rule.label.as_str());
                 if match priority {
                     0 => matches!(addr, Some(IpAddr::V6(_))) && bare.ends_with(key),
                     1 => bare == key,

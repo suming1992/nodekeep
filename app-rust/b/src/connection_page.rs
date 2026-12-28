@@ -1,3 +1,6 @@
+#[path = "connection_settings.rs"]
+mod preferences;
+use web_sys::HtmlDialogElement;
 use crate::controls::{self, Controls, Action, History};
 use web_sys::HtmlSelectElement;
 #[path = "connection_controls.rs"]
@@ -18,6 +21,7 @@ pub struct Filters {
 
 #[derive(Default)]
 struct State {
+    available: Vec<String>,
     active_count: usize,
     pressed: Option<i32>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
@@ -27,6 +31,7 @@ struct State {
 }
 
 pub struct Page {
+    backends: Vec<(String,String)>,
     root: Element, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>,
     controls: RefCell<Controls>, history: History,
     state: RefCell<State>, listeners: RefCell<Vec<Listener>>,
@@ -42,17 +47,19 @@ fn button(id: &str, name: &str, icon: &str) -> String {format!(r#"<button type="
 
 impl Page {
 
-    pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
+    pub fn mount(doc: &Document, backends: &[crate::settings::Backend], session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("connections").ok_or(JsValue::NULL)?;
-        let cfg = storage.as_ref().and_then(|s|s.get_item(KEY).ok().flatten()).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut cfg: Options = storage.as_ref().and_then(|s|s.get_item(KEY).ok().flatten()).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        cfg.migrate_labels();
+        let backends = backends.iter().map(|b|(b.id.clone(),b.label.clone().filter(|v|!v.is_empty()).unwrap_or_else(||b.id.clone()))).collect();
         let Filters {all, search, source} = session.borrow().connection_filters.clone();
-        let page = Rc::new(Self {root, session, lang, storage, controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let page = Rc::new(Self {backends, root, session, lang, storage, controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_attribute("data-control-host", "")?;
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
  <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
  <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
- <div id="cn-settings" hidden></div><div id="cn-notice" role="status"></div><div id="cn-message" role="status"></div>
+ <div id="cn-settings"></div><div id="cn-notice" role="status"></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
@@ -86,6 +93,7 @@ impl Page {
             if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None;}
         })?);
         page.mount_controls(doc)?;
+        page.mount_settings()?;
         Ok(page)
     }
 
@@ -93,28 +101,6 @@ impl Page {
 
     fn save(&self, s: &State) {
         if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = store.set_item(KEY, &json);}
-    }
-
-    fn panel(&self, op: &str) -> Result {
-        let panel = self.find("#cn-settings")?;
-        if panel.get_attribute("data-panel").as_deref() == Some(op) && !panel.has_attribute("hidden") {panel.set_attribute("hidden", "")?;
-            return Ok(())}
-        let s = self.state.borrow();
-        let c = &s.cfg;
-        let t = |a, b|self.lang.text(a, b);
-        let mut html = String::new();
-        {
-            html += &format!(r#"<label>{}<select data-field="mode">{}{}{}</select></label>"#, t("Layout", "布局"), option("auto", t("Auto", "自动"), c.mode == "auto"), option("table", t("Table", "表格"), c.mode == "table"), option("card", t("Card", "卡片"), c.mode == "card"));
-            for (id, name, v) in [("hidden", t("Search hidden columns", "搜索隐藏列"), c.hidden), ("full", t("Full chain", "完整代理链"), c.full), ("reverse", t("Reverse chain", "反转代理链"), c.reverse), ("closed", t("Closed only", "只看已关闭"), c.closed_only)]{
-                html += &format!(r#"<label><input data-field="{id}" type="checkbox"{}>{name}</label>"#, checked(v));
-            }
-            html += &format!(r#"<label>{}<input data-field="exclude" value="{}"></label><label>{}<textarea data-field="labels" placeholder="IP=label">{}</textarea></label>"#, t("Quick filter", "快速过滤"), escape(&c.exclude), t("Source labels · one per line", "来源标签 · 每行一项"), escape(c.labels.get(&s.backend).map(String::as_str).unwrap_or("")));
-            html += &self.layout_settings(&s);
-        }
-        panel.set_inner_html(&html);
-        panel.set_attribute("data-panel", op)?;
-        panel.remove_attribute("hidden")?;
-        Ok(())
     }
 
     // A pointerup precedes click. Keep the DOM and its request snapshot intact
@@ -158,7 +144,12 @@ impl Page {
 
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
+        if e.type_()=="click" && target.closest("[data-op=settings]")?.is_some() {
+            self.settings_dialog(false)?;
+        }
+        if target.closest("#cn-labels")?.is_some() && self.label_event(&target,&e)? {return Ok(())}
         if self.control_event(&target, &e)? {return Ok(())}
+        if !matches!(e.type_().as_str(),"click"|"pointerdown"|"contextmenu"|"change"|"input") {return Ok(())}
         let Ok(mut s) = self.state.try_borrow_mut() else {return Ok(())};
         if e.type_() == "pointerdown" {
             if let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
@@ -175,27 +166,42 @@ impl Page {
                 crate::connection_detail::copy(cell.get_attribute("title").unwrap_or_default(), self.find("#cn-notice")?, self.lang);}
             return Ok(())
         }
-        if e.type_() == "keydown" && e.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|k|k.key() == "Escape") {
-            self.find("#cn-settings")?.set_attribute("hidden", "")?;
-            return Ok(())
-        }
         if target.id() == "cn-search" {
             let value = target.unchecked_ref::<HtmlInputElement>().value();
             if e.type_() != "input" {return Ok(())}
             self.history.pending(true);
             self.controls.borrow_mut().dismiss();
             s.search = value;
-        } else if e.type_() == "change" {
+        } else if e.type_()=="change" || (e.type_()=="input" && target.id()=="cn-exclude") {
             let Some(key) = target.get_attribute("data-field")else {return Ok(())};
             let input = target.dyn_ref::<HtmlInputElement>();
             let on = input.is_some_and(|i|i.checked());
             let value = js_sys::Reflect::get(&target, &"value".into())?.as_string().unwrap_or_default();
             match key.as_str() {
-                "mode" => s.cfg.mode = value, "hidden" => s.cfg.hidden = on, "full" => s.cfg.full = on, "reverse" => s.cfg.reverse = on, "closed" => s.cfg.closed_only = value == "closed", "exclude" => s.cfg.exclude = value,
-                "labels" => {let id = s.backend.clone();
-                    s.cfg.labels.insert(id, value);},
+                "mode" => s.cfg.mode = value,
+                "full" => s.cfg.full = on,
+                "quick" => s.cfg.quick = on,
+                "reverse" => s.cfg.reverse = value == "reverse",
+                "small" => s.cfg.small = value == "small",
+                "manual" => s.cfg.manual = value == "manual",
+                "closed" => s.cfg.closed_only = value == "closed",
+                "exclude" => s.cfg.exclude = value,
                 "source" => s.source = (!value.is_empty()).then_some(value),
-                _ => self.change_layout(&mut s, &key, &value, on)
+                "sort" => {
+                    s.cfg.desc = numeric(&value) || value=="time";
+                    s.cfg.sort = value;
+                }
+                "cardGroup" if value!="geo" => {
+                    s.cfg.card_group = value;
+                    s.card_open.clear();
+                }
+                _ => return Ok(())
+            }
+            if key=="mode" {
+                let table = s.cfg.mode=="table" || (s.cfg.mode=="auto" && web_sys::window().unwrap().inner_width()?.as_f64().unwrap_or(1024.)>768.);
+                for k in ["manual","small"] {
+                    self.find(&format!("#cn-more [data-row={k}]"))?.toggle_attribute_with_force("hidden",!table)?;
+                }
             }
         } else if e.type_() == "click" {
             let Some(node) = target.closest("[data-op]")? else {return Ok(())};
@@ -209,23 +215,25 @@ impl Page {
                     self.history.pending(false);
                     self.controls.borrow_mut().dismiss();
                 },
-                "scope" => {
-                    s.cfg.hidden = !s.cfg.hidden;
-                    if let Some(el) = self.root.query_selector("[data-field=hidden]")? {
-                        el.unchecked_ref::<HtmlInputElement>().set_checked(s.cfg.hidden);
-                    }
-                },
+                "scope" => s.cfg.hidden = !s.cfg.hidden,
                 "toggle-groups" => {
                     if s.card_open.is_empty() {s.card_open = s.items.iter().filter_map(|v|if let Item::Group(key, _, _) = v {Some(key.clone())} else {None}).collect()} else {s.card_open.clear()}
                 },
                 "direction" => s.cfg.desc = !s.cfg.desc,
-                "active" => {s.all = false;
-                    self.find("#cn-settings")?.set_attribute("hidden", "")?},
+                "active" => s.all = false,
                 "all" => s.all = true,
                 "pause" => self.session.borrow_mut().data.connections.toggle(),
                 "quick" => s.cfg.quick = !s.cfg.quick,
-                "settings" => {drop(s);
-                    return self.panel(&op)},
+                "more" => {
+                    drop(s);
+                    self.dialog("cn-dialog")?.close();
+                    self.settings_dialog(true)?;
+                    self.dialog("cn-more")?.show_modal()?;
+                    return Ok(())
+                }
+                "add-field"|"remove-field"|"add-line"|"remove-line"|"preset" => {
+                    self.edit_fields(&mut s,&op,&node)?;
+                }
                 _ => {drop(s);
                     return self.action(&op, node, e)}
             }
@@ -269,7 +277,7 @@ impl Page {
         if s.backend != backend {
             s.card_open.clear();
             s.backend = backend.into();
-            self.find("#cn-settings")?.set_attribute("hidden", "")?;
+            for id in ["cn-dialog","cn-more","cn-labels"] {self.dialog(id)?.close()}
             self.find("#cn-detail")?.set_text_content(None);}
         s.card = card;
         s.revision = Some(rev);
@@ -351,62 +359,6 @@ impl Page {
         Ok(())
     }
 
-    fn layout_settings(&self, s: &State) -> String {
-        let t = |a, b|self.lang.text(a, b);
-        let c = &s.cfg;
-        let mut h = String::new();
-        if s.card {
-            let choices = KEYS.iter().filter(|k|groupable(k)).map(|k|option(k, title(k, self.lang), *k == c.card_group)).collect::<String>();
-            let lines = c.lines.iter().map(|line|line.iter().filter(|k|k.as_str() != "geo").cloned().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
-            return format!(r#"<label>{}<select data-field="cardGroup">{}{choices}<option value="geo" disabled>GeoIP</option></select></label><label><input type="checkbox" disabled>GeoIP</label><label>{}<textarea data-field="lines">{}</textarea></label><small>{}</small>"#, t("Group by", "分组"), option("", t("None", "不分组"), c.card_group.is_empty()), t("Fields by row", "每行字段"), escape(&lines), KEYS.into_iter().filter(|v|*v != "geo").collect::<Vec<_>>().join(" "));
-        }
-        for (key, v, label) in [("manual", c.manual, t("Manual width", "手动列宽")), ("small", c.small, t("Compact", "小号"))]{
-            h += &format!(r#"<label><input type="checkbox" data-field="{key}"{}>{label}</label>"#, checked(v));
-        }
-        h += &format!("<details><summary>{}</summary>", t("Columns · width · pin · group", "列顺序 · 宽度 · 固定 · 分组"));
-        for k in c.columns.iter().map(String::as_str).chain(KEYS.into_iter().filter(|k|!c.columns.iter().any(|x|x == k))) {
-            if !KEYS.contains(&k) {continue}
-            if k == "geo" {h += &format!(r#"<fieldset disabled><label><input disabled type="checkbox">{} · {}</label><label><input disabled type="checkbox">{}</label></fieldset>"#, title(k, self.lang), t("Unavailable", "暂不可用"), t("Group", "分组"));
-                continue}
-            let up = t("Move up", "上移");
-            let down = t("Move down", "下移");
-            let pin = c.pinned.get(k).map(String::as_str).unwrap_or("");
-            h += &format!(r#"<div class="cn-column"><label><input type="checkbox" data-field="show:{k}"{}>{}</label>
- <button data-op="up" data-key="{k}" title="{up}" aria-label="{up}">{}</button><button data-op="down" data-key="{k}" title="{down}" aria-label="{down}">{}</button>
- <input type="number" min="40" max="1400" data-field="width:{k}" value="{}">
- <select data-field="pin:{k}">{}{}{}</select>"#, checked(c.columns.iter().any(|v|v == k)), title(k, self.lang), icons::ARROW_UP, icons::ARROW_DOWN, width(c, k), option("", "–", pin == ""), option("left", t("Left", "左"), pin == "left"), option("right", t("Right", "右"), pin == "right"));
-            if groupable(k) {h += &format!(r#"<label><input type="checkbox" data-field="group:{k}"{}>{}</label>"#, checked(c.groups.iter().any(|v|v == k)), t("Group", "分组"))}
-            h += "</div>";
-        }
-        h += "</details>";
-        h
-    }
-
-    fn change_layout(&self, s: &mut State, key: &str, value: &str, on: bool) {
-        let c = &mut s.cfg;
-        let (field, k) = key.split_once(':').unwrap_or((key, ""));
-        match field {
-            "sort" => {
-                c.sort = value.into();
-                c.desc = numeric(value) || value == "time";
-            }, "cardGroup" => {c.card_group = value.into();
-                s.card_open.clear()},
-            "lines" => {let mut lines = value.lines().take(12).map(|line|line.split_whitespace().filter(|v|*v != "geo" && KEYS.contains(v)).map(String::from).collect::<Vec<_>>()).filter(|v|!v.is_empty()).collect::<Vec<_>>();
-                if !lines.is_empty() {
-                    for (i, line) in c.lines.iter().enumerate() {for (j, k) in line.iter().enumerate() {if k == "geo" {if i>=lines.len() {lines.resize(i+1, vec![])} let pos = j.min(lines[i].len());
-                                lines[i].insert(pos, k.clone());}}}
-                    c.lines = lines}},
-            "small" => c.small = on, "manual" => c.manual = on,
-            "show" => {if on && !c.columns.iter().any(|x|x == k) {c.columns.push(k.into())} else if !on && c.columns.len()>1 {c.columns.retain(|x|x != k)}},
-            "width" => if let Ok(n) = value.parse::<i32>() {c.widths.insert(k.into(), n.clamp(40, 1400));
-                c.manual = true},
-            "pin" => {c.pinned.insert(k.into(), value.into());},
-            "group" => {c.groups.retain(|x|x != k);
-                if on && groupable(k) {c.groups.push(k.into())}c.expanded.clear()},
-            _ => {}
-        }
-    }
-
     fn disconnect(self: &Rc<Self>, node: &Element, batch: bool) -> Result {
         let session = self.session.borrow();
         if !session.wanted || session.phase != crate::session::Phase::Online {return Ok(())}
@@ -483,25 +435,13 @@ impl Page {
                 return Ok(())
             },
             "labels" => {
-                self.find("#cn-detail dialog")?.unchecked_ref::<web_sys::HtmlDialogElement>().close();
                 drop(s);
-                self.find("#cn-settings")?.set_attribute("hidden", "")?;
-                self.panel("settings")?;
-                let area = self.find("[data-field=labels]")?.dyn_into::<web_sys::HtmlTextAreaElement>()?;
-                if !key.is_empty() && !area.value().lines().any(|line|line.split_once('=').is_some_and(|(ip, _)|ip == key)) {
-                    area.set_value(&format!("{}{}{}=", area.value(), if area.value().is_empty() {""} else {"\n"}, key));
-                }
-                area.focus()?;
+                self.open_labels(&key)?;
                 return Ok(())
-            },
+            }
             "group-column" => {if s.cfg.groups.contains(&key) {s.cfg.groups.retain(|v|v != &key)} else {s.cfg.groups.push(key)}s.cfg.expanded.clear();},
             "pin-column" => {if s.cfg.pinned.get(&key).is_some_and(|v|v == "left") {s.cfg.pinned.remove(&key);} else {s.cfg.pinned.insert(key, "left".into());}},
             "sort" if key != "close" => crate::sorting::toggle(&mut s.cfg.sorts, &key, e.unchecked_ref::<web_sys::MouseEvent>().shift_key(), numeric(&key)),
-            "up"|"down" => if let Some(i) = s.cfg.columns.iter().position(|v|v == &key) {
-                let j = if op == "up" {i.saturating_sub(1)} else {(i+1).min(s.cfg.columns.len()-1)};
-                s.cfg.columns.swap(i, j);
-                self.find("#cn-settings")?.set_attribute("hidden", "")?;
-            },
             "group" => {let open = if s.card {&mut s.card_open} else {&mut s.cfg.expanded};
                 if !open.remove(&key) {open.insert(key);}},
             _ => return Ok(())
@@ -510,7 +450,7 @@ impl Page {
         self.save(&s);
         drop(s);
         self.refresh()?;
-        if matches!(op, "up"|"down") {self.panel("settings")?}Ok(())
+        Ok(())
     }
 
     fn render(&self, s: &mut State) -> Result {

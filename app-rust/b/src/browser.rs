@@ -221,7 +221,7 @@ impl App {
             Some(crate::log_page::LogPage::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
         let connections = if route == Route::Connections {
-            Some(crate::connection_page::Page::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
+            Some(crate::connection_page::Page::mount(&self.document, &self.prefs.backends, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
         self.page = Some(Page { connections, logs, chart, _release: Box::new(move || drop(handle)) });
         self.refresh()
