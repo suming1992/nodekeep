@@ -33,3 +33,7 @@ mod view;
 mod wire;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod connections;
+#[cfg(target_arch = "wasm32")]
+mod connection_fields;
+#[cfg(target_arch = "wasm32")]
+mod connection_page;

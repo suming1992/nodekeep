@@ -31,6 +31,7 @@ impl Drop for Listener {
 }
 
 struct Page {
+    connections: Option<Rc<crate::connection_page::Page>>,
     logs: Option<Rc<crate::log_page::LogPage>>,
     chart: Option<Chart>,
     _release: Box<dyn FnOnce()>,
@@ -38,6 +39,7 @@ struct Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.connections.take();
         self.logs.take();
         self.chart.take();
         // The unmount handle captured by the closure is dropped after the chart.
@@ -218,7 +220,10 @@ impl App {
         let logs = if route == Route::Logs {
             Some(crate::log_page::LogPage::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
-        self.page = Some(Page { logs, chart, _release: Box::new(move || drop(handle)) });
+        let connections = if route == Route::Connections {
+            Some(crate::connection_page::Page::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
+        } else { None };
+        self.page = Some(Page { connections, logs, chart, _release: Box::new(move || drop(handle)) });
         self.refresh()
     }
 
@@ -261,7 +266,8 @@ impl App {
             return logs.refresh();
         }
         let rev = match route {
-            Route::Proxies => data.revisions[0], Route::Connections => data.revisions[2],
+            Route::Proxies => data.revisions[0],
+            Route::Connections => return self.page.as_ref().and_then(|p|p.connections.as_ref()).map_or(Ok(()), |p|p.refresh()),
             _ => return Ok(()),
         };
         if self.displayed == Some(rev) { return Ok(()); }
@@ -273,22 +279,6 @@ impl App {
                 for group in &data.groups {
                     let row = self.document.create_element("li")?;
                     row.set_text_content(Some(&format!("{} · {}", group.tag, group.selected)));
-                    list.append_child(&row)?;
-                }
-            }
-            Route::Connections => {
-                let list = element(&self.document, "connections")?;
-                list.set_text_content(None);
-                set_text(&self.document, "connection-count", &format!("{} · {}", lang.text("Active connections", "活动连接"), data.connections.published().active.len()));
-                for connection in data.connections.published().active.values().take(100) {
-                    let row = self.document.create_element("tr")?;
-                    row.set_attribute("data-id", &connection.id)?;
-                    let host = if connection.domain.is_empty() { &connection.destination } else { &connection.domain };
-                    for value in [host.to_owned(), connection.uplink_total.to_string(), connection.downlink_total.to_string()] {
-                        let cell = self.document.create_element("td")?;
-                        cell.set_text_content(Some(&value));
-                        row.append_child(&cell)?;
-                    }
                     list.append_child(&row)?;
                 }
             }

@@ -85,15 +85,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
             <canvas aria-label=lang.text("Upload and download over the latest samples", "最近的上传与下载流量")></canvas>
             <output id="traffic-reading"></output>
         }.into_any(),
-        Route::Connections => view! {
-            <p id="connection-count"></p>
-            <div class="scroll"><table>
-                <thead><tr><th scope="col">{lang.text("Destination", "目标")}</th>
-                    <th scope="col">{lang.text("Uploaded (B)", "已上传（B）")}</th>
-                    <th scope="col">{lang.text("Downloaded (B)", "已下载（B）")}</th></tr></thead>
-                <tbody id="connections"></tbody>
-            </table></div>
-        }.into_any(),
+        Route::Connections => view! { <section id="connections"></section> }.into_any(),
         Route::Logs => view! { <section id="logs"></section> }.into_any(),
         Route::Settings => {
             let theme = prefs.theme.value();
