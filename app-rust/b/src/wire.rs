@@ -181,3 +181,11 @@ pub struct Outbounds {
     #[prost(message, repeated, tag = "1")]
     pub items: Vec<GroupItem>,
 }
+
+#[derive(Message)]
+pub struct SelectOutbound {
+    #[prost(string, tag = "1")]
+    pub group: String,
+    #[prost(string, tag = "2")]
+    pub outbound: String,
+}

@@ -136,3 +136,12 @@ mod tests {
         assert_eq!(c.live.closed.len(),499);
     }
 }
+
+impl Snapshot {
+    pub fn matching_group(&self, group: &str) -> Vec<String> {
+        self.order.iter().filter(|id| !id.is_empty() && !group.is_empty()
+            && self.active.get(*id).is_some_and(|r| if r.chain_list.is_empty() {
+                r.outbound == group
+            } else { r.chain_list.iter().any(|v| v == group) })).cloned().collect()
+    }
+}

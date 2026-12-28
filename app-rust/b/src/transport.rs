@@ -130,15 +130,19 @@ async fn probe_inner(
 // slow or failed request cannot delay the remaining targets or turn into a retry.
 pub fn disconnect(window: &Window, backend: &settings::Backend, id: Option<&str>) -> Result<js_sys::Promise, JsValue> {
     use prost::Message;
-    let endpoint = settings::endpoint(&backend.endpoint).ok_or(JsValue::NULL)?;
-    let mut body = wire::EMPTY_REQUEST.to_vec();
-    let method = if let Some(id) = id {
+
+    if let Some(id) = id {
         if id.is_empty() { return Err(JsValue::NULL); }
         let payload = wire::CloseConnectionRequest { id: id.into() }.encode_to_vec();
-        body[1..5].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-        body.extend(payload);
-        "CloseConnection"
-    } else { "CloseAllConnections" };
+        unary(window, backend, "CloseConnection", &payload)
+    } else { unary(window, backend, "CloseAllConnections", &[]) }
+}
+
+pub(crate) fn unary(window: &Window, backend: &settings::Backend, method: &str, payload: &[u8]) -> Result<js_sys::Promise, JsValue> {
+    let endpoint = settings::endpoint(&backend.endpoint).ok_or(JsValue::NULL)?;
+    let mut body = wire::EMPTY_REQUEST.to_vec();
+    body[1..5].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    body.extend_from_slice(payload);
     let controller = AbortController::new()?;
     let init = RequestInit::new();
     init.set_method("POST");

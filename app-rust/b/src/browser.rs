@@ -676,3 +676,16 @@ pub fn start() -> Result<(), JsValue> {
     APP.with(|slot| slot.replace(Some(app)));
     Ok(())
 }
+
+// Explicitly opt-in test adapter for request replay before the page is mounted.
+#[cfg(feature="proxy-fixture")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub async fn proxy_fixture(op:String, group:String, name:String) -> Result<bool,JsValue> {
+    let handle=APP.with(|slot|slot.borrow().as_ref().unwrap().borrow().session.clone());
+    let generation=handle.borrow().generation;
+    match op.as_str() {
+        "pause"=>{handle.borrow_mut().data.connections.toggle();Ok(true)},
+        "select"=>crate::proxies::select(handle,generation,group,name).await.map_err(|_|"select".into()),
+        _=>Err("unknown".into())
+    }
+}
