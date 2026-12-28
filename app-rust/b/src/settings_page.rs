@@ -468,6 +468,7 @@ impl App{
                         if input.is_connected()&&input.value()==value{run(|a|a.store_setting(&id,value.trim().into()))}
                     });
                     self.window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(),800)?;
+                    return Ok(())
                 }
                 if kind=="change"{return self.store_setting(&id,value.trim().into())}
                 return Ok(())
