@@ -213,19 +213,26 @@ impl Page {
         // settings or folder mutation while the renderer is borrowing them.
         if self.painting.get() && matches!(kind.as_str(),"focusout"|"change"){return Ok(())}
         let key=e.dyn_ref::<web_sys::KeyboardEvent>().map(|k|k.key()).unwrap_or_default();
+        // A label forwards another click to its input without a new press.
+        // Only live targets and request actions need a matching press.
+        let guarded=matches!(kind.as_str(),"pointerdown"|"click"|"contextmenu")
+            && !el.has_attribute("data-filter")
+            && el.closest("[data-group],[data-tab],[data-folder],[data-p=path],[data-p=all]")?.is_some();
         if kind=="pointerdown"{
             let pointer=e.unchecked_ref::<web_sys::PointerEvent>();
-            if pointer.is_primary() && matches!(pointer.button(),0|2){
+            if guarded && pointer.is_primary() && matches!(pointer.button(),0|2){
                 self.held.replace(Some(ui::Press::start(&el,pointer,&self.session.borrow())?));
             }else{self.cancel_press();}
         }
         if matches!(kind.as_str(),"click"|"contextmenu"){
             let press=self.held.take();
-            let s=self.session.borrow();
-            if self.seen.get().is_some_and(|r|r.0!=s.generation) ||
-                !ui::Press::accepts(press.as_ref(),&el,&e,&s)?{
-                e.prevent_default();
-                return Ok(())
+            if guarded {
+                let s=self.session.borrow();
+                if self.seen.get().is_some_and(|r|r.0!=s.generation) ||
+                    !ui::Press::accepts(press.as_ref(),&el,&e,&s)?{
+                    e.prevent_default();
+                    return Ok(())
+                }
             }
         }
         if kind=="mouseover" && el.closest(".px-name,.px-meta,.px-pill")?.is_some(){

@@ -181,7 +181,7 @@ impl Press {
             || pointer.is_some_and(|p|!p.pointer_type().is_empty());
         let Some(origin)=press else{return Ok(!physical)};
         Ok((!origin.secondary || event.type_()=="contextmenu") && origin.generation==s.generation && origin.epoch==s.proxy_epoch
-            && pointer.is_none_or(|p|p.pointer_id()<=0 || p.pointer_id()==origin.id)
+            // Synthesized clicks may omit or remap the release pointer ID.
             && origin.target==Self::target(el)?)
     }
 }
