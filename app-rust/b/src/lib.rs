@@ -41,3 +41,9 @@ mod connection_page;
 mod connection_detail;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod proxies;
+#[cfg(target_arch="wasm32")]
+mod proxy_page;
+#[cfg(target_arch="wasm32")]
+mod color_icon;
+#[cfg(target_arch="wasm32")]
+mod ui;

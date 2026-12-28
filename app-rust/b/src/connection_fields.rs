@@ -87,7 +87,7 @@ impl Options {
     }
 }
 
-fn bytes(n: i64) -> String {
+pub fn bytes(n: i64) -> String {
     let mut value = n as f64;
     let mut unit = "B";
     for next in ["kB", "MB", "GB", "TB", "PB", "EB"] {if value.abs()<1000. {break} value/=1000.;

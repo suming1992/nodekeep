@@ -9,6 +9,8 @@ pub const EMPTY_REQUEST: [u8; 5] = [0; 5];
 pub struct Version {
     #[prost(string, tag = "1")]
     pub version: String,
+    #[prost(int32, tag = "2")]
+    pub api: i32,
 }
 
 #[derive(Message)]

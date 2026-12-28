@@ -16,6 +16,7 @@ use crate::traffic::Traffic;
 pub struct Data {
     pub connections: crate::connections::Connections,
     pub logs: Logs,
+    pub version:Option<wire::Version>,
     pub proxies: crate::proxies::State,
     pub samples: VecDeque<Traffic>,
     pub traffic_available: bool,
@@ -297,7 +298,8 @@ impl Session {
                 || !crate::envelope::take_probe(&mut state.probe, &controller) { return; }
             let now = crate::browser::monotonic_ms();
             match result {
-                Ok(()) => {
+                Ok(version) => {
+                    state.data.version=Some(version);
                     state.startup = Startup::new(now);
                     for kind in Stream::ALL {
                         if kind == Stream::Logs && state.log_retry.pending() { continue; }

@@ -31,6 +31,7 @@ impl Drop for Listener {
 }
 
 struct Page {
+    proxies: Option<Rc<crate::proxy_page::Page>>,
     connections: Option<Rc<crate::connection_page::Page>>,
     logs: Option<Rc<crate::log_page::LogPage>>,
     chart: Option<Chart>,
@@ -39,6 +40,7 @@ struct Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.proxies.take();
         self.connections.take();
         self.logs.take();
         self.chart.take();
@@ -220,10 +222,14 @@ impl App {
         let logs = if route == Route::Logs {
             Some(crate::log_page::LogPage::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
+        crate::color_icon::load();
+        let proxies = if route==Route::Proxies {
+            Some(crate::proxy_page::Page::mount(&self.document,self.session.clone(),self.prefs.language)?)
+        }else{None};
         let connections = if route == Route::Connections {
             Some(crate::connection_page::Page::mount(&self.document, &self.prefs.backends, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
-        self.page = Some(Page { connections, logs, chart, _release: Box::new(move || drop(handle)) });
+        self.page = Some(Page { proxies, connections, logs, chart, _release: Box::new(move || drop(handle)) });
         self.refresh()
     }
 
@@ -260,29 +266,11 @@ impl App {
         } else if !warning.has_attribute("hidden") {
             warning.set_attribute("hidden", "")?;
         }
-        let data = &session.data;
-        let Some(route) = self.route else { return Ok(()); };
-        if let Some(logs) = self.page.as_ref().and_then(|p| p.logs.as_ref()) {
-            return logs.refresh();
-        }
-        let rev = match route {
-            Route::Proxies => data.revisions[0],
-            Route::Connections => return self.page.as_ref().and_then(|p|p.connections.as_ref()).map_or(Ok(()), |p|p.refresh()),
-            _ => return Ok(()),
-        };
-        if self.displayed == Some(rev) { return Ok(()); }
-        self.displayed = Some(rev);
-        match route {
-            Route::Proxies => {
-                let list = element(&self.document, "groups")?;
-                list.set_text_content(None);
-                for group in &data.proxies.visible.groups {
-                    let row = self.document.create_element("li")?;
-                    row.set_text_content(Some(&format!("{} · {}", group.tag, group.selected)));
-                    list.append_child(&row)?;
-                }
-            }
-            _ => {}
+        drop(session);
+        if let Some(page)=&self.page {
+            if let Some(logs)=&page.logs {return logs.refresh()}
+            if let Some(p)=&page.proxies {return p.refresh(false)}
+            if let Some(c)=&page.connections {return c.refresh()}
         }
         Ok(())
     }
@@ -577,6 +565,11 @@ pub fn start() -> Result<(), JsValue> {
     let doc = window.document().ok_or("Missing document")?;
     let host = element(&doc, "app")?.dyn_into::<HtmlElement>()?;
     leptos::mount::mount_to(host.clone(), view::shell).forget();
+    let messages=doc.create_element("div")?;
+    messages.set_id("ui-messages");
+    messages.set_attribute("popover","manual")?;
+    messages.set_attribute("role","status")?;
+    host.append_child(&messages)?;
     element(&doc, "backend-toggle")?.set_attribute("popovertarget", "backend-menu")?;
     element(&doc, "backend-menu")?.set_attribute("popover", "auto")?;
     let root = element(&doc, "page")?.dyn_into::<HtmlElement>()?;
@@ -673,6 +666,20 @@ pub fn start() -> Result<(), JsValue> {
         app.navigate(true)?;
     }
     host.set_attribute("data-running", "")?;
+    for name in ["click","animationend"] {
+        app.borrow_mut().listeners.push(Listener::new(&messages,name,move |e|{
+            if let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok())
+                && (name=="animationend" && e.unchecked_ref::<web_sys::AnimationEvent>().animation_name()=="ui-countdown"
+                    || name=="click" && el.closest("button").ok().flatten().is_some())
+                && let Ok(Some(item))=el.closest("[data-key]"){item.remove();}
+        })?);
+    }
+    let failed=Closure::<dyn FnMut(Event)>::new(move |e:Event|{
+        if let Some(el)=e.target().and_then(|v|v.dyn_into::<web_sys::HtmlImageElement>().ok())
+            && el.class_name()=="ui-color-icon" {let _=el.set_attribute("data-broken","");}
+    });
+    doc.add_event_listener_with_callback_and_bool("error",failed.as_ref().unchecked_ref(),true)?;
+    failed.forget();
     APP.with(|slot| slot.replace(Some(app)));
     Ok(())
 }

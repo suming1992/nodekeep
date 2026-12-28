@@ -55,7 +55,7 @@ fn feed(reader: &mut Reader, bytes: &Uint8Array, deliver: impl FnMut(bool, &[u8]
     }, deliver)
 }
 
-pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: AbortController) -> Result<(), String> {
+pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: AbortController) -> Result<wire::Version, String> {
     let canceller = controller.clone();
     let abort = Closure::once(move || canceller.abort());
     let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -71,7 +71,7 @@ async fn probe_inner(
     endpoint: &str,
     password: &str,
     controller: &AbortController,
-) -> Result<(), String> {
+) -> Result<wire::Version, String> {
     let endpoint = settings::endpoint(endpoint).ok_or("Invalid backend URL")?;
     let url = format!("{endpoint}{}/GetVersion", wire::SERVICE);
     let body = Uint8Array::from(&wire::EMPTY_REQUEST[..]);
@@ -101,7 +101,7 @@ async fn probe_inner(
     let input: web_sys::ReadableStreamDefaultReader = response.body().ok_or("Missing response")?.get_reader().unchecked_into();
     let mut reader = Reader::default();
     let mut status = header_status;
-    let mut valid = false;
+    let mut version = None;
     let failed = "GetVersion response read failed";
     loop {
         let item = JsFuture::from(input.read()).await.map_err(|_| failed)?;
@@ -111,7 +111,7 @@ async fn probe_inner(
             if metadata {
                 status = wire::status(payload).or(status);
             } else {
-                valid = !wire::Version::decode(payload).map_err(|_| Failure::Invalid)?.version.trim().is_empty();
+                version = Some(wire::Version::decode(payload).map_err(|_| Failure::Invalid)?);
             }
             Ok(true)
         }).is_err() {
@@ -119,8 +119,8 @@ async fn probe_inner(
             return Err(failed.into());
         }
     }
-    match (status, valid, reader.partial()) {
-        (Some(0), true, false) => Ok(()),
+    match (status, version, reader.partial()) {
+        (Some(0), Some(v), false) if !v.version.trim().is_empty() => Ok(v),
         (Some(code), _, _) if code != 0 => Err(format!("GetVersion gRPC status {code}")),
         _ => Err("invalid GetVersion response".into()),
     }

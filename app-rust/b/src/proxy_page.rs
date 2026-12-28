@@ -1,0 +1,213 @@
+use std::{cell::{Cell,RefCell},collections::HashMap,rc::Rc};
+use crate::{browser::Listener,connection_fields::{escape as esc,bytes},controls::{self,Controls,Action},session::{Phase,Session},settings::Language,proxies::{self,Snapshot,Test,setting},wire::Group,icons,ui,color_icon::icon,logs::words};
+use web_sys::{Document,Element,Event,HtmlInputElement,HtmlSelectElement,HtmlDialogElement,HtmlElement};
+use wasm_bindgen::{JsCast,JsValue};
+use wasm_bindgen_futures::spawn_local;
+type Result<T=()>=std::result::Result<T,JsValue>;
+type Map<T>=HashMap<String,T>;
+thread_local!{static SEARCH:RefCell<String>=RefCell::default();}
+fn read(k:&str,d:&str)->String{setting(k).unwrap_or_else(||d.into())}
+fn flag(k:&str,d:bool)->bool{setting(k).map_or(d,|s|s=="true")}
+fn save(k:&str,v:&str){
+    if let Ok(Some(storage))=web_sys::window().unwrap().local_storage(){let _=storage.set_item(&format!("nodekeep-rust-b/proxies-v1/{k}"),v);}
+}
+fn store<T:serde::Serialize>(k:&str,v:&T){if let Ok(s)=serde_json::to_string(v){save(k,&s)}}
+fn saved<T:serde::de::DeserializeOwned+Default>(k:&str)->T{
+    setting(k).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+fn number(k:&str,d:u32)->u32{setting(k).and_then(|v|v.parse().ok()).unwrap_or(d)}
+fn input(el:&Element)->&HtmlInputElement{el.unchecked_ref()}
+fn attr(el:&Element,k:&str)->String{el.get_attribute(k).unwrap_or_default()}
+fn btn(op:&str,label:&str,svg:&str)->String{format!(r#"<button data-p="{op}" aria-label="{label}">{svg}</button>"#)}
+fn small()->bool{web_sys::window().unwrap().inner_width().unwrap().as_f64().unwrap_or(1024.)<=768.}
+fn open(id:&str,title:&str,body:&str)->String{
+    format!(r#"<dialog class="ui-dialog" id="{id}" aria-labelledby="{id}-title"><div class="dialog-head"><strong id="{id}-title">{title}</strong><button data-close-dialog aria-label="Close / 关闭">{}</button></div><div class="dialog-body">{body}</div></dialog>"#,icons::X_MARK)
+}
+struct Options {
+    expanded:Map<bool>,hidden:Map<bool>,filters:Map<String>,two:bool,manage:bool,compact:bool,
+    global:bool,hide:bool,final_node:bool,truncate:bool,sort:String,preview:String,min:u32,
+    low:i32,medium:i32,size:u32,gap:u32,
+}
+impl Options {
+    fn load()->Self{
+        let compact=read("proxy-card-size","large")=="small";
+        Self{expanded:saved("cache/collapse-group-map"),hidden:saved("hidden-group-map"),filters:saved("cache/proxy-group-filter-map"),
+            two:flag("two-columns",true),manage:flag("manage-hidden-group-mode",false),compact,
+            global:read("proxy-search-mode","group")=="global",hide:flag("hide-unavailable-proxies",false),
+            final_node:flag("show-selected-for-now-node",false),truncate:flag("truncate-proxy-name",true),
+            sort:read("proxy-sort-type","defaultsort"),preview:read("proxy-preview-type","auto"),
+            min:number("min-proxy-card-width",if compact{130}else{145}).clamp(80,1000),
+            low:number("low-latency",400) as i32,medium:number("medium-latency",800) as i32,
+            size:number("proxy-group-icon-size",24),gap:number("proxy-group-icon-margin",6)}
+    }
+    fn tone(&self,d:i32)->usize{if d<=0{3}else if d<self.low{0}else if d<self.medium{1}else{2}}
+    fn nodes<'a>(&self,g:&'a Group,map:&Snapshot,query:&str)->Vec<&'a str>{
+        let mut tests=words(self.filters.get(&g.tag).map(String::as_str).unwrap_or(""),"i");
+        if self.global{tests.extend(words(query,"i"));}
+        let group=|n:&str|map.group(n).is_some() || map.items.get(n).is_some_and(|i|matches!(i.kind.to_ascii_lowercase().as_str(),"direct"|"reject"|"rejectdrop"|"block"|"compatible"|"pass"|"passrule"|"rematch"|"dns"|"relay"|"selector"|"fallback"|"urltest"|"loadbalance"));
+        let mut nodes:Vec<_>=g.items.iter().map(|i|i.tag.as_str()).filter(|n|(!self.hide || group(n)||map.delay(n)>0)&&tests.iter().all(|r|r.test(n))).collect();
+        if self.sort!="defaultsort" {
+            let latency=|n:&str|match map.delay(n){0=>i32::MAX,d=>d};
+            nodes.sort_by(|a,b|{
+                if group(a)||group(b){return group(b).cmp(&group(a))}
+                let order=if self.sort.starts_with("latency"){latency(a).cmp(&latency(b))}
+                    else{js_sys::JsString::from(*a).locale_compare(b,&js_sys::Array::new(),&js_sys::Object::new()).cmp(&0)};
+                if self.sort.ends_with("desc"){order.reverse()}else{order}
+            });
+        }
+        nodes
+    }
+}
+pub struct Page{
+    root:Element,session:Rc<RefCell<Session>>,lang:Language,controls:RefCell<Controls>,cfg:RefCell<Options>,
+    listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<bool>,
+    query:RefCell<String>,shown:RefCell<Vec<String>>,chain:RefCell<(String,String)>,mobile:RefCell<String>,
+    panel:bool,scroll:RefCell<Map<i32>>,restore:Cell<bool>,
+}
+impl Page {
+    fn find(&self,selector:&str)->Result<Element>{self.root.query_selector(selector)?.ok_or_else(||selector.into())}
+    pub fn mount(doc:&Document,session:Rc<RefCell<Session>>,lang:Language)->Result<Rc<Self>>{
+        let root=doc.get_element_by_id("proxies").ok_or("no proxy root")?;
+        let t=|a,b|lang.text(a,b);
+        root.set_inner_html(&format!(r#"<aside id="px-side"></aside><div id="px-main"><div id="px-scroll"><div id="px-top"><div id="px-back"></div><div id="px-tools"><div id="px-search"><button data-p="mode" aria-label="{}"></button><input class="ui-input" id="px-q"><button data-p="clear" aria-label="{}">{}</button></div><button data-open-dialog="px-settings" aria-label="{}">{}</button><button data-p="toggle"></button><button data-p="all" aria-label="{}">{}</button></div></div><div id="px-folders"></div><div id="px-list"></div></div></div><dialog id="px-mobile" aria-modal="true" role="dialog"></dialog>{}<div id="px-dialogs"></div>"#,
+            t("Search mode","搜索方式"),t("Clear","清空"),icons::X_MARK,t("Proxy settings","代理设置"),icons::WRENCH_SCREWDRIVER,t("Test all","全部测速"),icons::BOLT,open("px-chain","","<div class=px-path-panel></div>")));
+        let page=Self::attach(root,session,lang,false)?;
+        input(&page.find("#px-q")?).set_value(&page.query.borrow());
+        page.settings()?;
+        Ok(page)
+    }
+    pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
+        let page=Rc::new(Self{root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
+        for event in ["click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
+            let weak=Rc::downgrade(&page);
+            page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
+        }
+        for event in ["pointerup","pointercancel","blur","resize","keydown"]{
+            let weak=Rc::downgrade(&page);
+            page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(),event,move|e|if let Some(p)=weak.upgrade(){
+                if event=="keydown"{
+                    let k=e.unchecked_ref::<web_sys::KeyboardEvent>();
+                    if !panel && k.key().eq_ignore_ascii_case("h") && !k.ctrl_key() && !k.meta_key() && !k.alt_key() && p.find("input:focus,dialog[open]").is_err(){
+                        save("manage-hidden-group-mode",if p.cfg.borrow().manage{"false"}else{"true"});
+                        p.cfg.replace(Options::load());let _=p.settings();let _=p.refresh(true);
+                    }
+                }else{p.held.set(false);if event=="resize"{let _=p.refresh(true);}}
+            })?);
+        }
+        if !panel{
+            let weak=Rc::downgrade(&page);
+            page.listeners.borrow_mut().push(Listener::new(&page.find("#px-scroll")?,"scroll",move|_|if let Some(p)=weak.upgrade(){let _=p.refresh(false);})?);
+        }
+        Ok(page)
+    }
+    pub fn path(&self,start:String){self.chain.replace((start.clone(),start));self.seen.set(None);}
+    fn event(self:&Rc<Self>,e:Event)->Result{
+        let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()) else{return Ok(())};
+        let kind=e.type_();
+        let key=e.dyn_ref::<web_sys::KeyboardEvent>().map(|k|k.key()).unwrap_or_default();
+        if kind=="pointerdown"{self.held.set(true);}
+        if kind=="click" && Controls::activate_trigger(&el)?{return Ok(())}
+        let target=el.closest("button[data-select],[data-tip]")?.unwrap_or_else(||el.clone());
+        let action={let Ok(mut c)=self.controls.try_borrow_mut() else{return Ok(())};c.event(&target,&e)?};
+        match action {
+            Action::Handled=>return Ok(()),
+            Action::Select(id,v)=>{self.option(&id,&v)?;return Ok(())},
+            _=>{}
+        }
+        if target.has_attribute("data-select") && (kind=="click"||kind=="keydown"&&matches!(key.as_str(),"ArrowUp"|"ArrowDown"|"Enter"|" ")) {
+            e.prevent_default();
+            let mut c=self.controls.borrow_mut();
+            if c.opened(&target.id()){c.dismiss()}else{c.open(&target,None,"")?}
+            return Ok(())
+        }
+        if self.settings_event(&el,&kind)?{return Ok(())}
+        let card=el.closest("[data-group]")?;
+        let group=card.as_ref().map(|c|attr(c,"data-group")).unwrap_or_default();
+        let node=el.closest("[data-node]")?.map(|n|attr(&n,"data-node"));
+        if kind=="input" && el.id()=="px-q"{self.query.replace(input(&el).value());}
+        else if el.has_attribute("data-filter") {
+            if kind=="input"||key=="Escape"||kind=="focusout"&&input(&el).value().trim().is_empty(){
+                if key=="Escape"{input(&el).set_value("");e.prevent_default();}
+                self.filter(&group,&input(&el).value(),kind=="input");
+            }else{return Ok(())}
+        }else if kind=="contextmenu" && card.is_some(){
+            e.prevent_default();
+            self.test(if let Some(n)=node{Test::Node(group,n)}else{Test::Group(group)});
+            return Ok(())
+        }else if kind=="click" || kind=="keydown"&&key=="Enter"&&el.has_attribute("data-node"){
+            let Some(button)=el.closest("[data-p]")? else{return Ok(())};
+            let op=attr(&button,"data-p");
+            match op.as_str(){
+                "mode"=>save("proxy-search-mode",if self.cfg.borrow().global{"group"}else{"global"}),
+                "clear"=>{self.query.replace(String::new());input(&self.find("#px-q")?).set_value("");}
+                "toggle"=>{let mut cfg=self.cfg.borrow_mut();let list=self.shown.borrow();
+                    let expand=!list.iter().any(|n|cfg.expanded.get(n)==Some(&true));
+                    cfg.expanded=list.iter().map(|n|(n.clone(),expand)).collect();store("cache/collapse-group-map",&cfg.expanded);}
+                "all"=>self.test(Test::All),
+                "test"=>self.test(Test::Group(group)),
+                "single"=>if let Some(n)=node{self.test(Test::Node(group,n))},
+                "choose"=>if let Some(n)=node{self.select(group,n)},
+                "filter"=>{self.filter(&group,"",true);self.refresh(true)?;
+                    if let Some(field)=card.and_then(|c|c.query_selector("[data-filter]").ok().flatten()){input(&field).focus()?}
+                    return Ok(())}
+                "reset"=>self.filter(&group,"",false),
+                "hide"=>{let mut c=self.cfg.borrow_mut();let h=c.hidden.entry(group).or_default();*h=!*h;store("hidden-group-map",&c.hidden);}
+                "fold"=>{let mut c=self.cfg.borrow_mut();let val=c.expanded.entry(group.clone()).or_default();*val=!*val;store("cache/collapse-group-map",&c.expanded);
+                    self.scroll.borrow_mut().remove(&group);}
+                "mobile"=>{if let Some(c)=card{self.reveal(&group,&c)?;}}
+                "path"=>{self.chain.borrow_mut().1=attr(&button,"data-link");}
+                "chain"=>{
+                    let next=attr(&button,"data-link");
+                    if self.panel||button.closest("#px-chain")?.is_some(){self.chain.borrow_mut().1=next;}
+                    else{self.find("#px-chain-title")?.set_text_content(Some(&group));self.chain.replace((group,next));self.find("#px-chain")?.unchecked_ref::<HtmlDialogElement>().show_modal()?;}
+                }
+                _=>return Ok(())
+            }
+            if op=="mode"{self.cfg.replace(Options::load());}
+        }else{return Ok(())}
+        if !self.panel{SEARCH.with(|q|q.replace(self.query.borrow().clone()));}
+        self.refresh(true)
+    }
+    fn filter(&self,group:&str,v:&str,open:bool){
+        let mut c=self.cfg.borrow_mut();
+        if open{c.filters.insert(group.into(),v.into());}else{c.filters.remove(group);}
+        store("cache/proxy-group-filter-map",&c.filters);
+    }
+    fn select(self:&Rc<Self>,group:String,name:String){
+        let generation=self.session.borrow().generation;
+        let h=self.session.clone();let lang=self.lang;
+        let weak=Rc::downgrade(self);
+        spawn_local(async move{
+            let result=proxies::select(h.clone(),generation,group.clone(),name.clone()).await;
+            if h.borrow().generation!=generation{return}
+            if result.is_err(){ui::notice("selection",&format!("{} {group} → {name}\nSelectOutbound: {}",lang.text("Selection failed:","切换失败："),lang.text("Selection not confirmed","后端未确认切换")),"failure");}
+            if let Some(p)=weak.upgrade(){let _=p.refresh(true);}
+        });
+    }
+    fn test(self:&Rc<Self>,key:Test){
+        let generation=self.session.borrow().generation;
+        let h=self.session.clone();let l=self.lang;
+        let weak=Rc::downgrade(self);
+        spawn_local(async move{
+            let name=match &key{Test::All=>l.text("All","全部"),Test::Group(n)|Test::Node(_,n)=>n};
+            let id=format!("{key:?}");
+            let result=proxies::measure(h.clone(),generation,key.clone()).await;
+            if h.borrow().generation!=generation{return}
+            match result{
+                Err(())=>ui::notice(&id,&format!("{name}\n{}",l.text("Test failed","测试失败")),"failure"),
+                Ok(Some(p)) if !matches!(key,Test::Node(..))=>{
+                    let (ok,bad)=(p.total-p.failed,p.failed);
+                    let msg=if l==Language::Chinese{format!("{name}\n测试完成: {ok} 成功，{bad} 超时")}else{format!("{name}\nTest complete: {ok} succeeded, {bad} failed")};
+                    ui::notice(&id,&msg,if bad==0{"ok"}else{"warn"});
+                }
+                _=>{}
+            }
+            if let Some(p)=weak.upgrade(){let _=p.refresh(true);}
+        });
+    }
+}
+
+#[path="proxy_settings.rs"]
+mod settings;
+#[path="proxy_render.rs"]
+mod render;

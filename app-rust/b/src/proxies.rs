@@ -82,6 +82,9 @@ impl State {
 pub fn setting(key: &str) -> Option<String> {
     let storage = web_sys::window()?.local_storage().ok()??;
     let get = |name:&str| storage.get_item(name).ok().flatten();
+    if key.starts_with("cache/"){
+        return get(&format!("nodekeep-rust-b/proxies-v1/{key}")).or_else(||get(&format!("nodekeep-beta/{key}")));
+    }
     get(&format!("nodekeep-rust-b/proxies-v1/{key}"))
         .or_else(|| get(&format!("nodekeep-beta/config/{key}")))
         .or_else(|| if get("nodekeep-beta/reset").is_none() { get(&format!("config/{key}")) } else { None })

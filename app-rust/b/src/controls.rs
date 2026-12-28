@@ -396,10 +396,19 @@ impl Controls {
             self.tip = None;
         }
         if (kind == "mouseover" || kind == "focusin" && target.matches(":focus-visible")?)
-            && target.has_attribute("data-tip") && self.tip.as_ref().is_none_or(|t| t.anchor.id()!=target.id()) {
+            && target.has_attribute("data-tip") && self.tip.as_ref().is_none_or(|t| !t.anchor.is_same_node(Some(target))) {
             self.tip = None;
             let tip = Floating::new(target,true)?;
             tip.panel.set_text_content(target.get_attribute("data-tip").as_deref());
+            if let Some(value)=target.get_attribute("data-tip-value"){
+                let mark=target.owner_document().unwrap().create_element("span")?;
+                mark.set_class_name(&target.get_attribute("data-tone").unwrap_or_default());
+                mark.set_text_content(Some(&value));
+                tip.panel.append_child(&mark)?;
+            }
+            if let Some(delay)=target.get_attribute("data-delay"){
+                tip.panel.style().set_property("animation",&format!("ui-delay {delay}ms step-end"))?;
+            }
             tip.panel.show_popover()?;
             tip.place()?;
             self.tip = Some(tip);
@@ -561,8 +570,8 @@ impl SortDrag {
         if e.button()!=0 || !e.is_primary() || target.closest("[data-no-drag]")?.is_some() {return Ok(None)}
         let Some(item)=target.closest("[data-sort-item]:not(:disabled)")? else {return Ok(None)};
         if item.query_selector("[data-sort-handle]")?.is_some() && target.closest("[data-sort-handle]")?.is_none() {return Ok(None)}
-        let Some(dialog)=item.closest("dialog")? else {return Ok(None)};
-        let Some(body)=item.closest(".dialog-body")? else {return Ok(None)};
+        let Some(dialog)=item.closest("dialog,[data-sort-host]")? else {return Ok(None)};
+        let Some(body)=item.closest(".dialog-body,[data-sort-scroll]")? else {return Ok(None)};
         Ok(Some(Self{item,dialog,body,pointer:e.pointer_id(),origin:(e.client_x(),e.client_y()),
             ghost:None,preview:None,step:Default::default(),timer:None}))
     }
@@ -610,7 +619,7 @@ impl SortDrag {
         let from_list=source.get_attribute("data-sort-list").unwrap_or_default();
         let to_list=dest.get_attribute("data-sort-list").unwrap_or_default();
         let from=self.item.get_attribute("data-sort-item").and_then(|v|v.parse().ok()).ok_or("missing index")?;
-        let vertical=to_list=="labels" || dest.closest(".cn-columns")?.is_some();
+        let vertical=dest.get_attribute("data-sort-axis").as_deref()==Some("y") || to_list=="labels" || dest.closest(".cn-columns")?.is_some();
         let items=dest.query_selector_all("[data-sort-item]")?;
         let mut to=0;
         for i in 0..items.length() {

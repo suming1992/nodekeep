@@ -78,7 +78,7 @@ pub fn shell() -> impl IntoView {
 pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -> impl IntoView + use<> {
     let lang = prefs.language;
     let body = match route {
-        Route::Proxies => view! { <ul id="groups"></ul> }.into_any(),
+        Route::Proxies => view! { <div id="proxies" data-control-host=""></div> }.into_any(),
         Route::Overview => view! {
             <div class="chart-legend"><span>{lang.text("Upload", "上传")}</span>
                 <span>{lang.text("Download", "下载")}</span></div>
