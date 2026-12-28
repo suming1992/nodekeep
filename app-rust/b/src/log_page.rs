@@ -148,7 +148,7 @@ impl LogPage {
                     <label>{rule}<input type="text" id="log-rule" class="ui-input"></label>
                     <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" data-tip-right aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled" class="ui-switch"></div>
                 </div>
-            </dialog><div id="log-notice" role="status"></div>"#,
+            </dialog><div id="log-notice" class="ui-notice" role="status"></div>"#,
             stack=icons::CIRCLE_STACK,up=icons::ARROW_UP_CIRCLE,down=icons::ARROW_DOWN_CIRCLE,
             question=icons::QUESTION_MARK_CIRCLE,cross=icons::X_MARK,settings_icon=icons::WRENCH_SCREWDRIVER,download_icon=icons::ARROW_DOWN_TRAY,
             level=t("Log level","日志等级"),kind=t("Log type","日志类型"),search=t("Search | Regex","搜索 | Regex"),
@@ -454,36 +454,7 @@ impl LogPage {
     }
 
     fn copy(&self, value: String) {
-        let doc = self.doc.clone();
-        let notice: HtmlElement = self.get("log-notice").unchecked_into();
-        let lang = self.lang;
-        wasm_bindgen_futures::spawn_local(async move {
-            let Some(window) = doc.default_view() else { return; };
-            let clipboard = window.navigator().clipboard();
-            if clipboard.is_undefined() || wasm_bindgen_futures::JsFuture::from(clipboard.write_text(&value)).await.is_err() {
-                let Ok(el) = doc.create_element("textarea") else { return; };
-                let area: web_sys::HtmlTextAreaElement = el.unchecked_into();
-                area.set_value(&value);
-                if let Some(body) = doc.body() { let _ = body.append_child(&area); }
-                area.select();
-                let ok = Reflect::get(&doc,&"execCommand".into()).ok()
-                    .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
-                    .and_then(|f| f.call1(&doc,&"copy".into()).ok()).is_some();
-                area.remove();
-                if !ok { return; }
-            }
-            notice.set_text_content(Some(lang.text("Copied successfully","复制成功")));
-            let Ok(close) = doc.create_element("button") else { return; };
-            close.set_id("log-dismiss");
-            // beta.14 helper/notification.ts uses a 14 px, 1.75 stroke close glyph.
-            close.set_inner_html(r#"<svg width="14" height="14" style="pointer-events:none;vertical-align:middle" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>"#);
-            let _ = close.set_attribute("aria-label",lang.text("Close","关闭"));
-            let _ = notice.append_child(&close);
-            let clear = Closure::once_into_js(move || {
-                if notice.contains(Some(&close)) { notice.set_text_content(None); }
-            });
-            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(),2000);
-        });
+        controls::copy(value,self.get("log-notice"),self.lang);
     }
 
     // A storage event is not navigation. Preserve local search, focus,

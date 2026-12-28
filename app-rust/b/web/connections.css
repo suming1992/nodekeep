@@ -99,20 +99,6 @@
  #connections[data-layout=card] #cn-source-trigger{grid-row:3;grid-column:1;width:100%}
  #connections[data-layout=card] #cn-search-box{grid-row:3;grid-column:2;width:100%}
 }
-#cn-detail dialog{width:min(92vw,650px);max-height:85dvh;padding:16px;border:1px solid var(--edge);border-radius:20px;background:var(--panel);color:var(--text);box-shadow:0 16px 48px #0002}
-#cn-detail dialog::backdrop{background:#0004}
-#cn-detail header{display:flex;gap:6px;position:sticky;top:-16px;padding:8px 0;background:var(--panel)}
-#cn-detail [data-op=dismiss]{margin-left:auto}
-#cn-detail dl,#cn-geo{background:color-mix(in srgb,var(--background) 40%,transparent);padding:12px;border:1px solid var(--edge);border-radius:10px}
-#cn-detail dl{display:grid;grid-template-columns:minmax(80px,30%) minmax(0,1fr);gap:8px}
-#cn-detail dt{color:light-dark(#717173,#9a9a9c)}
-#cn-detail dd{margin:0;overflow-wrap:anywhere}
-#cn-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
-.cn-chain{overflow:auto;white-space:nowrap}
-.cn-chain small{background:var(--background);border-radius:10px;padding:1px 5px}
-.cn-chain .fast{color:light-dark(#2a7d57,#55a57d)}
-.cn-chain .medium{color:light-dark(#ac5900,#ffc504)}
-.cn-chain .slow{color:light-dark(#ca384a,#f4606c)}
 #connections .cn-tabs{justify-self:start}
 #connections .cn-tabs button{border-radius:8px}
 #cn-list th{position:relative}
@@ -141,7 +127,6 @@
 #connections .cn-line i svg{width:14px;height:14px}
 #connections .cn-line :is([data-col=dl],[data-col=ul]) i svg{width:12px;height:12px;stroke-width:2}
 .cn-separator{display:inline-block;font-size:0;line-height:0;vertical-align:middle}
-#connections #cn-detail .cn-separator svg{width:12px;height:12px;opacity:.35}
 #connections #cn-order{flex:1 1 184px;max-width:344px}
 #connections #cn-sort-trigger{flex:1;width:auto;border-radius:10px 0 0 10px}
 #connections #cn-direction{width:40px;height:32px;display:grid;place-items:center;border-radius:0 10px 10px 0;margin-left:-1px}
@@ -156,7 +141,6 @@
  #connections[data-layout=card] #cn-search-box{grid-column:1/-1;margin-left:min(159px,calc(42cqw - 1px));width:auto;justify-self:stretch}
  #connections[data-layout=card] #cn-search{border-radius:0 10px 10px 0}
 }
-#cn-notice:not(:empty){position:fixed;z-index:20;bottom:calc(16px + var(--dock));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;background:var(--panel);box-shadow:0 6px 22px #0002;border-left:4px solid light-dark(#34c759,#30d158);border-radius:12px;padding:10px 14px}
 #cn-notice [data-op=dismiss-copy]{background:transparent;border:none;padding:4px;width:24px;height:24px}
 #connections .ui-dialog .dialog-head{font-size:16px;min-height:41px}
 #connections .ui-dialog [data-close-dialog]{padding:0;background:transparent;color:inherit;border:none;width:24px;height:24px;display:grid;place-items:center}
@@ -198,3 +182,22 @@
 #cn-labels details label{display:flex;align-items:center}
 @media(max-width:767px){#connections #cn-exclude{width:128px}}
 @media(min-width:768px){#cn-settings .ui-dialog{max-height:90dvh}}
+
+#cn-detail .ui-dialog{width:min(640px,100%);max-height:85dvh}
+#cn-detail .dialog-head{gap:8px;font-size:16px}
+#cn-detail .dialog-head strong{margin-right:auto}
+#cn-detail [data-op=labels]{display:flex;align-items:center;gap:4px;font-size:12px;padding:0 6px;height:24px;background:transparent;border:0}
+.cn-details{height:70dvh;display:flex;flex-direction:column;min-height:0}
+#cn-detail .cn-tabs{margin:8px 8px 0}
+#cn-detail [role=tab]{flex:1}
+#cn-detail [aria-selected=true]{background:var(--color-primary);color:var(--panel)}
+#cn-detail .cn-panel{overflow:auto;flex:1;padding:16px;margin:0;white-space:normal;overflow-wrap:anywhere}
+#cn-detail #cn-raw{white-space:pre-wrap;font-size:13px}
+#cn-detail section,#cn-geo{background:color-mix(in srgb,var(--background) 40%,var(--panel));padding:12px;border:1px solid var(--edge);border-radius:8px;margin-bottom:12px}
+#cn-detail h3{color:var(--color-primary);font:600 14px/20px system-ui;margin:0 0 8px}
+#cn-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;line-height:20px}
+#cn-detail dt{color:var(--muted)}
+#cn-detail dd{margin:0;word-break:break-all}
+#cn-geo>div{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+#cn-geo>div+div{margin-top:4px}
+#cn-notice button{margin-left:8px;color:inherit;border-color:currentColor}

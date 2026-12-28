@@ -629,3 +629,35 @@ impl SortDrag {
         Ok(Some(Move{from_list,from,to_list,to}))
     }
 }
+
+pub fn copy(value: String, notice: Element, lang: crate::settings::Language) {
+        let Some(doc) = notice.owner_document() else {return};
+        wasm_bindgen_futures::spawn_local(async move {
+            let Some(window) = doc.default_view() else { return; };
+            let clipboard = window.navigator().clipboard();
+            if clipboard.is_undefined() || wasm_bindgen_futures::JsFuture::from(clipboard.write_text(&value)).await.is_err() {
+                let Ok(el) = doc.create_element("textarea") else { return; };
+                let area: web_sys::HtmlTextAreaElement = el.unchecked_into();
+                area.set_value(&value);
+                if let Some(body) = doc.body() { let _ = body.append_child(&area); }
+                area.select();
+                let ok = js_sys::Reflect::get(&doc,&"execCommand".into()).ok()
+                    .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
+                    .and_then(|f| f.call1(&doc,&"copy".into()).ok()).is_some();
+                area.remove();
+                if !ok { return; }
+            }
+            notice.set_text_content(Some(lang.text("Copied successfully","复制成功")));
+            let Ok(close) = doc.create_element("button") else { return; };
+            if notice.id()=="log-notice" {close.set_id("log-dismiss");}
+            else {let _ = close.set_attribute("data-op","dismiss-copy");}
+            // beta.14 helper/notification.ts uses a 14 px, 1.75 stroke close glyph.
+            close.set_inner_html(r#"<svg width="14" height="14" style="pointer-events:none;vertical-align:middle" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>"#);
+            let _ = close.set_attribute("aria-label",lang.text("Close","关闭"));
+            let _ = notice.append_child(&close);
+            let clear = wasm_bindgen::closure::Closure::once_into_js(move || {
+                if notice.contains(Some(&close)) { notice.set_text_content(None); }
+            });
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(),2000);
+        });
+    }

@@ -60,7 +60,7 @@ impl Page {
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
  <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
  <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
- <div id="cn-settings"></div><div id="cn-notice" role="status"></div><div id="cn-message" role="status"></div>
+ <div id="cn-settings"></div><div id="cn-notice" class="ui-notice" role="status"></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
@@ -172,7 +172,8 @@ impl Page {
         }
         if e.type_() == "contextmenu" {
             if let Some(cell) = target.closest("td[data-col]")?{e.prevent_default();
-                crate::connection_detail::copy(cell.get_attribute("title").unwrap_or_default(), self.find("#cn-notice")?, self.lang);}
+                let value=cell.get_attribute("title").unwrap_or_default();
+                if !value.is_empty() && value!="-" {controls::copy(value,self.find("#cn-notice")?,self.lang)}}
             return Ok(())
         }
         if target.id() == "cn-search" {
@@ -359,6 +360,7 @@ impl Page {
         pause.set_attribute("title", label)?;
         pause.set_attribute("aria-label", label)?;
         s.rows = rows;
+        self.controls.borrow().reposition()?;
         self.render(&mut s)?;
         if let Some((id, dy)) = anchor && let Some(at) = s.items.iter().position(|item|matches!(item, Item::Row(i) if s.rows[*i].0.id == id)) {
             let y = s.offsets[at]+dy;
@@ -427,7 +429,7 @@ impl Page {
                 let panel = self.find("#cn-detail")?;
                 let _ = node.set_attribute("tabindex", "-1");
                 let _ = node.unchecked_ref::<web_sys::HtmlElement>().focus();
-                panel.set_inner_html(&crate::connection_detail::content(row, *closed, &display, &session.data.groups));
+                panel.set_inner_html(&crate::connection_detail::content(row, *closed, &display));
                 let dialog = self.find("#cn-detail dialog")?.dyn_into::<web_sys::HtmlDialogElement>()?;
                 dialog.show_modal()?;
                 crate::connection_detail::lookup(self.find("#cn-geo")?, self.storage.as_ref(), &display.value(row, *closed, "destination"), self.lang);
@@ -436,6 +438,9 @@ impl Page {
             "dismiss" => {self.find("#cn-detail dialog")?.unchecked_ref::<web_sys::HtmlDialogElement>().close();
                 return Ok(())},
             "raw"|"overview" => {
+                for key in ["raw","overview"] {
+                    self.find(&format!("#cn-detail [data-op={key}]"))?.set_attribute("aria-selected",if key==op {"true"} else {"false"})?;
+                }
                 let raw = self.find("#cn-raw")?;
                 let overview = self.find("#cn-overview")?;
                 let (visible, hidden) = if op == "raw" {(raw, overview)} else {(overview, raw)};

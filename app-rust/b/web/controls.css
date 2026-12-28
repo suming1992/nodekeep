@@ -330,3 +330,14 @@
 [data-drop=down]{translate:0 6px}
 [data-drop=right]{translate:6px 0}
 @media(prefers-reduced-motion:no-preference){[data-sort-item]{transition:translate 150ms}}
+.ui-notice:not(:empty) {
+  position: fixed;
+  bottom: calc(16px + max(var(--dock), env(safe-area-inset-bottom)));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 12px;
+  color: var(--panel);
+  background: var(--text);
+  z-index: 3;
+}
