@@ -52,7 +52,6 @@ pub fn shell() -> impl IntoView {
                     <i inner_html=icons::SERVER></i><span class="phase-dot"></span>
                     <span id="backend-name"></span><i inner_html=icons::CHEVRON_UP_DOWN></i>
                 </button>
-                <div id="backend-menu"></div>
                 <button id="sidebar-toggle" data-action="sidebar" aria-controls="primary-nav">
                     <i inner_html=icons::ARROW_RIGHT_CIRCLE></i><i inner_html=icons::ARROW_LEFT_CIRCLE></i>
                 </button>
@@ -74,6 +73,7 @@ pub fn shell() -> impl IntoView {
             </div>
             <main id="page"></main>
         </div>
+        <div id="backend-menu"></div>
     }
 }
 

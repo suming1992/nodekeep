@@ -419,7 +419,7 @@ canvas {
     padding: 0 12px;
     font-size: 14px;
   }
-  #rail[data-expanded] #backend-menu {
+  #rail[data-expanded] ~ #backend-menu {
     left: 16px;
     bottom: 100px;
   }
@@ -605,11 +605,8 @@ canvas {
 #be-failure footer button{flex:1}
 #shared-confirm p{white-space:pre-line}
 @media(max-width:640px){#page:has(#be-start){align-items:flex-start}.be-card{padding:16px}.be-address{grid-template-columns:86px 1fr 72px}}
-/* The settings switcher shares the sidebar popover. Its ancestors must
-   still generate a visible subtree when the phone hides the rail buttons. */
+/* Keep the shared popover after both its anchors and outside hidden phone rail actions. */
 @media(max-width:768px){
-  #rail-actions:has(#backend-menu:popover-open){display:contents}
-  #rail-actions>button{display:none}
   #backend-menu{inset:25dvh 12px auto auto}
 }
 #backend-menu{max-height:60dvh;overflow:auto;max-width:calc(100vw - 16px)}
@@ -620,7 +617,8 @@ canvas {
 @keyframes be-wait{to{transform:rotate(1turn)}}
 @supports (top:anchor(bottom)){
   #app:has(.st-backend) #backend-menu{
-    width:max(224px,anchor-size(width));inset:anchor(bottom) auto auto clamp(8px,anchor(left),calc(100vw - 232px));
+    position-anchor:auto;
+    width:max(224px,anchor-size(width,224px));inset:anchor(bottom,25dvh) auto auto clamp(8px,anchor(left,8px),calc(100vw - 232px));
     margin-block:4px;position-try-fallbacks:flip-block;
   }
 }
