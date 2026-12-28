@@ -41,7 +41,12 @@ impl Model{
             if let Some(i)=GROUP.iter().position(|v|*v==name)&&!order.contains(&i){order.push(i)}
         }
         let mobile=app.window.inner_width().ok().and_then(|n|n.as_f64()).unwrap_or(1200.)<=768.;
-        let wide=app.root.client_width()>=900;
+        // The shell stays hidden until WASM startup returns.
+        let width=app.root.client_width();
+        let wide=if width>0{width>=900}else{
+            let rail=if app.flag("is-sidebar-collapsed",true){72.}else{256.};
+            app.window.inner_width().ok().and_then(|n|n.as_f64()).unwrap_or_default()>=900.+rail
+        };
         if !values.contains_key("emoji"){
             let apple=app.window.navigator().user_agent().unwrap_or_default();
             values.insert("emoji".into(),if ["Macintosh","iPhone","iPad"].iter().any(|k|apple.contains(k)){"twemoji"}else{"noto-color-emoji"}.into());
@@ -282,6 +287,10 @@ impl App{
         let root=element(doc,"settings")?;
         let release=doc.document_element().and_then(|el|el.get_attribute("data-release")).unwrap_or_default();
         let backend=element(doc,"backend-name")?.text_content().unwrap_or_default();
+        let previous=root.get_attribute("data-url");
+        let entering=previous.as_deref()!=Some(&canonical);
+        root.set_attribute("data-url",&canonical)?;
+        root.toggle_attribute_with_force("data-enter",entering)?;
         root.set_class_name(if model.wide{"wide"}else if current.is_some(){"single"}else{"index"});
         root.toggle_attribute_with_force("data-mobile",model.mobile)?;
         root.set_inner_html(&model.html(current,&backend,&release));
@@ -300,7 +309,7 @@ impl App{
             }
         }
         if let Some(s)=&self.storage{transfer::mount(&self.window,s)}
-        if let Some(r)=anchor&&let Some(el)=root.query_selector(&format!("[data-anchor='{}']",r.anchor))?{
+        if entering&&let Some(r)=anchor&&let Some(el)=root.query_selector(&format!("[data-anchor='{}']",r.anchor))?{
             el.set_attribute("data-flash","")?;
             el.unchecked_ref::<HtmlElement>().focus()?;
             el.scroll_into_view();
