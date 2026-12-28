@@ -58,8 +58,8 @@ fn url<'a>(cache:&'a mut Cache,name:&str,mode:u8)->Option<&'a str>{
     cache.rendered.entry((name.into(),mode,dark)).or_insert_with(||{
         let text=if dark{"#f5f5f7"}else{"#1d1d1f"};
         let active=if dark{"#1d1d1f"}else{"#ffffff"};
-        let fill=match mode{2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
-        rewrite(src,fill,if mode==2{active}else{text})
+        let fill=match mode{3=>"#f5f5f7",2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
+        rewrite(src,fill,if matches!(mode,2|3){fill}else{text})
     }).as_deref()
 }
 

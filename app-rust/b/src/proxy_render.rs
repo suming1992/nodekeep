@@ -118,7 +118,7 @@ impl Render<'_>{
             if !seen.is_empty(){h+=icons::CHEVRON_RIGHT;}
             seen.push(name);
             let group=map.group(name);
-            let _=write!(h,r#"<button data-p="path" data-link="{}" aria-pressed="{}" {}>{}{}</button>"#,esc(name),name==selected,if group.is_none(){"disabled"}else{""},icon(name,16,4,0),esc(name));
+            let _=write!(h,r#"<button data-p="path" data-link="{}" aria-pressed="{}" {}>{}{}</button>"#,esc(name),name==selected,if group.is_none(){"disabled"}else{""},icon(name,16,4,if name==selected{3}else{0}),esc(name));
             let Some(g)=group else{break};name=&g.selected;
         }
         let d=map.delay(start);
