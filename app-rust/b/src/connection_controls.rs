@@ -40,7 +40,11 @@ impl Page {
     // after a backend change or a label edit, including when the address is idle.
     pub(super) fn source_choices(&self,s:&State,data:&crate::connections::Snapshot) -> Result<Option<String>> {
         let label = |ip:&str| s.cfg.label(ip,&s.backend);
-        let selected = s.source.as_deref().map(label);
+        let selected_ip = match &s.source {
+            SourceFilter::Address(ip) => Some(ip.as_str()),
+            _ => None,
+        };
+        let selected = selected_ip.map(label);
         let mut ips = data.active.values().filter(|_|!s.all || !s.cfg.closed_only)
             .chain(data.closed.iter().filter(|_|s.all)).map(|r|address(&r.source).0).collect::<Vec<_>>();
         ips.sort_by_cached_key(|ip| (ip.parse::<std::net::IpAddr>().ok(),*ip));
@@ -51,14 +55,17 @@ impl Page {
             let name = label(ip);
             if seen.insert(name.clone()) {
                 let current = selected.as_ref()==Some(&name);
-                options += &option(if current {s.source.as_deref().unwrap_or(ip)} else {ip},&name,current);
+                let key = if current {selected_ip.unwrap_or(ip)} else {ip};
+                options += &option(&format!("ip:{key}"),&name,current);
             }
         }
-        if let Some(name)=&selected && !seen.contains(name) {
-            options = option(s.source.as_deref().unwrap_or_default(),name,true)+&options;
+        if let (Some(ip), Some(name)) = (selected_ip, &selected) && !seen.contains(name) {
+            options = option(&format!("ip:{ip}"),name,true)+&options;
+        } else if matches!(s.source, SourceFilter::Invalid) {
+            options.insert_str(0, r#"<option value="" disabled selected>—</option>"#);
         }
         let select = self.select("cn-source")?;
-        select.set_inner_html(&(option("",self.lang.text("All","全部"),selected.is_none())+&options));
+        select.set_inner_html(&(option("all",self.lang.text("All","全部"),matches!(s.source, SourceFilter::All))+&options));
         controls::sync(&select)?;
         Ok(selected)
     }
@@ -98,10 +105,23 @@ impl Page {
         match action {
             Action::Handled=>return Ok(true),
             Action::Select(id,value)=>{
+                // The open menu owns a snapshot. Live updates can remove its
+                // option from the hidden select before the click arrives.
+                if id == "cn-source" || id == "cn-closed" {
+                    let mut s = self.state.borrow_mut();
+                    if id == "cn-source" {
+                        s.source = SourceFilter::decode(&value);
+                    } else {
+                        s.cfg.closed_only = value != "all";
+                    }
+                    self.apply_filters(s)?;
+                    return Ok(true)
+                }
                 let select=self.select(&id)?;
                 if select.value()!=value {
                     select.set_value(&value);
-                    if id!="cn-closed" {controls::sync(&select)?}
+                    if select.value()!=value {return Ok(true)}
+                    controls::sync(&select)?;
                     let event=web_sys::EventInit::new();
                     event.set_bubbles(true);
                     select.dispatch_event(&Event::new_with_event_init_dict("change",&event)?)?;

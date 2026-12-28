@@ -11,12 +11,29 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlInputElement, Storage, Event};
 type Result<T = ()> = std::result::Result<T, JsValue>;
 const KEY: &str = "nodekeep-rust-b/connections-v1";
+#[derive(Clone, Default)]
+enum SourceFilter {
+    #[default]
+    All,
+    Address(String), // An empty address is Inner.
+    Invalid,
+}
+
+impl SourceFilter {
+    fn decode(value: &str) -> Self {
+        match value {
+            "all" => Self::All,
+            _ => value.strip_prefix("ip:").map_or(Self::Invalid, |ip| Self::Address(ip.into())),
+        }
+    }
+}
+
 // Runtime filters survive navigation and backend changes, but not a reload.
 #[derive(Clone, Default)]
 pub struct Filters {
     all: bool,
     search: String,
-    source: Option<String>,
+    source: SourceFilter,
 }
 
 #[derive(Default)]
@@ -26,7 +43,7 @@ struct State {
     pressed: Option<i32>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
-    cfg: Options, all: bool, search: String, source: Option<String>,
+    cfg: Options, all: bool, search: String, source: SourceFilter,
     revision: Option<(u64, u64, bool)>, card: bool, rows: Vec<(Rc<Row>, bool)>, backend: String,
 }
 
@@ -194,9 +211,9 @@ impl Page {
                 "reverse" => s.cfg.reverse = value == "reverse",
                 "small" => s.cfg.small = value == "small",
                 "manual" => s.cfg.manual = value == "manual",
-                "closed" => s.cfg.closed_only = value == "closed",
+                "closed" => s.cfg.closed_only = value != "all",
                 "exclude" => s.cfg.exclude = value,
-                "source" => s.source = (!value.is_empty()).then_some(value),
+                "source" => s.source = SourceFilter::decode(&value),
                 "sort" => {
                     s.cfg.desc = numeric(&value) || value=="time";
                     s.cfg.sort = value;
@@ -248,6 +265,10 @@ impl Page {
                     return self.action(&op, node, e)}
             }
         } else {return Ok(())}
+        self.apply_filters(s)
+    }
+
+    fn apply_filters(&self, mut s: std::cell::RefMut<'_, State>) -> Result {
         s.revision = None;
         self.session.borrow_mut().connection_filters = Filters {
             all: s.all, search: s.search.clone(), source: s.source.clone(),
@@ -317,7 +338,7 @@ impl Page {
         let mut counts = [0, 0];
         for (closed, items) in [(false, data.active.values().collect::<Vec<_>>()), (true, data.closed.iter().collect())]{
             for r in items {
-                if source.as_ref().is_some_and(|label|*label != cfg.label(address(&r.source).0, backend)) {continue}
+                if matches!(s.source, SourceFilter::Invalid) || source.as_ref().is_some_and(|label|*label != cfg.label(address(&r.source).0, backend)) {continue}
                 let matches = |words: &[js_sys::RegExp], all: bool|words.iter().all(|re|KEYS[1..].iter().filter(|k|**k != "geo").any(|k|(all || visible.iter().any(|x|x.as_str() == *k)) && re.test(&display.value(r, closed, k))));
                 if !exclude.is_empty() && matches(&exclude, true) || !matches(&search, cfg.hidden) {continue}
                 counts[closed as usize] += 1;
