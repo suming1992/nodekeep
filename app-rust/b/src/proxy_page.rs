@@ -78,7 +78,7 @@ impl Page {
         page.settings()?;
         page.folder_setup()?;
         let weak=Rc::downgrade(&page);
-        page.listeners.borrow_mut().push(Listener::new(&page.find("#px-manager")?,"close",move |_|if let Some(p)=weak.upgrade(){p.manager_close();})?);
+        page.listeners.borrow_mut().push(Listener::new(&page.find("#px-manager")?.as_ref(),"close",move |_|if let Some(p)=weak.upgrade(){p.manager_close();})?);
         Ok(page)
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
