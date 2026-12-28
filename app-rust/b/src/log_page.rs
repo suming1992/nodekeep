@@ -121,7 +121,7 @@ impl LogPage {
                 <select id="log-level" aria-label="{level}"></select>
                 <div class="log-query">
                 <select id="log-type" aria-label="{kind}"></select>
-                <div class="search-box"><input type="text" id="log-search" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">{cross}</button></div>
+                <div class="search-box"><input type="text" id="log-search" class="ui-input" role="combobox" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" placeholder="{search}" aria-label="{search}"><button id="log-clear-search" aria-label="{clear}">{cross}</button></div>
                 </div>
                 <div class="log-actions">
                     <button id="log-settings" data-open-dialog="log-dialog" aria-label="{settings}" aria-haspopup="dialog">{settings_icon}</button>
@@ -144,9 +144,9 @@ impl LogPage {
                 <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" data-close-dialog aria-label="close">{cross}</button></div>
                 <div class="dialog-body">
                     <label>{style}<select id="log-style"><option value="card">{card}</option><option value="table">{table}</option></select></label>
-                    <label>{limit}<input type="number" max="9999" id="log-limit"></label>
-                    <label>{rule}<input type="text" id="log-rule"></label>
-                    <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" data-tip-right aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled"></div>
+                    <label>{limit}<input type="number" max="9999" id="log-limit" class="ui-input"></label>
+                    <label>{rule}<input type="text" id="log-rule" class="ui-input"></label>
+                    <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" data-tip-right aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled" class="ui-switch"></div>
                 </div>
             </dialog><div id="log-notice" role="status"></div>"#,
             stack=icons::CIRCLE_STACK,up=icons::ARROW_UP_CIRCLE,down=icons::ARROW_DOWN_CIRCLE,

@@ -101,7 +101,7 @@ impl Floating {
         let history = self.panel.has_attribute("data-history");
         px("max-width", if self.tip { available.min(350.) } else { available })?;
         if !self.tip {
-            px("min-width",rect.width().min(available))?;
+            px("min-width",if self.anchor.id()=="cn-tab-all" {rect.width().max(128.)} else {rect.width()}.min(available))?;
             if history { px("width",rect.width().min(available))?; }
         }
         if self.tip {
@@ -322,6 +322,7 @@ impl Controls {
             .or_else(|| values.iter().position(|o| !o.disabled)) else { return Ok(()); };
         let floating = Floating::new(anchor,false)?;
         let panel = &floating.panel;
+        panel.set_attribute("data-for", &anchor.id())?;
         let mut group = None;
         panel.toggle_attribute_with_force("data-history",history.is_some())?;
         for (i,choice) in values.iter().enumerate() {
@@ -459,6 +460,7 @@ impl Controls {
     }
 
     fn touch(&mut self, target:&Element, event:&TouchEvent) -> Result {
+        if target.closest("[data-sort-item]")?.is_some() {return Ok(())}
         let Some(el) = target.closest("dialog")? else { return Ok(()); };
         let dialog = el.unchecked_ref::<HtmlDialogElement>();
         let style = dialog.style();

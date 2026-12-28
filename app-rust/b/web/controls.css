@@ -248,3 +248,80 @@
     padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
 }
+
+:is(#logs,#connections) :is(.ui-select,.ui-input,.ui-switch):where(:not([data-close-dialog])) {
+  min-width: 0;
+  min-height: 0;
+  height: 32px;
+  font-size: 14px;
+  line-height: 20px;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  transition:
+    border-color 200ms,
+    background-color 200ms;
+}
+:is(#logs,#connections) .ui-select {
+  padding: 0 28px 0 12px;
+}
+:is(#logs,#connections) .ui-select::after {
+  content: '';
+  width: 8px;
+  height: 4px;
+  right: 15px;
+  top: 50%;
+  background:
+    linear-gradient(45deg, transparent 50%, currentColor 50%) left / 4px 4px no-repeat,
+    linear-gradient(-45deg, transparent 50%, currentColor 50%) right / 4px 4px no-repeat;
+}
+:is(#logs,#connections) .ui-select:is(:focus, [aria-expanded='true'])::after {
+  scale: 1 -1;
+  transform: translateY(50%);
+}
+@media (hover: hover) {
+  :is(#logs,#connections) :is(.ui-select, .ui-input, .ui-switch):hover {
+    border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  }
+}
+:is(#logs,#connections) :is(.ui-select, .ui-input, .ui-switch):focus {
+  position: relative;
+  z-index: 1;
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+:is(#logs,#connections) input.ui-switch {
+  appearance: none;
+  width: 40px;
+  height: 24px;
+  margin: 0 0 0 auto;
+  padding: 3px;
+  border-radius: 12px;
+  cursor: pointer;
+  flex: none;
+}
+.ui-switch::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+.ui-switch:checked::before {
+  translate: 16px;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ui-switch::before {
+    transition:
+      translate 320ms cubic-bezier(0.34, 1.4, 0.64, 1),
+      opacity 320ms;
+  }
+}
+.dialog-body > .ui-block {display:block}
+.ui-menu[data-for=cn-tab-all] i {order:-1}
+.ui-menu[data-for=cn-tab-all] [aria-selected=false]::before {content:"";width:16px;flex:none}
