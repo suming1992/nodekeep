@@ -57,7 +57,8 @@ impl Page {
         if el.id()=="px-reset" && kind=="click" {self.width(if self.cfg.borrow().compact{"130"}else{"145"})?;}
         else if el.has_attribute("data-opt") && matches!(kind,"input"|"change"|"focusout"){
             let k=attr(el,"data-opt");let field=input(el);
-            if field.type_()=="checkbox"{save(&k,if field.checked(){"true"}else{"false"});}
+            if k=="automatic-disconnection"{proxies::set_automatic(field.checked());}
+            else if field.type_()=="checkbox"{save(&k,if field.checked(){"true"}else{"false"});}
             else if k=="min-proxy-card-width"{
                 let default=if self.cfg.borrow().compact{130}else{145};
                 let v=field.value().parse::<i32>().unwrap_or(default).clamp(80,1000).to_string();

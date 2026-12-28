@@ -496,8 +496,23 @@ mod latency_tests {
 }
 
 #[cfg(target_arch="wasm32")]
+thread_local! {
+    static UNSAVED_AUTO: std::cell::Cell<Option<bool>> = const {std::cell::Cell::new(None)};
+}
+
+#[cfg(target_arch="wasm32")]
+pub fn set_automatic(enabled:bool){
+    let saved=web_sys::window().and_then(|w|w.local_storage().ok().flatten())
+        .is_some_and(|s|s.set_item("nodekeep-rust-b/proxies-v1/automatic-disconnection",
+            if enabled{"true"}else{"false"}).is_ok());
+    // Keep failed writes across page changes, including the connection detail tab.
+    UNSAVED_AUTO.with(|v|v.set((!saved).then_some(enabled)));
+}
+
+#[cfg(target_arch="wasm32")]
 pub fn automatic()->bool{
-    matches!(setting("automatic-disconnection").as_deref(),None|Some("true"))
+    UNSAVED_AUTO.with(|v|v.get()).unwrap_or_else(||
+        matches!(setting("automatic-disconnection").as_deref(),None|Some("true")))
 }
 #[cfg(test)]
 mod retry_tests{
