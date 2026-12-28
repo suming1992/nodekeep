@@ -175,6 +175,7 @@ impl Session {
     }
 
     fn retry(&mut self, now: f64) {
+        self.generation += 1;
         self.close_streams();
         self.phase = Phase::Retrying;
         self.retry_at = now + self.delay;

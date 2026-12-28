@@ -44,6 +44,12 @@ pub struct State {
     due: Option<f64>,
     pub visible: Snapshot,
     pending: HashMap<String, Selection>,
+    tests: HashMap<u64,Waiter>,
+    serial:u64,
+    #[cfg(target_arch="wasm32")]
+    queue: std::collections::VecDeque<(String,Test)>,
+    running:usize,
+    pub progress: HashMap<Test,Progress>,
 }
 impl State {
     pub fn groups(&mut self, groups: Vec<Group>, now: f64) {
@@ -53,10 +59,12 @@ impl State {
         }
         self.groups = Some(groups);
         self.due = Some(now + 50.);
+        self.check_tests(now);
     }
     pub fn outbounds(&mut self, items: Vec<GroupItem>, now: f64) {
         self.outbounds = items;
         self.due = Some(now + 50.);
+        self.check_tests(now);
     }
     pub fn publish(&mut self, now: f64) -> bool {
         if !self.due.is_some_and(|t| t <= now) { return false; }
@@ -147,7 +155,7 @@ mod actions {
         });
         let _ = JsFuture::from(promise).await;
     }
-    fn current(s:&Session, generation:u64) -> bool {
+    pub(super) fn current(s:&Session, generation:u64) -> bool {
         s.generation == generation && s.wanted && s.phase == Phase::Online
     }
     pub async fn select(handle:Handle, generation:u64, group:String, name:String) -> Result<bool,()> {
@@ -236,5 +244,240 @@ mod selection_tests {
         assert_eq!(c.published().matching_group("G"),["z","a"]);
         c.toggle();
         assert_eq!(c.published().matching_group("G"),["new"]);
+    }
+}
+
+#[derive(Clone,Debug,Hash,PartialEq,Eq)]
+pub enum Test { Node(String,String), Group(String), All }
+#[derive(Default,Clone,Copy)]
+pub struct Progress { pub total:usize, pub done:usize, pub failed:usize }
+
+impl Snapshot {
+    pub fn terminal<'a>(&'a self,mut name:&'a str)->Option<&'a str> {
+        if name.is_empty(){return None}
+        for _ in 0..=self.groups.len() {
+            let Some(g)=self.group(name) else{return self.items.contains_key(name).then_some(name)};
+            if g.selected.is_empty() || (self.group(&g.selected).is_none() && !self.items.contains_key(&g.selected)) {return Some(name)}
+            name=&g.selected;
+        }
+        None
+    }
+    pub fn delay(&self,name:&str)->i32 {
+        self.terminal(name).and_then(|tag|self.items.get(tag)).filter(|i|i.time>0).map_or(0,|i|i.delay.max(0))
+    }
+    fn plan(&self,test:&Test,dashboard:bool)->Option<(Vec<String>,bool)> {
+        match test {
+            Test::Node(_,n)=>Some((vec![n.clone()],false)),
+            Test::Group(name)=>{
+                let g=self.group(name)?;
+                let nodes=g.items.iter().filter(|i|{
+                    let kind=self.group(&i.tag).map(|g|&g.kind).or_else(||self.items.get(&i.tag).map(|i|&i.kind)).unwrap_or(&i.kind);
+                    !matches!(kind.to_ascii_lowercase().as_str(),"reject"|"rejectdrop"|"block")
+                }).map(|i|i.tag.clone()).collect();
+                Some((nodes,!dashboard || !matches!(g.kind.to_ascii_lowercase().as_str(),"selector"|"loadbalance")))
+            }
+            Test::All=>Some((self.keys.iter().filter(|k|self.group(k).is_none() && !matches!(self.items[*k].kind.to_ascii_lowercase().as_str(),
+                "direct"|"reject"|"rejectdrop"|"block"|"compatible"|"pass"|"passrule"|"rematch"|"dns"|"relay"|"selector"|"fallback"|"urltest"|"loadbalance")).cloned().collect(),false))
+        }
+    }
+}
+
+type Results=HashMap<String,i32>;
+struct Waiter {
+    baseline:HashMap<String,i64>,
+    deadline:f64,
+    settle:f64,
+    latest:Results,
+    finished:bool,
+}
+impl Waiter {
+    fn advance(&mut self,now:f64,samples:&HashMap<&str,(i64,i32)>) {
+        if self.finished || now>=self.deadline.min(self.settle) {return}
+        self.latest.clear();
+        for (name,time) in &self.baseline {
+            if let Some(&(t,d))=samples.get(name.as_str()) && t>*time {self.latest.insert(name.clone(),d);}
+        }
+        if self.latest.len()==self.baseline.len(){self.finished=true;}
+        else if !self.latest.is_empty(){self.settle=now+1500.;}
+    }
+}
+impl State {
+    fn samples(&self)->HashMap<&str,(i64,i32)> {
+        let mut result=HashMap::new();
+        for item in self.outbounds.iter().chain(self.groups.iter().flatten().flat_map(|g|&g.items)) {
+            let entry=result.entry(item.tag.as_str()).or_insert((item.time,item.delay));
+            if item.time>entry.0 {*entry=(item.time,item.delay);}
+        }
+        result
+    }
+    fn check_tests(&mut self,now:f64) {
+        if self.tests.is_empty(){return}
+        let mut waiters=std::mem::take(&mut self.tests);
+        let samples=self.samples();
+        for waiter in waiters.values_mut(){waiter.advance(now,&samples);}
+        self.tests=waiters;
+    }
+    fn register(&mut self,name:&str,group:bool,timeout:f64,now:f64)->Option<u64> {
+        if name.is_empty(){return None}
+        let samples=self.samples();
+        let groups=self.groups.as_ref()?;
+        let g=groups.iter().find(|g|g.tag==name);
+        let names=if group {g?.items.iter().map(|i|i.tag.as_str()).collect::<Vec<_>>()}
+        else if g.is_some() || samples.contains_key(name){vec![name]}else{return None};
+        let baseline=names.into_iter().map(|n|(n.to_string(),samples.get(n).map_or(-1,|s|s.0))).collect();
+        self.serial+=1;
+        self.tests.insert(self.serial,Waiter{baseline,latest:HashMap::new(),deadline:now+timeout.max(5000.)+if group{10000.}else{3000.},settle:f64::INFINITY,finished:false});
+        Some(self.serial)
+    }
+}
+
+#[cfg(target_arch="wasm32")]
+mod latency {
+    use super::*;
+    use crate::{browser::monotonic_ms,session::Session,wire,transport};
+    use actions::{sleep,current};
+    use std::{cell::RefCell,rc::Rc};
+    use prost::Message;
+    use wasm_bindgen_futures::{JsFuture,spawn_local};
+    type Handle=Rc<RefCell<Session>>;
+
+    async fn request(h:&Handle,generation:u64,name:&str,group:bool)->Option<Results> {
+        let (ticket,rpc)={
+            let mut s=h.borrow_mut();
+            if !current(&s,generation){return None}
+            let timeout=setting("speedtest-timeout").and_then(|s|s.parse::<f64>().ok()).filter(|n|n.is_finite()).unwrap_or(5000.);
+            let target=if group{name.into()}else{s.data.proxies.visible.terminal(name)?.to_owned()};
+            let id=s.data.proxies.register(&target,group,timeout,monotonic_ms())?;
+            let msg=wire::UrlTest{outbound:target};
+            (id,transport::unary(&web_sys::window().unwrap(),s.profile.as_ref()?,"URLTest",&msg.encode_to_vec()))
+        };
+        let ok=match rpc {Ok(p)=>JsFuture::from(p).await.is_ok(),Err(_)=>false};
+        loop {
+            {
+                let mut s=h.borrow_mut();
+                if !current(&s,generation){return None}
+                let p=&mut s.data.proxies;
+                let w=p.tests.get(&ticket)?;
+                if !ok || w.finished || w.baseline.is_empty() || monotonic_ms()>=w.deadline.min(w.settle){
+                    let w=p.tests.remove(&ticket)?;
+                    return (ok && (w.finished || w.baseline.is_empty() || !w.latest.is_empty())).then_some(w.latest)
+                }
+            }
+            sleep(20).await;
+        }
+    }
+
+    async fn worker(h:Handle,generation:u64) {
+        loop {
+            let (name,key)={
+                let mut s=h.borrow_mut();
+                if !current(&s,generation){return}
+                let p=&mut s.data.proxies;
+                let Some(job)=p.queue.pop_front() else{p.running-=1;return};
+                job
+            };
+            let delay=request(&h,generation,&name,false).await.and_then(|v|v.into_values().next()).unwrap_or(0);
+            let mut s=h.borrow_mut();
+            if !current(&s,generation){return}
+            let p=&mut s.data.proxies;
+            if let Some(tag)=p.visible.terminal(&name).map(str::to_owned)
+                && let Some(i)=p.visible.items.get_mut(&tag){i.delay=delay;i.time=(js_sys::Date::now()/1000.) as i64;}
+            let job=p.progress.get_mut(&key).unwrap();
+            job.done+=1;
+            job.failed+=usize::from(delay<=0);
+            s.data.revisions[0]+=1;
+        }
+    }
+
+    pub async fn measure(h:Handle,generation:u64,key:Test)->Result<Option<Progress>,()> {
+        // The sing-box adapter deliberately has no custom URL or clearFixed call.
+        let _saved_url=setting("speedtest-url");
+        let _per_group=setting("group-test-urls");
+        let (nodes,native)={
+            let mut s=h.borrow_mut();
+            if !current(&s,generation){return Ok(None)}
+            let p=&mut s.data.proxies;
+            if p.progress.contains_key(&key){return Ok(None)}
+            let plan=p.visible.plan(&key,setting("speedtest-mode").as_deref()!=Some("core")).ok_or(())?;
+            p.progress.insert(key.clone(),Progress{total:plan.0.len(),..Default::default()});
+            s.data.revisions[0]+=1;
+            plan
+        };
+        let mut error=false;
+        if let Test::Node(_,name)=&key {
+            error=!request(&h,generation,name,false).await.is_some_and(|r|r.values().any(|d|*d>0));
+        } else if let Test::Group(name)=&key && native {
+            let results=request(&h,generation,name,true).await;
+            let mut s=h.borrow_mut();
+            if !current(&s,generation){return Ok(None)}
+            let progress=s.data.proxies.progress.get_mut(&key).unwrap();
+            progress.failed=nodes.iter().filter(|n|!results.as_ref().and_then(|r|r.get(*n)).is_some_and(|d|*d>0)).count();
+            error=results.is_none();
+        } else {
+            {
+                let mut s=h.borrow_mut();
+                let p=&mut s.data.proxies;
+                p.queue.extend(nodes.into_iter().map(|n|(n,key.clone())));
+                while p.running<5 && p.running<p.queue.len() {
+                    p.running+=1;
+                    spawn_local(worker(h.clone(),generation));
+                }
+            }
+            loop {
+                {
+                    let s=h.borrow();
+                    if !current(&s,generation){return Ok(None)}
+                    let job=&s.data.proxies.progress[&key];
+                    if job.done==job.total {break}
+                }
+                sleep(20).await;
+            }
+        }
+        let mut s=h.borrow_mut();
+        if !current(&s,generation){return Ok(None)}
+        let p=&mut s.data.proxies;
+        let mut progress=p.progress.remove(&key).unwrap();
+        progress.done=progress.total;
+        p.refresh();
+        s.data.revisions[0]+=1;
+        if error {Err(())}else{Ok(Some(progress))}
+    }
+}
+#[cfg(target_arch="wasm32")]
+pub use latency::measure;
+
+#[cfg(test)]
+mod latency_tests {
+    use super::*;
+    fn item(name:&str,kind:&str,time:i64)->GroupItem{GroupItem{tag:name.into(),kind:kind.into(),time,delay:42}}
+    fn group(name:&str,next:&str)->Group{Group{tag:name.into(),kind:"selector".into(),selected:next.into(),items:vec![item("X","ssh",1),item("D","direct",0),item("B","block",0)],..Default::default()}}
+    #[test]
+    fn queue_resolution_and_filter() {
+        let mut p=State::default();
+        p.groups(vec![group("A","B2"),group("B2","X")],0.);p.refresh();
+        assert_eq!(p.visible.terminal("A"),Some("X"));
+        assert_eq!(p.visible.plan(&Test::All,true).unwrap().0,["X"]);
+        assert_eq!(p.visible.plan(&Test::Group("A".into()),true).unwrap().0,["X","D"]);
+        p.groups(vec![group("A","B2"),group("B2","A")],1.);p.refresh();
+        assert_eq!(p.visible.terminal("A"),None);
+        p.groups(vec![group("A","B2")],2.);p.refresh();
+        assert_eq!(p.visible.terminal("A"),Some("A"));
+        assert_eq!(p.visible.terminal("gone"),None);
+    }
+    #[test]
+    fn strict_time_and_partial_settle() {
+        let mut p=State::default();
+        p.groups(vec![group("A","X")],0.);
+        let node=p.register("X",false,1.,0.).unwrap();
+        let batch=p.register("A",true,1.,0.).unwrap();
+        assert_eq!(p.tests[&node].deadline,8000.);
+        assert_eq!(p.tests[&batch].deadline,15000.);
+        p.outbounds(vec![item("X","ssh",1)],10.);
+        assert!(!p.tests[&node].finished);
+        p.outbounds(vec![item("X","ssh",2)],100.);
+        assert!(p.tests[&node].finished);
+        assert_eq!(p.tests[&batch].settle,1600.);
+        p.outbounds(vec![item("X","ssh",3),item("D","direct",2)],1601.);
+        assert_eq!(p.tests[&batch].latest.len(),1);
     }
 }

@@ -189,3 +189,9 @@ pub struct SelectOutbound {
     #[prost(string, tag = "2")]
     pub outbound: String,
 }
+
+#[derive(Message)]
+pub struct UrlTest {
+    #[prost(string, tag = "1")]
+    pub outbound: String,
+}

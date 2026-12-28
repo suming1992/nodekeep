@@ -686,6 +686,11 @@ pub async fn proxy_fixture(op:String, group:String, name:String) -> Result<bool,
     match op.as_str() {
         "pause"=>{handle.borrow_mut().data.connections.toggle();Ok(true)},
         "select"=>crate::proxies::select(handle,generation,group,name).await.map_err(|_|"select".into()),
+        "node"|"group"|"all"=>{
+            use crate::proxies::{Test,measure};
+            let key=match op.as_str(){"node"=>Test::Node(group,name),"group"=>Test::Group(group),_=>Test::All};
+            measure(handle,generation,key).await.map(|v|v.is_some_and(|p|p.failed==0)).map_err(|_|"test".into())
+        },
         _=>Err("unknown".into())
     }
 }
