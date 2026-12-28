@@ -6,6 +6,7 @@ type Result<T=()> = std::result::Result<T,JsValue>;
 const KEY:&str="nodekeep-rust-b/connections-v1";
 #[derive(Default)]
 struct State {
+ range:Option<(usize,usize)>,nodes:std::collections::HashMap<String,(Element,String)>,header:String,
  items:Vec<Item>,offsets:Vec<i32>,targets:Vec<String>,columns:Vec<String>,
  cfg:Options, all:bool, search:String, sources:Option<BTreeSet<String>>,
  revision:Option<(u64,u64,bool)>,card:bool, rows:Vec<(Rc<Row>,bool)>,backend:String,
@@ -25,16 +26,24 @@ impl Page{
  let page=Rc::new(Self{root,session,lang,storage,state:RefCell::new(State{cfg,..Default::default()}),listeners:RefCell::new(vec![])});
  let t=|a,b|lang.text(a,b);
  page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button data-op="all"></button></div>
- <input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}"><datalist id="cn-history"></datalist>
- <div class="cn-actions">{}{}{}{}{}</div></div>
+ <div id="cn-order"></div><button data-op="sources"></button><input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}"><datalist id="cn-history"></datalist>
+ <div class="cn-actions">{}{}{}{}</div></div>
  <div id="cn-settings" hidden></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
- t("Search","搜索"),button("sources",t("Source IP","来源 IP"),icons::SERVER),button("quick",t("Quick filter","快速过滤"),icons::LINK),
- button("pause",t("Pause","暂停"),icons::PAUSE),button("settings",t("Settings","设置"),icons::WRENCH_SCREWDRIVER),button("batch",t("Close connections","断开连接"),icons::LINK_SLASH)));
+ t("Search | Regex","搜索 | Regex"),
+ button("settings",t("Settings","设置"),icons::WRENCH_SCREWDRIVER),button("quick",t("Quick filter","快速过滤"),icons::LINK),button("pause",t("Pause","暂停"),icons::PAUSE),button("batch",t("Close connections","断开连接"),icons::X_MARK)));
  for name in ["click","input","change","contextmenu","keydown"]{
  let weak=Rc::downgrade(&page);
  page.listeners.borrow_mut().push(Listener::new(&page.root,name,move|e|{if let Some(p)=weak.upgrade(){let _=p.event(e);}})?);
  }
+ let weak=Rc::downgrade(&page);
+ page.listeners.borrow_mut().push(Listener::new(&page.find("#cn-scroll")?.into(),"scroll",move |_|{
+ if let Some(p)=weak.upgrade() && let Ok(mut s)=p.state.try_borrow_mut(){let _=p.paint(&mut s);}
+ })?);
+ let weak=Rc::downgrade(&page);
+ page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(),"resize",move |_|{
+ if let Some(p)=weak.upgrade(){p.state.borrow_mut().revision=None;let _=p.refresh();}
+ })?);
  page.history()?;
  Ok(page)
  }
@@ -92,6 +101,7 @@ impl Page{
  let Some(node)=target.closest("[data-op]")? else{return Ok(())};
  let op=node.get_attribute("data-op").unwrap_or_default();
  match op.as_str(){
+ "direction"=>s.cfg.desc=!s.cfg.desc,
  "active"=>s.all=false,"all"=>{if s.all{s.cfg.closed_only=!s.cfg.closed_only;}s.all=true;},
  "pause"=>self.session.borrow_mut().data.connections.toggle(),
  "quick"=>s.cfg.quick=!s.cfg.quick,
@@ -127,8 +137,19 @@ impl Page{
  }}
  let t=|a,b|self.lang.text(a,b);
  let count=|n:usize,total:usize|if n==total{n.to_string()}else{format!("{n}/{total}")};
- for (key,label,n,active) in [("active",t("Active","进行中"),count(counts[0],data.active.len()),!s.all),("all",if cfg.closed_only{t("Closed","已关闭")}else{t("All","全部")},if cfg.closed_only{count(counts[1],data.closed.len())}else{count(counts[0]+counts[1],data.active.len()+data.closed.len())},s.all)]{
+ for (key,label,n,active) in [("active",t("Active","活跃"),count(counts[0],data.active.len()),!s.all),("all",if cfg.closed_only{t("Closed","已关闭")}else{t("All","全部")},if cfg.closed_only{count(counts[1],data.closed.len())}else{count(counts[0]+counts[1],data.active.len()+data.closed.len())},s.all)]{
  let el=self.find(&format!("[data-op={key}]"))?;el.set_text_content(Some(&format!("{label} {n}")));el.set_attribute("aria-pressed",if active{"true"}else{"false"})?;
+ }
+ self.root.set_attribute("data-layout",if card{"card"}else{"table"})?;
+ let source=self.find("[data-op=sources]")?;
+ source.set_text_content(Some(&format!("{}  ▾",s.sources.as_ref().map(|set|set.iter().map(|ip|cfg.label(ip,backend)).collect::<Vec<_>>().join(", ")).unwrap_or_else(||t("All","全部").into()))));
+ let order=self.find("#cn-order")?;
+ if card{
+ let choices=["host","rule","chains","source","type","user","time","dl","ul","download","upload"].iter().map(|k|option(k,title(k,self.lang),*k==cfg.sort)).collect::<String>();
+ if order.get_attribute("data-order")!=Some(format!("{}{}",cfg.sort,cfg.desc)){
+ order.set_attribute("data-order",&format!("{}{}",cfg.sort,cfg.desc))?;
+ order.set_inner_html(&format!(r#"<select data-field="sort">{choices}</select><button data-op="direction">{}</button>"#,if cfg.desc{"≡↓"}else{"≡↑"}));
+ }
  }
  self.find("[data-op=quick]")?.set_attribute("aria-pressed",if cfg.quick{"true"}else{"false"})?;
  let pause=self.find("[data-op=pause]")?;pause.set_inner_html(if c.paused(){icons::PLAY}else{icons::PAUSE});
@@ -139,6 +160,11 @@ impl Page{
  let t=|a,b|self.lang.text(a,b);
  let c=&s.cfg;
  let mut h=String::new();
+ if s.card{
+ let choices=KEYS.iter().filter(|k|groupable(k)).map(|k|option(k,title(k,self.lang),*k==c.card_group)).collect::<String>();
+ let lines=c.lines.iter().map(|line|line.join(" ")).collect::<Vec<_>>().join("\n");
+ return format!(r#"<label>{}<select data-field="cardGroup">{}{choices}</select></label><label>{}<textarea data-field="lines">{}</textarea></label><small>{}</small>"#,t("Group by","分组"),option("",t("None","不分组"),c.card_group.is_empty()),t("Fields by row","每行字段"),escape(&lines),KEYS.join(" "));
+ }
  for (key,v,label) in [("manual",c.manual,t("Manual width","手动列宽")),("small",c.small,t("Compact","小号"))]{
  h+=&format!(r#"<label><input type="checkbox" data-field="{key}"{}>{label}</label>"#,checked(v));
  }
@@ -158,6 +184,8 @@ impl Page{
  fn change_layout(&self,s:&mut State,key:&str,value:&str,on:bool){
  let c=&mut s.cfg;let (field,k)=key.split_once(':').unwrap_or((key,""));
  match field{
+ "sort"=>c.sort=value.into(),"cardGroup"=>{c.card_group=value.into();c.collapsed.clear()},
+ "lines"=>{let lines=value.lines().take(12).map(|line|line.split_whitespace().filter(|v|KEYS.contains(v)).map(String::from).collect::<Vec<_>>()).filter(|v|!v.is_empty()).collect::<Vec<_>>();if !lines.is_empty(){c.lines=lines}},
  "small"=>c.small=on,"manual"=>c.manual=on,
  "show"=>{if on&&!c.columns.iter().any(|x|x==k){c.columns.push(k.into())}else if !on&&c.columns.len()>1{c.columns.retain(|x|x!=k)}},
  "width"=>if let Ok(n)=value.parse::<i32>(){c.widths.insert(k.into(),n.clamp(40,1400));c.manual=true},
@@ -186,7 +214,8 @@ impl Page{
  let d=Display{cfg:c,card:s.card,backend:&s.backend,lang:self.lang};
  let sort=if s.card{&c.sort}else{"host"};
  let locales=js_sys::Array::new();let opts=js_sys::Object::new();
- let cmp=|x:&str,y:&str|js_sys::JsString::from(x).locale_compare(y,&locales,&opts).cmp(&0);
+ let collator=js_sys::Intl::Collator::new(&locales,&opts).compare();
+ let cmp=|x:&str,y:&str|collator.call2(&JsValue::UNDEFINED,&x.into(),&y.into()).ok().and_then(|v|v.as_f64()).map(|v|v.total_cmp(&0.)).unwrap_or_else(||x.cmp(y));
  let compare=|a:&(Rc<Row>,bool),b:&(Rc<Row>,bool),k:&str|{
  let num=|x:&(Rc<Row>,bool)|match k{"dl"|"ul"=>x.0.speed(k=="dl",x.1),"download"=>x.0.downlink_total,"upload"=>x.0.uplink_total,_=>start(&x.0)};
  if numeric(k)||k=="time"{num(a).cmp(&num(b))}else{cmp(&d.value(&a.0,a.1,k),&d.value(&b.0,b.1,k))}
@@ -210,37 +239,86 @@ impl Page{
  s.items.clear();
  group(&mut s.items,&s.rows,&d,(0..s.rows.len()).collect(),&groups,"");
  let mut y=0;s.offsets.clear();
- for item in &s.items{s.offsets.push(y);y+=if matches!(item,Item::Group(..)){52}else if s.card{16+24*c.lines.len() as i32-4}else if c.small{36}else{40};}
+ for item in &s.items{s.offsets.push(y);y+=if matches!(item,Item::Group(..)){52}else if s.card{20+24*c.lines.len() as i32}else if c.small{36}else{40};}
  s.offsets.push(y);
- self.paint(s)
+ s.range=None;self.paint(s)
  }
- fn paint(&self,s:&State)->Result{
- let d=Display{cfg:&s.cfg,card:s.card,backend:&s.backend,lang:self.lang};
- let marks=words(&s.search,"ig");let mut h=String::new();
+ fn paint(&self,s:&mut State)->Result{
+ let scroll=self.find("#cn-scroll")?;
+ let top=scroll.scroll_top().max(0);let bottom=top+scroll.client_height();
+ let first=s.offsets.partition_point(|&v|v<=top).saturating_sub(9);
+ let end=(s.offsets.partition_point(|&v|v<bottom)+8).min(s.items.len());
+ if s.range==Some((first,end)){return Ok(())}
+ s.range=Some((first,end));
  let list=self.find("#cn-list")?;
- if s.items.is_empty(){list.set_inner_html(&format!(r#"<div class="cn-empty">{}{}</div>"#,icons::CIRCLE_STACK,self.lang.text("No data","暂无数据")));return Ok(())}
- h+=if s.cfg.manual{r#"<table class="manual">"#}else{"<table>"};
- h+="<thead><tr>";
+ if s.items.is_empty(){list.remove_attribute("style")?;
+ s.nodes.clear();s.header.clear();
+ list.set_inner_html(&format!(r#"<div class="cn-empty">{}{}</div>"#,icons::CIRCLE_STACK,self.lang.text("No data","暂无数据")));return Ok(())}
+ let mut header=String::from("<div id=cn-body></div>");
+ if !s.card{
+ header=String::from(if s.cfg.manual{r#"<table class="manual">"#}else{"<table>"});
+ header+="<thead><tr>";
  for k in &s.columns{
  let arrow=s.cfg.sorts.iter().find(|v|&v.id==k).map_or("",|v|if v.desc{"<i>↓</i>"}else{"<i>↑</i>"});
- h+=&format!(r#"<th {} data-op="sort" data-key="{k}"><div>{}{arrow}</div></th>"#,attrs(s,k),title(k,self.lang));
+ header+=&format!(r#"<th {} data-op="sort" data-key="{k}"><div>{}{arrow}</div></th>"#,attrs(s,k),title(k,self.lang));
  }
- h+="</tr></thead><tbody>";
- for (i,item) in s.items.iter().enumerate(){
- match item{
- Item::Group(key,name,count)=>h+=&format!(r#"<tr class="cn-group" data-op="group" data-key="{}" aria-expanded="{}"><td colspan="{}">{} · {count}</td></tr>"#,escape(key),!s.cfg.collapsed.contains(key),s.columns.len(),escape(name)),
+ header+="</tr></thead><tbody class=cn-space-top><tr class=cn-space><td></td></tr></tbody><tbody id=cn-body></tbody><tbody class=cn-space-bottom><tr class=cn-space><td></td></tr></tbody></table>";
+ }
+ if header!=s.header{list.set_inner_html(&header);s.header=header;s.nodes.clear()}
+ let body=self.find("#cn-body")?;let doc=web_sys::window().unwrap().document().unwrap();
+ let display=Display{cfg:&s.cfg,card:s.card,backend:&s.backend,lang:self.lang};
+ let marks=words(&s.search,"ig");
+ let mut old=std::mem::take(&mut s.nodes);
+ let mut cursor=body.first_element_child();
+ for i in first..end{
+ let (id,op,key,dim,html)=match &s.items[i]{
+ Item::Group(key,name,count)=>{
+ let open=!s.cfg.collapsed.contains(key);
+ let text=format!("{} · {count} {}",escape(name),if open{"⌄"}else{"›"});
+ let html=if s.card{format!("<small>{}</small><div>{text}</div>",title(&s.cfg.card_group,self.lang))}else{format!("<td colspan={}>{text}</td>",s.columns.len())};
+ (format!("g{key}"),"group",key,false,html)
+ },
  Item::Row(index)=>{
  let (r,closed)=&s.rows[*index];
- let class=if *closed&&s.all&&!s.cfg.closed_only{"dim"}else{""};
- h+=&format!(r#"<tr class="{class}" data-op="detail" data-id="{}" style="height:{}px">"#,escape(&r.id),s.offsets[i+1]-s.offsets[i]);
+ let mut html=String::new();
+ if s.card{
+ for line in &s.cfg.lines{
+ html+="<div class=cn-line>";
+ for k in line{
+ if !KEYS.contains(&k.as_str())||(*closed&&k=="close"){continue}
+ let val=display.value(r,*closed,k);
+ let arrow=match k.as_str(){"dl"|"download"=>"↓","ul"|"upload"=>"↑",_=>""};
+ html+=&format!(r#"<div data-col="{k}" title="{}" class="{}"><i>{arrow}</i>{}</div>"#,escape(&val),if val=="0 B/s"{"is-zero"}else{""},field(k,&val,*closed,&marks,self.lang)?);
+ }
+ html+="</div>";
+ }
+ }else{
  for k in &s.columns{
- let val=d.value(r,*closed,k);
- h+=&format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#,attrs(s,k),escape(&val),field(k,&val,*closed,&marks,self.lang)?);
- }
- h+="</tr>";
+ let val=display.value(r,*closed,k);
+ html+=&format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#,attrs(s,k),escape(&val),field(k,&val,*closed,&marks,self.lang)?);
  }}
+ (format!("r{}",r.id),"detail",&r.id,*closed&&s.all&&!s.cfg.closed_only,html)
+ }};
+ let (node,last)=match old.remove(&id){Some(n)=>n,None=>(doc.create_element(if s.card{"div"}else{"tr"})?,String::new())};
+ if html!=last{node.set_inner_html(&html)}
+ node.set_attribute("data-op",op)?;
+ node.set_attribute("class",if op=="group"{"cn-group"}else if dim{"cn-row dim"}else{"cn-row"})?;
+ if op=="group"{node.set_attribute("data-key",key)?;node.set_attribute("aria-expanded",if s.cfg.collapsed.contains(key){"false"}else{"true"})?}else{node.set_attribute("data-id",key)?}
+ let height=s.offsets[i+1]-s.offsets[i]-if s.card&&op!="group"{8}else{0};
+ node.set_attribute("style",&format!("height:{height}px"))?;
+ if cursor.as_ref()!=Some(&node){body.insert_before(&node,cursor.as_ref().map(|v|v.as_ref()))?;}
+ cursor=node.next_element_sibling();s.nodes.insert(id,(node,html));
  }
- h+="</tbody></table>";list.set_inner_html(&h);Ok(())
+ for (node,_) in old.into_values(){node.remove()}
+ let before=s.offsets[first];let after=s.offsets.last().unwrap()-s.offsets[end];
+ if s.card{
+ list.set_attribute("style",&format!("padding-top:{before}px;padding-bottom:calc({after}px + var(--dock) + 12px)"))?;
+ }else{
+ list.remove_attribute("style")?;
+ self.find(".cn-space-top tr")?.set_attribute("style",&format!("height:{before}px"))?;
+ self.find(".cn-space-bottom tr")?.set_attribute("style",&format!("height:{after}px"))?;
+ }
+ Ok(())
  }
 }
 enum Item{Group(String,String,usize),Row(usize)}
