@@ -40,7 +40,8 @@ pub struct Filters {
 struct State {
     available: Vec<String>,
     active_count: usize,
-    pressed: Option<i32>,
+    pressed: Option<crate::ui::Press>,
+    batch_press: Option<(usize,Vec<String>)>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
     cfg: Options, all: bool, search: String, source: SourceFilter,
@@ -104,8 +105,10 @@ impl Page {
                 if let Some(p) = weak.upgrade() {
                     if let Some(pointer)=e.dyn_ref::<web_sys::PointerEvent>() {let _=p.sort_event(pointer);}
                     if name == "pointerup" {p.release(&e)}
-                    if name == "pointercancel" && let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
-                        && p.state.borrow().pressed == Some(pointer.pointer_id()) {p.cancel_press()}
+                    if name == "pointercancel" && let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>() {
+                        let matched=p.state.borrow().pressed.as_ref().is_some_and(|v|v.id==pointer.pointer_id());
+                        if matched {p.cancel_press()}
+                    }
                     let _ = p.resize(e);
                 }
             })?);
@@ -130,7 +133,7 @@ impl Page {
     }
 
     fn cancel_press(&self) {
-        let pending = self.state.borrow_mut().pressed.take();
+        let pending = {let mut s=self.state.borrow_mut();s.batch_press=None;s.pressed.take()};
         if pending.is_some() {let _ = self.refresh();}
     }
 
@@ -139,14 +142,15 @@ impl Page {
     fn release(self: &Rc<Self>, e: &Event) {
         let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>() else {return};
         let id = pointer.pointer_id();
-        if self.state.borrow().pressed != Some(id) {return}
+        let Some(start)=self.state.borrow().pressed.as_ref().filter(|v|v.id==id).map(|v|v.started) else{return};
         let weak = Rc::downgrade(self);
         let release = wasm_bindgen::closure::Closure::once_into_js(move || {
-            if let Some(p) = weak.upgrade() && p.state.borrow().pressed == Some(id) {
-                p.cancel_press();
+            if let Some(p) = weak.upgrade() {
+                let pending=p.state.borrow().pressed.as_ref().is_some_and(|v|v.id==id && v.started==start);
+                if pending {p.cancel_press();}
             }
         });
-        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(release.unchecked_ref(), 0);
+        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(release.unchecked_ref(), crate::ui::CLICK_FALLBACK_MS);
     }
 
     fn resize(&self, e: Event) -> Result {
@@ -175,6 +179,18 @@ impl Page {
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
         if target.closest("#cn-proxies")?.is_some(){return Ok(())}
+        if e.type_()=="click" {
+            let mut s=self.state.borrow_mut();
+            let press=s.pressed.take();
+            let batch=s.batch_press.take();
+            if press.is_some() || target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some(){
+                if !crate::ui::Press::accepts(press.as_ref(),&target,&e,&self.session.borrow())?
+                    || batch.is_some_and(|(active,ids)|active!=s.active_count || ids!=s.targets){
+                    e.prevent_default();
+                    return Ok(())
+                }
+            }
+        }
         if e.type_()=="keydown" && e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape" && self.drag.borrow_mut().take().is_some() {
             e.prevent_default();
             return Ok(())
@@ -193,7 +209,8 @@ impl Page {
             if let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
                 && pointer.is_primary() && pointer.button() == 0 && !pointer.ctrl_key()
                 && target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some() {
-                s.pressed = Some(pointer.pointer_id());
+                s.pressed=Some(crate::ui::Press::start(&target,pointer,&self.session.borrow())?);
+                s.batch_press=target.closest("[data-op=batch]")?.map(|_|(s.active_count,s.targets.clone()));
             }
             // Keep focus in the input so clearing cannot commit a history entry.
             if target.closest("[data-op=clear]")?.is_some() {e.prevent_default()}

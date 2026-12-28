@@ -163,7 +163,7 @@ impl Page {
     }
     fn draw(&self,force:bool)->Result{
         let s=self.session.borrow();let p=&s.data.proxies;let map=&p.visible;
-        if self.held.get().is_some_and(|(_,g,epoch,_)|g==s.generation&&epoch==s.proxy_epoch)
+        if self.held.borrow().as_ref().is_some_and(|p|!p.secondary&&p.generation==s.generation&&p.epoch==s.proxy_epoch)
             && !force{return Ok(())}
         let root=if self.panel{self.root.clone()}else{self.find("#px-scroll")?};
         let width=root.client_width();let y=root.scroll_top();

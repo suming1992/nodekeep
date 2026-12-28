@@ -138,7 +138,7 @@ impl Page{
             rest.retain(|n|!names.contains(n));
             if state.active_id==f.id{list.retain(|n|names.contains(n.as_str()));}
             tab(&f.id,f.label(l),names.len());
-            let _=write!(rows,r#"<div class="pf-row" data-sort-item="{i}"><i data-sort-handle>{}</i>{}<span>{}</span><small>{}</small><button data-p="edit" aria-label="{}">{}</button></div>"#,icons::BARS3,icons::FOLDER,esc(f.label(l)),names.len(),t("Edit","编辑"),icons::PENCIL_SQUARE);
+            let _=write!(rows,r#"<div class="pf-row" data-folder="{}" data-sort-item="{i}"><i data-sort-handle>{}</i>{}<span>{}</span><small>{}</small><button data-p="edit" aria-label="{}">{}</button></div>"#,esc(&f.id),icons::BARS3,icons::FOLDER,esc(f.label(l)),names.len(),t("Edit","编辑"),icons::PENCIL_SQUARE);
         }
         if !rest.is_empty(){tab(OTHER,t("Uncategorized","未分类"),rest.len());}
         if state.active_id==OTHER{list.retain(|n|rest.contains(n.as_str()));}
@@ -273,6 +273,7 @@ impl Page{
                         let name=f.label(self.lang);
                         let msg=if self.lang==Language::Chinese{format!("确认删除文件夹「{name}」？")}else{format!("Delete folder “{name}”?")};
                         self.find("#px-delete p")?.set_text_content(Some(&msg));
+                        self.find("#px-delete")?.set_attribute("data-folder",&f.id)?;
                         self.find("#px-delete")?.unchecked_ref::<HtmlDialogElement>().show_modal()?;return Ok(true)
                     }
                     "confirm"=>{self.find("#px-delete")?.unchecked_ref::<HtmlDialogElement>().close();s.folders.remove(i);s.edit=None;s.active_id=ALL.into();}

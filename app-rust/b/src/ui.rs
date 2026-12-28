@@ -152,3 +152,39 @@ impl Expansion {
         Ok(())
     }
 }
+
+// Keep only business identifiers, never the live DOM tree. A reused element
+// can represent another row, action, group or folder before click arrives.
+pub struct Press {
+    pub id:i32,
+    pub started:f64,
+    pub secondary:bool,
+    pub generation:u64,
+    pub epoch:u64,
+    target:Vec<Option<String>>,
+}
+impl Press {
+    fn target(el:&Element)->Result<Vec<Option<String>>>{
+        ["data-p","data-group","data-node","data-link","data-tab","data-folder",
+         "data-edit","data-rule","data-confirm","data-op","data-id","data-key"]
+            .iter().map(|name|Ok(el.closest(&format!("[{name}]"))?
+                .and_then(|e|e.get_attribute(name)))).collect()
+    }
+    pub fn start(el:&Element,p:&web_sys::PointerEvent,s:&crate::session::Session)->Result<Self>{
+        Ok(Self{id:p.pointer_id(),started:p.time_stamp(),secondary:p.button()==2,generation:s.generation,
+            epoch:s.proxy_epoch,target:Self::target(el)?})
+    }
+    pub fn accepts(press:Option<&Self>,el:&Element,event:&web_sys::Event,s:&crate::session::Session)->Result<bool>{
+        let pointer=event.dyn_ref::<web_sys::PointerEvent>();
+        // Keyboard activation and accessibility clicks have no pointer sequence.
+        let physical=event.dyn_ref::<web_sys::MouseEvent>().is_some_and(|e|e.detail()>0)
+            || pointer.is_some_and(|p|!p.pointer_type().is_empty());
+        let Some(origin)=press else{return Ok(!physical)};
+        Ok((!origin.secondary || event.type_()=="contextmenu") && origin.generation==s.generation && origin.epoch==s.proxy_epoch
+            && pointer.is_none_or(|p|p.pointer_id()<=0 || p.pointer_id()==origin.id)
+            && origin.target==Self::target(el)?)
+    }
+}
+// The browser can synthesize click several tasks after touchend. A click
+// consumes the press synchronously. This deadline only handles missing clicks.
+pub const CLICK_FALLBACK_MS:i32=500;
