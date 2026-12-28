@@ -48,6 +48,7 @@ struct State {
 }
 
 pub struct Page {
+    proxy: RefCell<Option<Rc<crate::proxy_page::Page>>>,
     backends: Vec<(String,String)>,
     root: Element, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>,
     drag: RefCell<Option<controls::SortDrag>>,
@@ -71,7 +72,7 @@ impl Page {
         cfg.migrate_labels();
         let backends = backends.iter().map(|b|(b.id.clone(),b.label.clone().filter(|v|!v.is_empty()).unwrap_or_else(||b.id.clone()))).collect();
         let Filters {all, search, source} = session.borrow().connection_filters.clone();
-        let page = Rc::new(Self {backends, root, session, lang, storage, drag: Default::default(), controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let page = Rc::new(Self {proxy:Default::default(),backends, root, session, lang, storage, drag: Default::default(), controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_attribute("data-control-host", "")?;
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
@@ -173,6 +174,7 @@ impl Page {
 
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
+        if target.closest("#cn-proxies")?.is_some(){return Ok(())}
         if e.type_()=="keydown" && e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape" && self.drag.borrow_mut().take().is_some() {
             e.prevent_default();
             return Ok(())
@@ -315,9 +317,13 @@ impl Page {
         let mut s = self.state.borrow_mut();
         let card = s.cfg.mode == "card" || (s.cfg.mode == "auto" && web_sys::window().unwrap().inner_width()?.as_f64().unwrap_or(1024.)<=768.);
         let rev = (session.generation, if c.paused() {u64::MAX} else {session.data.revisions[2]}, card);
-        if s.revision.is_some_and(|r|r.0 != session.generation) {self.find("#cn-detail")?.set_text_content(None);
+        if s.revision.is_some_and(|r|r.0 != session.generation) {self.proxy.take();self.find("#cn-detail")?.set_text_content(None);
             s.busy.clear();
             self.find("#cn-message")?.set_text_content(None);}
+        if self.proxy.borrow().is_some(){
+            if self.find("#cn-detail dialog[open]").is_err(){self.proxy.take();}
+            else if self.find("#cn-proxies:not([hidden])").is_ok() && let Some(p)=self.proxy.borrow().as_ref(){p.refresh(false)?;}
+        }
         let batch = self.find("[data-op=batch]")?;
         if s.busy.contains("") || session.phase != crate::session::Phase::Online || s.all && s.cfg.closed_only {batch.set_attribute("disabled", "")?} else {batch.remove_attribute("disabled")?}
         if s.pressed.is_some() && s.revision.is_some_and(|r|r.0 == session.generation) {return Ok(())}
@@ -327,7 +333,7 @@ impl Page {
             s.card_open.clear();
             s.backend = backend.into();
             for id in ["cn-dialog","cn-more","cn-labels"] {self.dialog(id)?.close()}
-            self.find("#cn-detail")?.set_text_content(None);}
+            self.proxy.take();self.find("#cn-detail")?.set_text_content(None);}
         s.card = card;
         s.revision = Some(rev);
         let data = c.published();
@@ -470,6 +476,12 @@ impl Page {
                 let _ = node.set_attribute("tabindex", "-1");
                 let _ = node.unchecked_ref::<web_sys::HtmlElement>().focus();
                 panel.set_inner_html(&crate::connection_detail::content(row, *closed, &display));
+                self.proxy.take();
+                if let Some(start)=row.chain_list.last(){
+                    let p=crate::proxy_page::Page::attach(self.find("#cn-proxies")?,self.session.clone(),self.lang,true)?;
+                    p.path(start.clone());
+                    self.proxy.replace(Some(p));
+                }
                 let dialog = self.find("#cn-detail dialog")?.dyn_into::<web_sys::HtmlDialogElement>()?;
                 dialog.show_modal()?;
                 crate::connection_detail::lookup(self.find("#cn-geo")?, self.storage.as_ref(), &display.value(row, *closed, "destination"), self.lang);
@@ -477,15 +489,14 @@ impl Page {
             },
             "dismiss" => {self.find("#cn-detail dialog")?.unchecked_ref::<web_sys::HtmlDialogElement>().close();
                 return Ok(())},
-            "raw"|"overview" => {
-                for key in ["raw","overview"] {
-                    self.find(&format!("#cn-detail [data-op={key}]"))?.set_attribute("aria-selected",if key==op {"true"} else {"false"})?;
+            "raw"|"overview"|"proxies" => {
+                for key in ["raw","overview","proxies"] {
+                    if let Ok(tab)=self.find(&format!("#cn-detail [data-op={key}]")){
+                        tab.set_attribute("aria-selected",if key==op {"true"} else {"false"})?;
+                        self.find(&format!("#cn-{key}"))?.toggle_attribute_with_force("hidden",key!=op)?;
+                    }
                 }
-                let raw = self.find("#cn-raw")?;
-                let overview = self.find("#cn-overview")?;
-                let (visible, hidden) = if op == "raw" {(raw, overview)} else {(overview, raw)};
-                visible.remove_attribute("hidden")?;
-                hidden.set_attribute("hidden", "")?;
+                if op=="proxies" && let Some(p)=self.proxy.borrow().as_ref(){p.refresh(true)?;p.scroll_selected()?;}
                 return Ok(())
             },
             "labels" => {
@@ -644,7 +655,7 @@ impl Page {
                                 let val = display.value(r, *closed, k);
                                 let arrow = match k.as_str() {"dl" => icons::ARROW_DOWN, "ul" => icons::ARROW_UP,
                                     "download" => icons::ARROW_DOWN_TRAY, "upload" => icons::ARROW_UP_TRAY, _ => ""};
-                                html += &format!(r#"<div data-col="{k}" title="{}" class="{}"><i>{arrow}</i>{}</div>"#, escape(&val), if val == "0 B/s" {"is-zero"} else {""}, field(k, &val, *closed, &marks, self.lang)?);
+                                html += &format!(r#"<div data-col="{k}" title="{}" class="{}"><i>{arrow}</i>{}</div>"#, escape(&val), if val == "0 B/s" {"is-zero"} else {""}, field(k, &val, *closed, &marks, self.lang, false)?);
                             }
                             html += "</div>";
                         }
@@ -655,7 +666,7 @@ impl Page {
                                 continue
                             }
                             let val = display.value(r, *closed, k);
-                            html += &format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#, attrs(s, k), escape(&val), field(k, &val, *closed, &marks, self.lang)?);
+                            html += &format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#, attrs(s, k), escape(&val), field(k, &val, *closed, &marks, self.lang, true)?);
                         }}
                     (format!("r{}", r.id), "detail", &r.id, *closed && s.all && !s.cfg.closed_only, html)
                 }};
@@ -731,7 +742,7 @@ fn attrs(s: &State, k: &str) -> String {
     format!(r#"class="{}" style="{style}""#, if numeric(k) {"num-col"} else {""})
 }
 
-fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Language) -> Result<String> {
+fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Language, table:bool) -> Result<String> {
     if k == "close" {return Ok(if closed {String::new()} else {button("close", title(k, lang), icons::X_MARK)})}
     let speed = matches!(k, "dl"|"ul");
     let class = if speed && v == "0 B/s" {"speed is-zero"} else if speed {"speed"} else {""};
@@ -751,6 +762,7 @@ fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Languag
             }}
     }
     let mut h = format!(r#"<span class="num {class}">"#);
+    if table&&k=="outbound"{h+=&crate::color_icon::icon(v,16,4,0);}
     if spans.is_empty() && k != "chains" {
         if let Some(i) = split {h += &escape(&v[..i]);
             h += "<span class=\"unit\">";
@@ -769,6 +781,10 @@ fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Languag
             if Some(i) == split {h += "<span class=\"unit\">"}
             if hit && !marked {h += "<mark>";
                 marked = true}
+            if k=="chains"&&(i==0||v[..i].ends_with(" → ")){
+                let name=v[i..].split(" → ").next().unwrap_or_default();
+                h+=&crate::color_icon::icon(name,16,4,0);
+            }
             // Retain the original separator in copied text and in UTF-16 offsets.
             if k == "chains" && ch == '→' && v[..i].ends_with(' ') && v[i..].starts_with("→ ") {
                 h += r#"<span class="cn-separator">→"#;

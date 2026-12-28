@@ -24,9 +24,12 @@ pub fn content(r: &Row, closed: bool, display: &Display) -> String {
     if !source.is_empty() {
         h += &format!(r#"<button data-op="labels" data-key="{}">{} {}</button>"#, escape(source), icons::PENCIL_SQUARE, t("Source IP labels", "源IP标签"));
     }
+    let proxies=if r.chain_list.is_empty(){String::new()}else{
+        format!(r#"<button role="tab" data-op="proxies" aria-selected="false">{}</button>"#,t("Proxies","代理"))
+    };
     h+=&format!(r#"<button data-close-dialog data-op="dismiss" aria-label="{}">{}</button></div>
       <div class="cn-details"><div role="tablist" class="cn-tabs">
-      <button role="tab" data-op="overview" aria-selected="true">{}</button><button role="tab" data-op="raw" aria-selected="false">{}</button></div>
+      <button role="tab" data-op="overview" aria-selected="true">{}</button><button role="tab" data-op="raw" aria-selected="false">{}</button>{proxies}</div>
       <div id="cn-overview" class="cn-panel">"#,t("Close","关闭"),icons::X_MARK,t("Overview","概览"),t("Raw data","原始数据"));
     for (label, keys) in [
     (t("Basic", "基本"), "id type time rule process user"),
@@ -50,7 +53,23 @@ pub fn content(r: &Row, closed: bool, display: &Display) -> String {
         if !rows.is_empty() {h += &format!("<section><h3>{label}</h3><dl>{rows}</dl></section>")}
         if keys.starts_with("source") {h += "<div id=cn-geo hidden></div>"}
     }
-    h += &format!(r#"</div><pre id="cn-raw" class="cn-panel" hidden>{}</pre></div></dialog>"#, escape(&serde_json::to_string_pretty(&raw).unwrap_or_default()));
+    h += r#"</div><pre id="cn-raw" class="cn-panel" hidden>"#;
+    // Preserve the JSON verbatim for selection and copy, including escaped names.
+    let mut chain=false;
+    for line in serde_json::to_string_pretty(&raw).unwrap_or_default().split_inclusive('\n'){
+        if chain {
+            let token=line.trim().trim_end_matches(',');
+            if let Ok(name)=serde_json::from_str::<String>(token){
+                h+=&line[..line.len()-line.trim_start().len()];
+                h+=&crate::color_icon::icon(&name,16,0,0);
+                h+=&escape(line.trim_start());
+                continue
+            }
+        }
+        chain=line.trim()==r#""chainList": ["#;
+        h+=&escape(line);
+    }
+    h+=r#"</pre><div id="cn-proxies" class="cn-panel" hidden></div></div></dialog>"#;
     h
 }
 

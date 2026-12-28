@@ -25,7 +25,7 @@ web-sys = { version = "=0.3.107", features = [
     "CssStyleDeclaration", "Document", "FontFaceSet", "DomRect", "Element", "Event", "EventTarget",
     "Headers", "History", "HtmlCanvasElement", "HtmlElement", "HtmlDialogElement", "HtmlTextAreaElement", "HtmlInputElement",
     "HtmlSelectElement", "Location", "MediaQueryList", "MessageEvent", "Navigator",
-    "NodeList", "PageTransitionEvent", "PointerEvent", "Request", "RequestInit", "RequestRedirect", "ResizeObserver",
+    "NodeList", "PageTransitionEvent", "WheelEvent", "PointerEvent", "Request", "RequestInit", "RequestRedirect", "ResizeObserver",
     "ReadableStream", "ReadableStreamDefaultReader", "Response", "Storage", "StorageEvent", "Url", "WebSocket", "Window",
 ] }
 

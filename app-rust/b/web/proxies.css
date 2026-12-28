@@ -159,3 +159,18 @@
 .pf-names{max-height:256px;overflow:auto}
 .pf-names label{display:flex;gap:6px;align-items:center;height:28px;padding:0 6px;font-size:12px;cursor:pointer}
 @media(min-width:769px){#px-folders{background:color-mix(in srgb,var(--panel) 80%,transparent);backdrop-filter:blur(24px)}}
+#cn-detail #cn-proxies.cn-panel,#px-chain .dialog-body{padding:0}
+#cn-proxies[hidden]{display:none!important}
+.px-path{margin:12px 12px 0;padding:2px;height:26px;border-radius:24px;background:color-mix(in srgb,var(--text) 4%,var(--panel));scrollbar-width:none}
+#px-chain .px-path{position:sticky;top:0;z-index:2}
+#cn-proxies .px-path button,#px-chain .px-path button{flex:none;color:inherit;line-height:20px;font-size:12px;height:22px!important;padding:0 10px!important;border-radius:22px!important;transition:background .2s}
+#cn-proxies .px-path button:hover,#px-chain .px-path button:hover{background:color-mix(in srgb,var(--text) 8%,transparent)}
+.px-path button[aria-pressed=true]{background:light-dark(#3a3a3a,#5e5e5e)!important;color:#f5f5f7!important;box-shadow:0 1px 2px #0002}
+.px-path button:disabled{opacity:.6!important;cursor:not-allowed!important}
+.px-path>span{margin-left:auto;margin-right:8px}
+#cn-proxies .px-path>svg,#px-chain .px-path>svg{width:12px;height:12px}
+#cn-proxies .px-node,#cn-proxies .px-card{line-height:normal;text-align:left}
+#cn-proxies .px-line button{background:none;border:0}
+#cn-proxies .px-head .px-title{font-size:17px}
+#cn-proxies .px-card{overflow-wrap:normal}
+#cn-proxies .px-body,#px-chain .px-body{max-height:none;overflow:visible}

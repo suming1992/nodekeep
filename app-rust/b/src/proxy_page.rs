@@ -83,7 +83,7 @@ impl Page {
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
         let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
-        for event in ["click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
+        for event in ["wheel","click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
         }
@@ -122,10 +122,29 @@ impl Page {
         Ok(page)
     }
     pub fn path(&self,start:String){self.chain.replace((start.clone(),start));self.seen.set(None);}
+    pub fn scroll_selected(&self)->Result{
+        let parent=if self.panel{self.root.clone()}else{self.find(".px-path-panel")?};
+        if let Some(n)=parent.query_selector("[aria-checked=true]")?{
+            let r=n.get_bounding_client_rect();let p=parent.get_bounding_client_rect();
+            if r.bottom()>p.bottom()||r.top()<p.top(){
+                parent.set_scroll_top(parent.scroll_top()+(r.top()-p.top()) as i32-parent.client_height()/2);
+            }
+        }
+        Ok(())
+    }
     fn event(self:&Rc<Self>,e:Event)->Result{
         let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()) else{return Ok(())};
         let kind=e.type_();
         let key=e.dyn_ref::<web_sys::KeyboardEvent>().map(|k|k.key()).unwrap_or_default();
+        if kind=="wheel"{
+            if let Some(path)=el.closest(".px-path")? && path.scroll_width()>path.client_width(){
+                let wheel=e.unchecked_ref::<web_sys::WheelEvent>();
+                if wheel.delta_y().abs()>wheel.delta_x().abs(){
+                    path.set_scroll_left(path.scroll_left()+wheel.delta_y() as i32);e.prevent_default();
+                }
+            }
+            return Ok(())
+        }
         if kind=="pointerdown"{self.held.set(true);}
         if kind=="click" && Controls::activate_trigger(&el)?{return Ok(())}
         let target=el.closest("button[data-select],[data-tip]")?.unwrap_or_else(||el.clone());
@@ -185,6 +204,7 @@ impl Page {
                 }
                 _=>return Ok(())
             }
+            if matches!(op.as_str(),"chain"|"path"){self.refresh(true)?;return self.scroll_selected()}
             if op=="mode"{self.cfg.replace(Options::load());}
         }else{return Ok(())}
         if !self.panel{SEARCH.with(|q|q.replace(self.query.borrow().clone()));}
