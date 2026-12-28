@@ -102,14 +102,20 @@ impl Page {
             page.listeners.borrow_mut().push(Listener::new(doc, name, move|e|{
                 if let Some(p) = weak.upgrade() {
                     if let Some(pointer)=e.dyn_ref::<web_sys::PointerEvent>() {let _=p.sort_event(pointer);}
-                    if matches!(name, "pointerup"|"pointercancel") {p.release(&e)}
+                    if name == "pointerup" {p.release(&e)}
+                    if name == "pointercancel" && let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
+                        && p.state.borrow().pressed == Some(pointer.pointer_id()) {p.cancel_press()}
                     let _ = p.resize(e);
                 }
             })?);
         }
         let weak = Rc::downgrade(&page);
+        page.listeners.borrow_mut().push(Listener::new(doc, "contextmenu", move |_| {
+            if let Some(p) = weak.upgrade() {p.cancel_press()}
+        })?);
+        let weak = Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(), "blur", move |_| {
-            if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None; p.drag.borrow_mut().take();}
+            if let Some(p) = weak.upgrade() {p.drag.borrow_mut().take(); p.cancel_press();}
         })?);
         page.mount_controls(doc)?;
         page.mount_settings()?;
@@ -122,6 +128,11 @@ impl Page {
         if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = store.set_item(KEY, &json);}
     }
 
+    fn cancel_press(&self) {
+        let pending = self.state.borrow_mut().pressed.take();
+        if pending.is_some() {let _ = self.refresh();}
+    }
+
     // A pointerup precedes click. Keep the DOM and its request snapshot intact
     // through click dispatch, including when the connection stream has advanced.
     fn release(self: &Rc<Self>, e: &Event) {
@@ -131,8 +142,7 @@ impl Page {
         let weak = Rc::downgrade(self);
         let release = wasm_bindgen::closure::Closure::once_into_js(move || {
             if let Some(p) = weak.upgrade() && p.state.borrow().pressed == Some(id) {
-                p.state.borrow_mut().pressed = None;
-                let _ = p.refresh();
+                p.cancel_press();
             }
         });
         let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(release.unchecked_ref(), 0);
@@ -179,7 +189,7 @@ impl Page {
         let Ok(mut s) = self.state.try_borrow_mut() else {return Ok(())};
         if e.type_() == "pointerdown" {
             if let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
-                && pointer.is_primary() && pointer.button() == 0
+                && pointer.is_primary() && pointer.button() == 0 && !pointer.ctrl_key()
                 && target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some() {
                 s.pressed = Some(pointer.pointer_id());
             }

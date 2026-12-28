@@ -252,7 +252,16 @@ impl Page {
             Ok(row.query_selector(sel)?.ok_or(JsValue::NULL)?.unchecked_ref::<HtmlInputElement>().value())
         };
         let checked=row.query_selector_all("input:checked")?;
-        let ids=(0..checked.length()).filter_map(|i|checked.item(i)).map(|el|el.unchecked_ref::<HtmlInputElement>().value()).collect::<Vec<_>>();
+        let mut ids=(0..checked.length()).filter_map(|i|checked.item(i)).map(|el|el.unchecked_ref::<HtmlInputElement>().value()).collect::<Vec<_>>();
+        // Deleted backends have no checkbox. Editing the text must not
+        // silently turn their scoped label into a global one.
+        if let Some(i) = row.get_attribute("data-sort-item").and_then(|v| v.parse::<usize>().ok()) {
+            let state = self.state.borrow();
+            let label = state.cfg.source_labels.as_ref().and_then(|labels| labels.get(i)).ok_or(JsValue::NULL)?;
+            if let Some(scope) = &label.scope {
+                ids.extend(scope.iter().filter(|id| !self.backends.iter().any(|(key, _)| key == *id)).cloned());
+            }
+        }
         Ok(Label{key:value("[data-label-key]")?,label:value("[data-label-value]")?,scope:(!ids.is_empty()).then_some(ids)})
     }
 
