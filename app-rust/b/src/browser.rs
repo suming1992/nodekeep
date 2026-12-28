@@ -346,8 +346,24 @@ impl App {
             "dismiss-skip"=>element(&self.document,"skip-notice")?.set_attribute("hidden","")?,
             "recover-storage"=>{
                 if self.storage.as_ref().is_some_and(|s|crate::migration::recover(s).is_ok()){
+                    let old=self.prefs.clone();
                     self.storage_warning()?;self.reload_preferences(false)?;
-                    self.import_notice("Restored readable settings or defaults where unavailable. Automatic disconnect is off.","已恢复可读旧设置，无旧值的项目使用默认值。自动断开保持关闭。");
+                    let lang=self.prefs.language;
+                    let mut message=lang.text("Settings restored. Missing values use defaults. Automatic disconnect is off.","已恢复设置，缺失项使用默认值。自动断开保持关闭。").to_owned();
+                    let mut names=Vec::new();
+                    for backend in &self.prefs.backends{
+                        if old.backend(&backend.id).is_some(){continue}
+                        let host=web_sys::Url::new(&backend.endpoint).map(|url|url.hostname()).unwrap_or_default();
+                        let label=backend.label.as_deref().map(str::trim).filter(|name|!name.is_empty()&&!name.contains("://")
+                            &&(host.is_empty()||!name.contains(&host))&&!self.prefs.backends.iter().any(|b|!b.password.is_empty()&&name.contains(&b.password)));
+                        names.push(label.unwrap_or(lang.text("Unnamed backend","未命名后端")));
+                    }
+                    if !names.is_empty(){
+                        message+=lang.text(" Restored backends: "," 恢复的后端为 ");
+                        message+=&names.join(lang.text(", ","、"));
+                    }
+                    self.feedback_lifetime.set(FeedbackLifetime::Page);
+                    set_text(&self.document,"feedback",&message);
                 }else{self.feedback("Enable storage or free space first","请允许本地存储或清理空间后重试")}
             }
             "import-file"|"export-settings"|"import-url"|"reset-settings"|"save-import"=>{

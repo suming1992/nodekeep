@@ -171,7 +171,13 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         JsFuture::from(r.text()?).await?
     }.as_string().ok_or(JsValue::NULL)?;
     if text.len()>LIMIT{return Err(JsValue::NULL)}
-    let mut data:Map=serde_json::from_str(&text).map_err(|_|JsValue::NULL)?;
+    let raw=serde_json::from_str::<V>(&text).map_err(|_|JsValue::NULL)?;
+    let V::Object(entries)=raw else{return Err(JsValue::NULL)};
+    let mut data=Map::new();
+    for (key,value) in entries{
+        let V::String(value)=value else{return Err(key.strip_prefix("config/").unwrap_or("").into())};
+        data.insert(key,value);
+    }
     let hash=digest(&data);
     if name=="auto-url"&&m.get(HASH)==Some(&hash){return Ok(())}
     let current=export(&m).map_err(|_|JsValue::NULL)?;
@@ -184,7 +190,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
     ]{
         if let Some(v)=data.remove(&format!("config/{old}")){
             let key=format!("config/{new}");
-            if data.contains_key(&key){skipped+=1;continue}
+            if data.contains_key(&key){continue}
             let value=match new{
                 "connection-display-style"=>match v.as_str(){"true"=>"card","false"=>"table",_=>return Err(new.into())},
                 "earth-ip-info-api"=>match v.as_str(){"china"=>"ipip.net","global"=>"ip.sb",_=>{skipped+=1;continue}},
@@ -193,7 +199,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
             data.insert(key,value.into());
         }
     }
-    if let Some(v)=data.get("config/geoip-info-api").cloned().filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")){
+    if !current.contains_key("ip-check-secondary-api")&&let Some(v)=data.get("config/geoip-info-api").cloned().filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")){
         data.entry("config/ip-check-secondary-api".into()).or_insert(v);
     }
     for (key,v) in data{

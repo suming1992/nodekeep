@@ -14,6 +14,7 @@ thread_local!{ static CURRENT:RefCell<Option<Map>>=const{RefCell::new(None)}; }
 thread_local! {
     static SKIPPED:Cell<usize>=const{Cell::new(0)};
     static UNSAFE:Cell<bool>=const{Cell::new(true)};
+    static PLACEHOLDER:Cell<bool>=const{Cell::new(false)};
     static MEMORY_ONLY:Cell<bool>=const{Cell::new(false)};
 }
 pub fn skipped()->usize{SKIPPED.with(Cell::get)}
@@ -76,19 +77,26 @@ pub fn load(s:&Storage)->Result<Map,()>{
 }
 pub fn commit(s:&Storage,m:Map)->Result<(),()>{
     s.set_item(KEY,&serde_json::to_string(&m).map_err(|_|())?).map_err(|_|())?;
+    PLACEHOLDER.with(|v|v.set(false));
     MEMORY_ONLY.with(|v|v.set(false));
     CURRENT.with(|v|v.replace(Some(m)));
     Ok(())
 }
 pub fn recover(s:&Storage)->Result<(),()>{
-    let mut m=match load(s){Ok(m)=>m,Err(_)=>inherit(s)?};
+    // A cold-start placeholder has no user data. A running page can still
+    // hold a valid, newer copy after another tab damages the stored JSON.
+    let mut m=match load(s){
+        Ok(m)=>m,
+        Err(_) if !PLACEHOLDER.with(Cell::get)=>CURRENT.with(|v|v.borrow().clone()).ok_or(())?,
+        Err(_)=>inherit(s)?
+    };
     quarantine(&mut m);
     commit(s,m)?;
     UNSAFE.with(|v|v.set(false));
     Ok(())
 }
 pub fn reload(s:&Storage)->Vec<String>{
-    let mut next=snapshot(s).unwrap_or_else(|_|{
+    let mut next=snapshot(s).inspect(|_|PLACEHOLDER.with(|v|v.set(false))).unwrap_or_else(|_|{
         let mut m=CURRENT.with(|v|v.borrow().clone()).unwrap_or_default();
         quarantine(&mut m);m
     });
@@ -231,6 +239,7 @@ pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
 pub fn init(s:&Storage)->Result<(),()>{
     SKIPPED.with(|n|n.set(0));
     seed(s).inspect_err(|_|{
+        PLACEHOLDER.with(|v|v.set(true));
         let mut m=Map::new();
         m.insert(P.into(),json!({"backends_imported":true}).to_string());
         quarantine(&mut m);
