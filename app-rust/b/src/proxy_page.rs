@@ -235,8 +235,8 @@ impl Page {
                 return Ok(())
             }
         }
-        if kind=="mouseover" && el.closest(".px-name,.px-pill")?.is_some(){
-            if let Some(label)=el.closest(".px-name")? && label.scroll_width()<=label.client_width(){return Ok(())}
+        if kind=="mouseover" && el.closest(".px-name,.px-meta,.px-pill")?.is_some(){
+            if let Some(label)=el.closest(".px-name,.px-meta")? && label.scroll_width()<=label.client_width(){return Ok(())}
             if web_sys::window().unwrap().match_media("(hover:none)")?.is_some_and(|m|m.matches()){return Ok(())}
         }
         if kind=="click" && el.closest("#px-mobile")?.is_some() && el.id()!="px-mobile"
@@ -325,7 +325,7 @@ impl Page {
                 "chain"=>{
                     let next=attr(&button,"data-link");
                     if self.panel||button.closest("#px-chain")?.is_some(){self.chain.borrow_mut().1=next;}
-                    else{self.find("#px-chain-title")?.set_text_content(Some(&group));self.chain.replace((group,next));self.find("#px-chain")?.unchecked_ref::<HtmlDialogElement>().show_modal()?;}
+                    else{self.find("#px-chain-title")?.set_text_content(Some(&group));self.chain.replace((group,next));let dialog=self.find("#px-chain")?.unchecked_into::<HtmlDialogElement>();dialog.show_modal()?;dialog.focus()?;}
                 }
                 _=>return Ok(())
             }

@@ -46,3 +46,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## sing-box logo
+
+The mobile proxy header uses the unchanged logo from NodeKeep 4.0.0-beta.14, commit 79e63b6, src/assets/images/sing-box.svg (local copy in app-rust/b/src/sing-box.svg). No endorsement is implied. Before release, verify permission to use and redistribute the logo, including applicable trademark terms, separately from the software license.

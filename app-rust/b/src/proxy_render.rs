@@ -58,13 +58,16 @@ impl Render<'_>{
                 h+=&format!(r#"<div class="px-filter" data-p="stay"><input data-filter value="{}" placeholder="{} | Regex">{}</div>"#,esc(q),l.text("Search","搜索"),btn("reset",l.text("Clear","清空"),icons::X_MARK));
             }else{h+=&btn("filter",l.text("Search","搜索"),icons::MAGNIFYING_GLASS);}
         }
+        let mut hide=String::new();
         if c.manage {
             let hidden=c.hidden.get(&g.tag)==Some(&true);
             let label=if hidden{l.text("Show group","显示代理组")}else{l.text("Hide group","隐藏代理组")};
-            let _=write!(h,r#"<button data-p="hide" data-tip="{label}" data-delay="500" aria-label="{label}" class="{}">{}</button>"#,if hidden{"add"}else{""},if hidden{icons::PLUS_CIRCLE_SOLID}else{icons::MINUS_CIRCLE_SOLID});
+            let _=write!(hide,r#"<button data-p="hide" data-tip="{label}" data-delay="500" aria-label="{label}" class="{}">{}</button>"#,if hidden{"add"}else{""},if hidden{icons::PLUS_CIRCLE_SOLID}else{icons::MINUS_CIRCLE_SOLID});
         }
-        if !mobile{h+=&self.pill(g,None);}
-        h+="</div><div class=px-second><div class=px-now>";
+        if !mobile{h+=&hide;h+=&self.pill(g,None);}
+        h+="</div><div class=px-second>";
+        if mobile{h+=&hide;}
+        h+="<div class=px-now>";
         if !g.selected.is_empty(){
             h+=icons::ARROW_RIGHT_CIRCLE;
             let name=esc(&g.selected);
@@ -196,7 +199,7 @@ impl Page {
         self.root.toggle_attribute_with_force("data-unselect",flag("disable-proxies-page-text-select",true))?;
         if let Some(b)=&s.profile{
             let name=esc(b.label.as_deref().filter(|n|!n.is_empty()).unwrap_or(&b.endpoint));
-            let version=s.data.version.as_ref().map(|v|format!("{} sing-box {} <small>API v{}</small>",icons::SERVER,esc(&v.version),v.api)).unwrap_or_default();
+            let version=s.data.version.as_ref().map(|v|format!("{} sing-box {} <small>API v{}</small>",include_str!("sing-box.svg"),esc(&v.version),v.api)).unwrap_or_default();
             ui::patch(&self.find("#px-back")?,&format!(r##"<a href="#/setup"><i class="{}"></i>{name}{}</a><span>{version}</span>"##,if online{"online"}else if s.phase==Phase::Connecting{"ui-spin"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
         }
         self.root.toggle_attribute_with_force("data-bounce",flag("scroll-animation-effect",true))?;
