@@ -1,0 +1,181 @@
+// One storage commit for every configuration change. Existing Rust and Vue
+// namespaces are only used for the initial seed, never for reset fallback.
+use crate::{settings,log_settings,connection_fields};
+use serde_json::{Value as V,json};
+use web_sys::Storage;
+use std::{collections::BTreeMap,cell::RefCell};
+pub const KEY:&str="nodekeep-rust-b/settings-v2";
+pub const C:&str="nodekeep-rust-b/connections-v1";
+pub const L:&str=log_settings::KEY;
+pub const P:&str=settings::KEY;
+pub type Map=BTreeMap<String,String>;
+thread_local!{ static CURRENT:RefCell<Option<Map>>=const{RefCell::new(None)}; }
+
+pub fn load(s:&Storage)->Result<Map,()>{
+    let raw=s.get_item(KEY).map_err(|_|())?.ok_or(())?;
+    serde_json::from_str(&raw).map_err(|_|())
+}
+pub fn commit(s:&Storage,m:Map)->Result<(),()>{
+    s.set_item(KEY,&serde_json::to_string(&m).map_err(|_|())?).map_err(|_|())?;
+    CURRENT.with(|v|v.replace(Some(m)));
+    Ok(())
+}
+pub fn reload(s:&Storage){CURRENT.with(|v|v.replace(load(s).ok()));}
+pub fn read(s:&Storage,k:&str)->Option<String>{
+    CURRENT.with(|v| match v.borrow().as_ref(){
+        Some(m)=>m.get(k).cloned(),None=>s.get_item(k).ok().flatten()
+    })
+}
+pub fn write(s:&Storage,k:&str,val:&str)->Result<(),()>{
+    let mut m=load(s)?;
+    if k==C {
+        let c:V=serde_json::from_str(val).map_err(|_|())?;
+        let mut l=object(&m,L)?;
+        l["labels"]=c["source_labels"].clone();
+        l["density"]=json!(if c["small"]==true{"small"}else{"large"});
+        m.insert(L.into(),l.to_string());
+    }
+    m.insert(k.into(),val.into());
+    commit(s,m)
+}
+pub fn object(m:&Map,key:&str)->Result<V,()>{
+    match m.get(key){None=>Ok(json!({})),Some(v)=>serde_json::from_str::<V>(v).ok().filter(V::is_object).ok_or(())}
+}
+pub fn slot(k:&str)->String{
+    let ns=if matches!(k,"is-sidebar-collapsed"|"split-overview-page"){"config"}else{"proxies-v1"};
+    format!("nodekeep-rust-b/{ns}/{k}")
+}
+const FIELDS:&str="auto-connection-check auto-disconnect-idle-udp auto-disconnect-idle-udp-time auto-import-settings auto-ip-check auto-theme auto-upgrade automatic-disconnection blur-intensity connection-card-group-key connection-card-lines connection-display-style connection-history-auto-cleanup-interval connection-show-closed-only connection-sort-direction connection-sort-type connection-table-columns connection-table-size custom-background-image custom-css custom-themes dark-theme dashboard-transparent default-theme disable-proxies-page-text-select disable-pull-to-refresh disconnect-on-rule-disable display-global-by-mode display-latency-in-rule display-now-node-in-rule earth-ip-info-api earth-projection earth-visual-mode emoji font geoip-asn-database-url geoip-country-database-url geoip-info-api group-test-urls hidden-group-map hidden-settings-items hide-unavailable-proxies icon-reflect-list import-settings-url independent-latency-test ip-check-primary-api ip-check-secondary-api ipv6-test is-sidebar-collapsed keyboard-shortcuts language log-display-style log-filter-enabled log-filter-regex log-level log-retention-limit logs-table-sorting low-latency manage-hidden-group-mode medium-latency min-proxy-card-width number-of-charts-in-sidebar overview-card-order proxy-card-size proxy-chain-direction proxy-folder-mode-setting proxy-folders proxy-group-icon-margin proxy-group-icon-size proxy-preview-type proxy-search-mode proxy-sort-type quick-filter-enabled quick-filter-regex resolve-client-hostname rule-display-style scroll-animation-effect search-hidden-columns settings-menu-order show-full-proxy-chain show-selected-for-now-node show-statistics-when-sidebar-collapsed source-ip-label-list speedtest-mode speedtest-timeout speedtest-url split-overview-page swipe-in-pages swipe-in-tabs table-column-pinning table-column-width table-expanded table-grouping table-sorting table-width-mode topology-apply-connection-filter truncate-proxy-name two-columns";
+pub fn keys()->impl Iterator<Item=&'static str>{FIELDS.split_whitespace()}
+const IDS:[(&str,&str);11]=[("dlSpeed","dl"),("ulSpeed","ul"),("dl","download"),("ul","upload"),("connectTime","time"),("sourceIP","source"),("sourcePort","port"),("sniffHost","sniff"),("destinationType","addressType"),("geoip","geo"),("remoteAddress","remote")];
+pub fn id(k:&str,back:bool)->&str{
+    IDS.into_iter().chain([("inboundUser","user")]).find_map(|(a,b)|if back{(k==b).then_some(a)}else{(k==a).then_some(b)}).unwrap_or(k)
+}
+fn field(v:&V)->Option<V>{
+    let key=id(v.as_str()?,false);
+    connection_fields::KEYS.contains(&key).then(||json!(key))
+}
+fn fields(v:&V)->Option<V>{Some(V::Array(v.as_array()?.iter().map(field).collect::<Option<_>>()?))}
+pub const CN:&[(&str,&str)]=&[
+ ("connection-display-style","mode"),("connection-show-closed-only","closed_only"),("quick-filter-enabled","quick"),
+ ("quick-filter-regex","exclude"),("search-hidden-columns","hidden"),("source-ip-label-list","source_labels"),
+ ("show-full-proxy-chain","full"),("proxy-chain-direction","reverse"),("connection-table-columns","columns"),
+ ("table-column-width","widths"),("table-column-pinning","pinned"),("table-width-mode","manual"),
+ ("connection-table-size","small"),("table-sorting","sorts"),("table-grouping","groups"),("table-expanded","expanded"),
+ ("connection-card-lines","lines"),("connection-card-group-key","card_group"),("connection-sort-type","sort"),("connection-sort-direction","desc")];
+pub const LOG:&[(&str,&str)]=&[("log-level","level"),("log-filter-regex","hide"),("log-filter-enabled","enabled"),("log-retention-limit","limit"),("log-display-style","style"),("logs-table-sorting","sorting"),("scroll-animation-effect","animation")];
+pub fn decode(k:&str,v:&str)->Option<V>{
+    let parse=||serde_json::from_str::<V>(v).ok();
+    Some(match k{
+      "connection-display-style"=>matches!(v,"auto"|"card"|"table").then(||json!(v))?,
+      "connection-table-size"=>json!(match v{"small"=>true,"large"=>false,_=>return None}),
+      "table-width-mode"=>json!(match v{"manual"=>true,"auto"=>false,_=>return None}),
+      "proxy-chain-direction"=>json!(match v{"reverse"=>true,"normal"=>false,_=>return None}),
+      "connection-sort-direction"=>json!(match v{"desc"=>true,"asc"=>false,_=>return None}),
+      "connection-sort-type"=>json!(match v{"download"=>"download","upload"=>"upload","downloadSpeed"=>"dl","uploadSpeed"=>"ul",_=>id(v,false)}),
+      "connection-card-group-key"=>if v=="null"||v.is_empty(){json!("")}else{field(&json!(v.trim_matches('"')))?},
+      "connection-table-columns"|"table-grouping"=>fields(&parse()?)?,
+      "connection-card-lines"=>V::Array(parse()?.as_array()?.iter().map(fields).collect::<Option<_>>()?),
+      "table-column-width"=>{let mut out=json!({});for (key,n) in parse()?.as_object()?{
+        out[id(key,false)]=json!(n.as_f64()?.clamp(1.,10000.) as i32);
+      }out},
+      "table-column-pinning"=>{let p=parse()?;let mut out=json!({});for side in ["left","right"]{
+        for key in p[side].as_array()?{out[id(key.as_str()?,false)]=json!(side)}
+      }out},
+      "table-expanded"=>{let mut out=Vec::new();for (path,on) in parse()?.as_object()?{
+        if on.as_bool()?{let mut s=String::new();for part in path.split('>'){
+          let (key,name)=part.split_once(':')?; s.push_str(&format!("/{}:{}:{name}",id(key,false),name.len()));
+        }out.push(s)}
+      }json!(out)},
+      "table-sorting"|"logs-table-sorting"=>{let mut list=serde_json::from_str::<Vec<crate::sorting::Sort>>(v).ok()?;
+        if k=="table-sorting"{for sort in &mut list{sort.id=id(&sort.id,false).to_owned()}}
+        json!(list)},
+      "source-ip-label-list"=>{serde_json::from_str::<Vec<log_settings::Label>>(v).ok()?;parse()?},
+      "custom-themes"|"group-test-urls"|"icon-reflect-list"|"overview-card-order"|"settings-menu-order"=>parse()?.as_array().map(|a|json!(a))?,
+      "keyboard-shortcuts"|"hidden-group-map"|"hidden-settings-items"|"proxy-folders"=>parse()?.as_object().map(|a|json!(a))?,
+      "auto-disconnect-idle-udp-time"|"speedtest-timeout"|"log-retention-limit"|"blur-intensity"|"low-latency"|"medium-latency"|"min-proxy-card-width"|"proxy-group-icon-margin"|"proxy-group-icon-size"|"number-of-charts-in-sidebar"|"dashboard-transparent"=>{
+        let n=v.parse::<f64>().ok()?;if !n.is_finite()||n<0.{return None}json!(n)},
+      "language"|"font"|"emoji"|"custom-background-image"|"custom-css"|"default-theme"|"dark-theme"|"quick-filter-regex"|"log-filter-regex"|"log-level"|"log-display-style"|"rule-display-style"|"geoip-info-api"|"ip-check-primary-api"|"ip-check-secondary-api"|"earth-ip-info-api"|"earth-visual-mode"|"earth-projection"|"proxy-card-size"|"proxy-folder-mode-setting"|"proxy-preview-type"|"proxy-search-mode"|"proxy-sort-type"|"speedtest-mode"|"connection-history-auto-cleanup-interval"|"speedtest-url"|"import-settings-url"|"geoip-country-database-url"|"geoip-asn-database-url"=>json!(v),
+      _=>json!(v.parse::<bool>().ok()?)
+    })
+}
+pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
+    let mut c=object(m,C)?;let mut l=object(m,L)?;let mut p=object(m,P)?;
+    if initial {
+        if c["source_labels"].is_null() {
+            if c["labels"].as_object().is_some_and(|o|!o.is_empty()){
+                let mut old:connection_fields::Options=serde_json::from_value(c.clone()).map_err(|_|())?;
+                old.migrate_labels();c["source_labels"]=json!(old.source_labels);
+            }else if l["labels"].is_array(){c["source_labels"]=l["labels"].clone()}
+        }
+        if c["small"].is_null()&&l["density"].is_string(){c["small"]=json!(l["density"]=="small")}
+    }
+    for (k,v) in changes{
+        let Some(value)=decode(k,v) else{if initial{continue}else{return Err(())}};
+        if let Some((_,field))=CN.iter().find(|x|x.0==k){
+            if !initial||c[*field].is_null(){c[*field]=value}
+        }else if let Some((_,field))=LOG.iter().find(|x|x.0==k){
+            if !initial||l[*field].is_null(){l[*field]=value}
+        }
+        m.insert(slot(k),v.clone());
+    }
+    if c["source_labels"].is_array(){l["labels"]=c["source_labels"].clone()}
+    if let Some(small)=c["small"].as_bool(){l["density"]=json!(if small{"small"}else{"large"})}
+    if (!initial||p["language"].is_null())&&let Some(lang)=changes.get("language"){
+        p["language"]=json!(if lang.starts_with("zh"){"Chinese"}else{"English"});
+    }
+    if (!initial||p["theme"].is_null())&&(changes.contains_key("auto-theme")||changes.contains_key("default-theme")){
+        p["theme"]=json!(if m.get(&slot("auto-theme")).is_none_or(|v|v!="false"){"System"}
+            else if m.get(&slot("default-theme")).is_some_and(|v|v.starts_with("dark")){"Dark"}else{"Light"});
+    }
+    serde_json::from_value::<connection_fields::Options>(c.clone()).map_err(|_|())?;
+    m.insert(C.into(),c.to_string());m.insert(L.into(),l.to_string());m.insert(P.into(),p.to_string());Ok(())
+}
+pub fn init(s:&Storage)->Result<(),()>{
+    let read=|k:&str|s.get_item(k).map_err(|_|());
+    if read(KEY)?.is_some(){let m=load(s)?;CURRENT.with(|v|v.replace(Some(m)));return Ok(())}
+    let stable=read("nodekeep-beta/reset")?.is_none();
+    let old=|k:&str|->Result<Option<String>,()>{let own=read(&format!("nodekeep-beta/{k}"))?;
+        if own.is_none()&&stable&&!k.starts_with("cache/"){read(k)}else{Ok(own)}};
+    let mut m=Map::new();let mut changes=Map::new();
+    for k in [C,L,P]{if let Some(v)=read(k)?{m.insert(k.into(),v);}}
+    for k in keys(){
+        let mut val=read(&slot(k))?.or(old(&format!("config/{k}"))?);
+        if val.is_none(){val=match k{
+          "show-selected-for-now-node"=>old("config/show-seleted-for-now-node")?,
+          "connection-table-size"=>old("config/connecticon-table-size")?,
+          "connection-display-style"=>old("config/use-connection-card")?.or(old("config/use-connecticon-card")?).and_then(|v|Some(if v.parse::<bool>().ok()?{"card"}else{"table"}.into())),
+          "earth-ip-info-api"=>old("config/earth-origin-source")?.and_then(|v|match v.as_str(){"china"=>Some("ipip.net".into()),"global"=>Some("ip.sb".into()),_=>None}),
+          "ip-check-secondary-api"=>old("config/geoip-info-api")?.filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")),
+          _=>None}}
+        if let Some(mut v)=val{
+            if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
+            if k=="geoip-info-api"&&v=="ipip.net"{v="ip.sb".into()}
+            if matches!(k,"default-theme"|"dark-theme"){v=match v.as_str(){"dark-apple"=>"dark","lofi"|"wireframe"=>"light","black"|"business"=>"dark-neutral",_=>&v}.into()}
+            changes.insert(k.into(),v);
+        }
+    }
+    for (k,pack) in [("connection-search-history",C),("log-search-history",L),("collapse-group-map",""),("proxy-group-filter-map",""),("ipv6-map","")]{
+        let key=format!("cache/{k}");let mut value=read(&slot(&key))?.or(old(&key)?);
+        if value.is_none()&&matches!(k,"collapse-group-map"|"ipv6-map"|"log-search-history"){value=old(&format!("config/{k}"))?}
+        if let Some(v)=value{
+            if pack.is_empty(){m.insert(slot(&key),v);}else if let Ok(a)=serde_json::from_str::<Vec<String>>(&v){
+                let mut o=object(&m,pack)?;if o["history"].is_null(){o["history"]=json!(a);m.insert(pack.into(),o.to_string());}
+            }
+        }
+    }
+    let mut p=object(&m,P)?;
+    if let Some(raw)=old("setup/api-list")?&&let Ok(list)=serde_json::from_str::<Vec<V>>(&raw){
+        let active=old("setup/active-uuid")?;
+        if p["backends"].is_null(){p["backends"]=json!([])}
+        for entry in &list{
+            let Some(b)=settings::import_backend(entry)else{continue};
+            if list.iter().filter(|v|v["uuid"]==b.id).count()!=1||p["backends"].as_array().ok_or(())?.iter().any(|v|v["id"]==b.id){continue}
+            if p.get("active_id").is_none()&&active.as_ref()==Some(&b.id){p["active_id"]=json!(b.id)}
+            p["backends"].as_array_mut().ok_or(())?.push(json!(b));
+        }
+    }
+    p["imported"]=json!(true);p["backends_imported"]=json!(true);m.insert(P.into(),p.to_string());
+    project(&mut m,&changes,true)?;
+    commit(s,m)
+}

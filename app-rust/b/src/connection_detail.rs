@@ -85,10 +85,7 @@ fn public(ip: &str) -> Option<IpAddr> {
 
 pub fn lookup(el: Element, storage: Option<&Storage>, ip: &str, lang: Language) {
     let Some(ip) = public(ip) else {return};
-    let get = |k: &str|storage?.get_item(k).ok().flatten();
-    let api = get("nodekeep-beta/config/geoip-info-api").or_else( || {
-        if get("nodekeep-beta/reset").is_none() {get("config/geoip-info-api")} else {None}
-    }).unwrap_or_default();
+    let api=storage.and_then(|s|crate::migration::read(s,&crate::migration::slot("geoip-info-api"))).unwrap_or_default();
     let url = match api.as_str() {
         "ipip.net" => return,
         "ipapi.is" => format!("https://api.ipapi.is/?q={ip}"),

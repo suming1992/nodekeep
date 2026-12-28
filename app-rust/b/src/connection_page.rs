@@ -69,7 +69,7 @@ impl Page {
 
     pub fn mount(doc: &Document, backends: &[crate::settings::Backend], session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("connections").ok_or(JsValue::NULL)?;
-        let mut cfg: Options = storage.as_ref().and_then(|s|s.get_item(KEY).ok().flatten()).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut cfg: Options = storage.as_ref().and_then(|s|crate::migration::read(s,KEY)).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
         cfg.migrate_labels();
         let backends = backends.iter().map(|b|(b.id.clone(),b.label.clone().filter(|v|!v.is_empty()).unwrap_or_else(||b.id.clone()))).collect();
         let Filters {all, search, source} = session.borrow().connection_filters.clone();
@@ -129,7 +129,7 @@ impl Page {
     fn find(&self, sel: &str) -> Result<Element> {self.root.query_selector(sel)?.ok_or(JsValue::NULL)}
 
     fn save(&self, s: &State) {
-        if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = store.set_item(KEY, &json);}
+        if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = crate::migration::write(store,KEY, &json);}
     }
 
     fn cancel_press(&self) {

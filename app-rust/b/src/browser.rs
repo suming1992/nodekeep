@@ -133,9 +133,7 @@ impl App {
     // Rust owns its overrides. Never write into the inherited Vue namespace.
     fn flag(&self, name: &str, default: bool) -> bool {
         let Some(storage) = &self.storage else { return default };
-        let read = |prefix: &str| storage.get_item(&format!("{prefix}config/{name}")).ok().flatten();
-        read("nodekeep-rust-b/").or_else(|| read("nodekeep-beta/"))
-            .or_else(|| if storage.get_item("nodekeep-beta/reset").ok().flatten().is_none() { read("") } else { None })
+        crate::migration::read(storage,&crate::migration::slot(name))
             .and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
@@ -419,7 +417,7 @@ impl App {
             "sidebar" | "split" => {
                 let (name, default) = if action == "sidebar" { ("is-sidebar-collapsed",true) } else { ("split-overview-page",false) };
                 let value = !self.flag(name,default);
-                if !self.storage.as_ref().is_some_and(|s| s.set_item(&format!("nodekeep-rust-b/config/{name}"),&value.to_string()).is_ok()) {
+                if !self.storage.as_ref().is_some_and(|s| crate::migration::write(s,&format!("nodekeep-rust-b/config/{name}"),&value.to_string()).is_ok()) {
                     self.feedback("Settings could not be saved","设置保存失败");
                 }
                 if let Some(route) = self.route { self.navigation(route)?; }
@@ -439,41 +437,9 @@ impl App {
                 } else { self.window.location().set_hash("/setup")?; }
             }
             "import" => {
-                let mut next = Preferences::load(&self.window, self.storage.as_ref());
-                let imported = self.storage.as_ref().ok_or(()).and_then(|storage| {
-                    let prefs = next.import(storage)?;
-                    // Preferences can already be saved if importing log options fails.
-                    self.remember_passwords(&next);
-                    let logs = crate::log_settings::Options::import(storage)?;
-                    if matches!(logs, Import::Applied { .. }) { self.reload_logs(); }
-                    let mut skipped = 0;
-                    let mut applied = false;
-                    let mut previous = false;
-                    for result in [prefs, logs] {
-                        match result {
-                            Import::Applied { skipped: n } => { applied = true; skipped += n; }
-                            Import::NoSupportedValues { skipped: n } => skipped += n,
-                            Import::AlreadyImported => previous = true,
-                        }
-                    }
-                    Ok(if applied { Import::Applied { skipped } }
-                        else if previous && skipped == 0 { Import::AlreadyImported }
-                        else { Import::NoSupportedValues { skipped } })
-                });
-                match imported {
-                    Ok(Import::Applied { skipped }) => {
-                        self.adopt_preferences(next);
-                        self.apply_preferences();
-                        self.phase = None;
-                        self.navigate(true)?;
-                        if skipped == 0 { self.success("Settings imported", "已导入设置"); }
-                        else { self.report_skipped(true, skipped); }
-                    }
-                    Ok(Import::NoSupportedValues { skipped }) if skipped > 0 => self.report_skipped(false, skipped),
-                    Ok(Import::NoSupportedValues { .. }) => self.import_notice("No supported settings found", "未找到可导入的设置"),
-                    Ok(Import::AlreadyImported) => self.import_notice("Settings already imported", "已经导入过设置"),
-                    Err(()) => self.feedback("Settings could not be imported", "设置导入失败"),
-                }
+                if self.storage.as_ref().is_some_and(|s|crate::migration::init(s).is_ok()){
+                    self.import_notice("Settings already imported", "已经导入过设置");
+                }else{self.feedback("Settings could not be imported","设置导入失败")}
             }
             "clear-password" | "delete-backend" => {
                 let id = self.backend_selector()?.value();
@@ -580,6 +546,7 @@ pub fn start() -> Result<(), JsValue> {
     element(&doc, "backend-menu")?.set_attribute("popover", "auto")?;
     let root = element(&doc, "page")?.dyn_into::<HtmlElement>()?;
     let storage = window.local_storage().ok().flatten();
+    if let Some(s)=&storage {let _=crate::migration::init(s);}
     let prefs = Preferences::load(&window, storage.as_ref());
     let app = Rc::new(RefCell::new(App {
         window: window.clone(), document: doc.clone(), root, prefs, storage,
@@ -617,6 +584,10 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let storage = Listener::new(&window, "storage", move |event| {
         let event: StorageEvent = event.unchecked_into();
+        if event.key().is_none_or(|k|k==crate::migration::KEY) && let Some(app)=weak.upgrade(){
+            if let Some(s)=&app.borrow().storage {crate::migration::reload(s);}
+            guarded(&app,|a|{a.reload_logs();a.reload_preferences(true)});
+        }
         if event.key().is_some_and(|key| key.ends_with("config/is-sidebar-collapsed") || key.ends_with("config/split-overview-page"))
             && let Some(app) = weak.upgrade() {
             let app = app.borrow();

@@ -32,7 +32,7 @@ fn array<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Option<Ve
 
 impl Options {
     pub fn load(storage: Option<&Storage>) -> Self {
-        Self::parse(storage.and_then(|s| s.get_item(KEY).ok().flatten()))
+        Self::parse(storage.and_then(|s| crate::migration::read(s,KEY)))
     }
 
     fn parse(raw: Option<String>) -> Self {
@@ -54,7 +54,7 @@ impl Options {
     }
 
     pub fn save(&self, storage: Option<&Storage>) -> Result<(), ()> {
-        storage.ok_or(())?.set_item(KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
+        crate::migration::write(storage.ok_or(())?,KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
     }
 
     pub fn import(storage: &Storage) -> Result<Import, ()> {

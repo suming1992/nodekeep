@@ -87,13 +87,8 @@ impl State {
 #[cfg(target_arch="wasm32")]
 pub fn setting(key: &str) -> Option<String> {
     let storage = web_sys::window()?.local_storage().ok()??;
-    let get = |name:&str| storage.get_item(name).ok().flatten();
-    if key.starts_with("cache/"){
-        return get(&format!("nodekeep-rust-b/proxies-v1/{key}")).or_else(||get(&format!("nodekeep-beta/{key}")));
-    }
-    get(&format!("nodekeep-rust-b/proxies-v1/{key}"))
-        .or_else(|| get(&format!("nodekeep-beta/config/{key}")))
-        .or_else(|| if get("nodekeep-beta/reset").is_none() { get(&format!("config/{key}")) } else { None })
+    crate::migration::read(&storage,&crate::migration::slot(key))
+
 }
 
 #[cfg(test)]
@@ -503,7 +498,7 @@ thread_local! {
 #[cfg(target_arch="wasm32")]
 pub fn set_automatic(enabled:bool){
     let saved=web_sys::window().and_then(|w|w.local_storage().ok().flatten())
-        .is_some_and(|s|s.set_item("nodekeep-rust-b/proxies-v1/automatic-disconnection",
+        .is_some_and(|s|crate::migration::write(&s,"nodekeep-rust-b/proxies-v1/automatic-disconnection",
             if enabled{"true"}else{"false"}).is_ok());
     // Keep failed writes across page changes, including the connection detail tab.
     UNSAVED_AUTO.with(|v|v.set((!saved).then_some(enabled)));

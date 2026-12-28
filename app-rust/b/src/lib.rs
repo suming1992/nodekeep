@@ -47,3 +47,5 @@ mod proxy_page;
 mod color_icon;
 #[cfg(target_arch="wasm32")]
 mod ui;
+#[cfg(target_arch="wasm32")]
+mod migration;

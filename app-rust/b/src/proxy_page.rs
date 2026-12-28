@@ -12,7 +12,7 @@ thread_local!{
 fn read(k:&str,d:&str)->String{setting(k).unwrap_or_else(||d.into())}
 fn flag(k:&str,d:bool)->bool{setting(k).map_or(d,|s|s=="true")}
 fn save(k:&str,v:&str){
-    if let Ok(Some(storage))=web_sys::window().unwrap().local_storage(){let _=storage.set_item(&format!("nodekeep-rust-b/proxies-v1/{k}"),v);}
+    if let Ok(Some(storage))=web_sys::window().unwrap().local_storage(){let _=crate::migration::write(&storage,&format!("nodekeep-rust-b/proxies-v1/{k}"),v);}
 }
 fn store<T:serde::Serialize>(k:&str,v:&T){if let Ok(s)=serde_json::to_string(v){save(k,&s)}}
 fn saved<T:serde::de::DeserializeOwned+Default>(k:&str)->T{

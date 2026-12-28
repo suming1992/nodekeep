@@ -154,7 +154,7 @@ pub fn valid_password(password: &str) -> bool {
 impl Preferences {
     pub fn load(window: &Window, storage: Option<&Storage>) -> Self {
         if let Some(mut preferences) = storage
-            .and_then(|s| s.get_item(KEY).ok().flatten())
+            .and_then(|s| crate::migration::read(s,KEY))
             .and_then(|s| serde_json::from_str::<Self>(&s).ok())
         {
             preferences.backends.retain_mut(|backend| {
@@ -179,7 +179,7 @@ impl Preferences {
     }
 
     pub fn save(&self, storage: Option<&Storage>) -> Result<(), ()> {
-        storage.ok_or(())?.set_item(KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
+        crate::migration::write(storage.ok_or(())?,KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
     }
 
     pub fn backend(&self, id: &str) -> Option<&Backend> {
@@ -271,7 +271,7 @@ impl Preferences {
     }
 }
 
-fn import_backend(profile: &serde_json::Value) -> Option<Backend> {
+pub(crate) fn import_backend(profile: &serde_json::Value) -> Option<Backend> {
     if profile["type"].as_str()? != "singbox" { return None; }
     let id = profile["uuid"].as_str().filter(|id| !id.is_empty())?.to_owned();
     let protocol = profile["protocol"].as_str()?;
