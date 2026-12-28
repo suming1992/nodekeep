@@ -106,15 +106,12 @@ impl Page {
                 && let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()){
                     if el.id()=="px-scroll"{
                         if let Ok(bar)=p.find("#px-folders"){let _=bar.toggle_attribute_with_force("data-stuck",el.scroll_top()>12);}
-                        if let Ok(Some(store))=web_sys::window().unwrap().session_storage(){let _=store.set_item("nodekeep-rust-b/px-scroll",&el.scroll_top().to_string());}
+                        let _=p.save_anchor(&el);
                         let _=p.refresh(false);
                     }else if el.class_name()=="px-body" && let Ok(Some(card))=el.closest("[data-group]"){
                         let top=el.scroll_top();
                         let prev=p.scroll.borrow_mut().insert(attr(&card,"data-group"),top).unwrap_or(0);
-                        if let Some(body)=el.dyn_ref::<HtmlElement>(){
-                            let fade=(el.scroll_height()-el.client_height()-top).clamp(0,24)*2/3;
-                            let _=body.style().set_property("mask-image",&format!("linear-gradient(black calc(100% - {fade}px),transparent)"));
-                        }
+                        Self::fade(&el);
                         if prev/56!=top/56 {let _=p.refresh(true);}
                     }
                 })?);
@@ -122,6 +119,27 @@ impl Page {
         Ok(page)
     }
     pub fn path(&self,start:String){self.chain.replace((start.clone(),start));self.seen.set(None);}
+    fn save_anchor(&self,root:&Element)->Result{
+        let Some(store)=web_sys::window().unwrap().session_storage()? else{return Ok(())};
+        let top=root.get_bounding_client_rect().top();
+        let cards=root.query_selector_all("#px-list [data-group]")?;
+        let mut first=f64::INFINITY;
+        let mut name=String::new();
+        for i in 0..cards.length(){
+            let node=cards.item(i).unwrap().unchecked_into::<Element>();
+            let r=node.get_bounding_client_rect();
+            if r.bottom()>top&&r.top()<first{first=r.top();name=attr(&node,"data-group");}
+        }
+        let value=serde_json::json!({"item":name,"offset":first-top,"scrollTop":root.scroll_top()});
+        store.set_item("nodekeep-rust-b/px-scroll",&value.to_string())
+    }
+    pub(super) fn fade(el:&Element){
+        let max=if small(){12}else{16};
+        let fade=(el.scroll_height()-el.client_height()-el.scroll_top()).clamp(0,24)*max/24;
+        if let Some(body)=el.dyn_ref::<HtmlElement>(){
+            let _=body.style().set_property("mask-image",&format!("linear-gradient(black calc(100% - {fade}px),transparent)"));
+        }
+    }
     pub fn scroll_selected(&self)->Result{
         let parent=if self.panel{self.root.clone()}else{self.find(".px-path-panel")?};
         if let Some(n)=parent.query_selector("[aria-checked=true]")?{
@@ -146,6 +164,15 @@ impl Page {
             return Ok(())
         }
         if kind=="pointerdown"{self.held.set(true);}
+        if kind=="mouseover" && el.closest(".px-name,.px-pill")?.is_some(){
+            if let Some(label)=el.closest(".px-name")? && label.scroll_width()<=label.client_width(){return Ok(())}
+            if web_sys::window().unwrap().match_media("(hover:none)")?.is_some_and(|m|m.matches()){return Ok(())}
+        }
+        if kind=="click" && el.closest("#px-mobile")?.is_some() && el.id()!="px-mobile"
+            && el.closest("[data-node],[data-p]:not([data-p=stay]),.px-filter")?.is_none(){
+            self.find("#px-mobile")?.unchecked_ref::<HtmlDialogElement>().close();
+            return Ok(())
+        }
         if kind=="click" && Controls::activate_trigger(&el)?{return Ok(())}
         let target=el.closest("button[data-select],[data-tip]")?.unwrap_or_else(||el.clone());
         let action={let Ok(mut c)=self.controls.try_borrow_mut() else{return Ok(())};c.event(&target,&e)?};
@@ -178,11 +205,14 @@ impl Page {
         }else if kind=="click" || kind=="keydown"&&key=="Enter"&&el.has_attribute("data-node"){
             let Some(button)=el.closest("[data-p]")? else{return Ok(())};
             let op=attr(&button,"data-p");
+            let motion=if matches!(op.as_str(),"fold"|"toggle"){
+                Some(ui::Expansion::capture(&self.root,"#px-list .px-card")?)
+            }else{None};
             match op.as_str(){
                 "mode"=>save("proxy-search-mode",if self.cfg.borrow().global{"group"}else{"global"}),
                 "clear"=>{self.query.replace(String::new());input(&self.find("#px-q")?).set_value("");}
                 "toggle"=>{let mut cfg=self.cfg.borrow_mut();let list=self.shown.borrow();
-                    let expand=!list.iter().any(|n|cfg.expanded.get(n)==Some(&true));
+                    self.scroll.borrow_mut().clear();let expand=!list.iter().any(|n|cfg.expanded.get(n)==Some(&true));
                     cfg.expanded=list.iter().map(|n|(n.clone(),expand)).collect();store("cache/collapse-group-map",&cfg.expanded);}
                 "all"=>self.test(Test::All),
                 "test"=>self.test(Test::Group(group)),
@@ -195,7 +225,16 @@ impl Page {
                 "hide"=>{let mut c=self.cfg.borrow_mut();let h=c.hidden.entry(group).or_default();*h=!*h;store("hidden-group-map",&c.hidden);}
                 "fold"=>{let mut c=self.cfg.borrow_mut();let val=c.expanded.entry(group.clone()).or_default();*val=!*val;store("cache/collapse-group-map",&c.expanded);
                     self.scroll.borrow_mut().remove(&group);}
-                "mobile"=>{if let Some(c)=card{self.reveal(&group,&c)?;}}
+                "mobile"=>{if let Some(c)=card{self.reveal(&group,&c)?;self.refresh(true)?;
+                    if let Ok(body)=self.find("#px-mobile .px-body"){
+                        body.set_scroll_top(0);
+                        if let Some(n)=body.query_selector("[aria-checked=true]")?{
+                            let dy=(n.get_bounding_client_rect().top()-body.get_bounding_client_rect().top()) as i32;
+                            if dy+n.client_height()>body.client_height(){body.set_scroll_top(dy+(n.client_height()-body.client_height())/2);}
+                        }
+                        Self::fade(&body);
+                    }
+                    return Ok(())}}
                 "path"=>{self.chain.borrow_mut().1=attr(&button,"data-link");}
                 "chain"=>{
                     let next=attr(&button,"data-link");
@@ -204,6 +243,7 @@ impl Page {
                 }
                 _=>return Ok(())
             }
+            if let Some(motion)=motion{self.refresh(true)?;return motion.play()}
             if matches!(op.as_str(),"chain"|"path"){self.refresh(true)?;return self.scroll_selected()}
             if op=="mode"{self.cfg.replace(Options::load());}
         }else{return Ok(())}
@@ -222,7 +262,10 @@ impl Page {
         spawn_local(async move{
             let result=proxies::select(h.clone(),generation,group.clone(),name.clone()).await;
             if h.borrow().proxy_epoch!=generation{return}
-            if result.is_err(){ui::notice("selection",&format!("{} {group} → {name}\nSelectOutbound: {}",lang.text("Selection failed:","切换失败："),lang.text("Selection not confirmed","后端未确认切换")),"failure");}
+            if let Err(error)=result{
+                let reason=if error.is_empty(){lang.text("Selection not confirmed","后端未确认切换")}else{&error};
+                ui::notice("selection",&format!("{} {group} → {name}\nSelectOutbound: {reason}",lang.text("Selection failed:","切换失败：")),"failure");
+            }
             if let Some(p)=weak.upgrade(){let _=p.refresh(true);}
         });
     }

@@ -167,29 +167,33 @@ mod actions {
     pub(super) fn current(s:&Session, generation:u64) -> bool {
         s.proxy_epoch == generation && s.wanted && s.phase == Phase::Online
     }
-    pub async fn select(handle:Handle, generation:u64, group:String, name:String) -> Result<bool,()> {
-        let window = web_sys::window().ok_or(())?;
+    pub async fn select(handle:Handle, generation:u64, group:String, name:String) -> Result<bool,String> {
+        let window = web_sys::window().ok_or_else(String::new)?;
         let (backend, decision) = {
             let mut s = handle.borrow_mut();
             if !current(&s,generation) {return Ok(false)}
-            let backend = s.profile.clone().ok_or(())?;
+            let backend = s.profile.clone().ok_or_else(String::new)?;
             let action = s.data.proxies.begin(&group,&name,monotonic_ms());
             s.data.revisions[0] += 1;
-            (backend,action?)
+            (backend,action.map_err(|_|String::new())?)
         };
         if decision == Decision::Skip { return Ok(false); }
         let result = async {
             if decision == Decision::Send {
                 let msg = wire::SelectOutbound{group:group.clone(),outbound:name.clone()};
-                let rpc = transport::unary(&window,&backend,"SelectOutbound",&msg.encode_to_vec()).map_err(|_|())?;
-                JsFuture::from(rpc).await.map_err(|_|())?;
+                let rpc = transport::unary(&window,&backend,"SelectOutbound",&msg.encode_to_vec()).map_err(|_|String::new())?;
+                JsFuture::from(rpc).await.map_err(|error|{
+                    let mut text=error.as_string().unwrap_or_default();
+                    if !backend.password.is_empty(){text=text.replace(&backend.password,"[redacted]");}
+                    text.chars().take(512).collect::<String>()
+                })?;
                 loop {
                     {
                         let s=handle.borrow();
                         if !current(&s,generation) {return Ok(false)}
                         let Some(p)=s.data.proxies.pending.get(&group) else {return Ok(false)};
                         if p.confirmed {break}
-                        if monotonic_ms()>=p.deadline {return Err(())}
+                        if monotonic_ms()>=p.deadline {return Err(String::new())}
                     }
                     sleep(20).await;
                 }
@@ -211,7 +215,7 @@ mod actions {
                     return Ok(true)
                 }
             }
-            Err(())
+            Err(String::new())
         }.await;
         let mut s=handle.borrow_mut();
         if !current(&s,generation) {return Ok(false)}

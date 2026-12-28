@@ -65,3 +65,41 @@ pub fn notice(id:&str,text:&str,kind:&str){
 pub fn confirmation(id:&str,title:&str,cancel:&str,ok:&str)->String{
     format!(r#"<dialog id="{id}" class="ui-dialog ui-confirm"><div class="dialog-body"><p>{}</p><button autofocus data-close-dialog>{cancel}</button><button data-confirm>{ok}</button></div></dialog>"#,escape(title))
 }
+
+// Keep layout work outside the animation. The browser interpolates the visual
+// position of the unaffected siblings after the final heights are known.
+pub struct Expansion(Vec<(Element,f64,f64)>);
+impl Expansion {
+    pub fn capture(root:&Element,selector:&str)->Result<Self>{
+        let mut rows=Vec::new();
+        if !web_sys::window().unwrap().match_media("(prefers-reduced-motion: reduce)")?.is_some_and(|m|m.matches()){
+            let nodes=root.query_selector_all(selector)?;
+            for i in 0..nodes.length(){
+                let el=nodes.item(i).unwrap().unchecked_into::<Element>();
+                let r=el.get_bounding_client_rect();
+                if r.bottom()>0. && r.top()<root.client_height() as f64+512.{rows.push((el,r.top(),r.height()));}
+            }
+        }
+        Ok(Self(rows))
+    }
+    pub fn play(self)->Result{
+        let opts=js_sys::Object::new();
+        js_sys::Reflect::set(&opts,&"duration".into(),&260.into())?;
+        js_sys::Reflect::set(&opts,&"easing".into(),&"cubic-bezier(.34,.1,.2,1)".into())?;
+        for (el,top,height) in self.0{
+            if !el.is_connected(){continue}
+            let rect=el.get_bounding_client_rect();
+            let dy=top-rect.top();
+            let dh=rect.height()-height;
+            if dy.abs()<1.&&dh.abs()<1.{continue}
+            let frames=js_sys::Object::new();
+            let pair=|key:&str,a:&str,b:&str|js_sys::Reflect::set(&frames,&key.into(),&js_sys::Array::of2(&a.into(),&b.into()));
+            if dy.abs()>=1.{pair("transform",&format!("translateY({dy}px)"),"translateY(0)")?;}
+            if dh>0.{pair("clipPath",&format!("inset(0 0 {dh}px 0 round 12px)"),"inset(0 0 0 0 round 12px)")?;}
+            if let Ok(animate)=js_sys::Reflect::get(&el,&"animate".into())?.dyn_into::<js_sys::Function>(){
+                let _=animate.call2(&el,&frames,&opts);
+            }
+        }
+        Ok(())
+    }
+}

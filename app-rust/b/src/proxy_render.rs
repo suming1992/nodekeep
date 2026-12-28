@@ -80,10 +80,14 @@ impl Render<'_>{
             let cols=((width+8)/(c.min as i32+8)).max(1) as usize;
             let step=if c.compact{56}else{68};
             let rows=nodes.len().div_ceil(cols);
+            let offset=if offset<0&&c.truncate{
+                let row=nodes.iter().position(|n|*n==g.selected).unwrap_or(0)/cols;
+                if (row+1)*step>432{((row*step+step/2).saturating_sub(216)) as i32}else{0}
+            }else{offset};
             let virtualize=c.truncate && rows>15 && !panel;
             let first=if virtualize{(offset.max(0) as usize/step).saturating_sub(3).min(rows.saturating_sub(12))}else{0};
             let last=if virtualize{(first+16).min(rows)}else{rows};
-            let _=write!(h,r#"<div class="px-body"><div class="px-grid" role="radiogroup" aria-label="{group}" style="--min:{}px;padding-top:{}px;padding-bottom:{}px">"#,c.min,4+first*step,(rows-last)*step);
+            let _=write!(h,r#"<div class="px-body" data-offset="{offset}"><div class="px-grid" role="radiogroup" aria-label="{group}" style="--min:{}px;padding-top:{}px;padding-bottom:{}px">"#,c.min,4+first*step,(rows-last)*step);
             if nodes.is_empty(){h+=&format!("<div class=px-empty>{}</div>",l.text("No data","暂无数据"));}
             for n in nodes.iter().skip(first*cols).take((last-first)*cols){
                 let active=*n==g.selected.as_str();
@@ -135,7 +139,13 @@ impl Page {
         if off<h*0.15 || many && off>h*0.3{off=h*0.2;}
         self.mobile.replace(name.into());
         dlg.set_attribute("aria-label",name)?;
-        dlg.set_attribute("style",&format!("{}:{off}px;max-height:{}px;transform-origin:{} {}",if top{"top"}else{"bottom"},(h-off-112.).max(88.),if r.left()<50.{"left"}else{"right"},if top{"top"}else{"bottom"}))?;
+        let clip=match (top,r.left()<50.){
+            (true,true)=>"0 52% calc(100% - 88px) 0",
+            (true,false)=>"0 0 calc(100% - 88px) 52%",
+            (false,true)=>"calc(100% - 88px) 52% 0 0",
+            (false,false)=>"calc(100% - 88px) 0 0 52%",
+        };
+        dlg.set_attribute("style",&format!("{}:{off}px;--panel-max:{}px;--clip:{clip}",if top{"top"}else{"bottom"},(h-off-112.).max(88.)))?;
         dlg.show_modal()?;
         Ok(())
     }
@@ -174,6 +184,7 @@ impl Page {
             let version=s.data.version.as_ref().map(|v|format!("{} sing-box {} <small>API v{}</small>",icons::SERVER,esc(&v.version),v.api)).unwrap_or_default();
             ui::patch(&self.find("#px-back")?,&format!(r##"<a href="#/setup"><i class="{}"></i>{name}{}</a><span>{version}</span>"##,if online{"online"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
         }
+        self.root.toggle_attribute_with_force("data-bounce",flag("scroll-animation-effect",true))?;
         let mode=self.find("[data-p=mode]")?;
         mode.set_attribute("title",if c.global{l.text("Node search","节点搜索")}else{l.text("Group search","策略组搜索")})?;
         ui::patch(&mode,if c.global{icons::GLOBE_ALT}else{icons::RECTANGLE_GROUP})?;
@@ -212,7 +223,7 @@ impl Page {
                     if list.len()>40 && !expanded && (top+height<y-600||top>y+root.client_height()+600){
                         let _=write!(html,"<div style='height:{height}px'></div>");
                     }else{
-                        html+=&r.card(g,inner,mini,false,*self.scroll.borrow().get(n).unwrap_or(&0));
+                        html+=&r.card(g,inner,mini,false,*self.scroll.borrow().get(n).unwrap_or(&-1));
                     }
                     top+=height+12;
                 }
@@ -223,10 +234,38 @@ impl Page {
         let area=self.find("#px-list")?;
         area.toggle_attribute_with_force("inert",!online)?;
         ui::patch(&area,&html)?;
+        let bodies=area.query_selector_all(".px-body")?;
+        for i in 0..bodies.length(){
+            let body=bodies.item(i).unwrap().unchecked_into::<Element>();
+            let card=body.closest("[data-group]")?.unwrap();
+            let name=attr(&card,"data-group");
+            if !self.scroll.borrow().contains_key(&name){
+                let offset=attr(&body,"data-offset").parse::<i32>().unwrap_or(0);
+                body.set_scroll_top(offset);
+                if !c.truncate && let Some(n)=body.query_selector("[aria-checked=true]")?{
+                    let dy=(n.get_bounding_client_rect().top()-body.get_bounding_client_rect().top()) as i32;
+                    if dy+n.client_height()>body.client_height(){body.set_scroll_top(dy+(n.client_height()-body.client_height())/2);}
+                }
+                self.scroll.borrow_mut().insert(name,body.scroll_top());
+            }
+            Self::fade(&body);
+        }
         if self.restore.get() && !map.groups.is_empty(){
             self.restore.set(false);
             if let Some(storage)=web_sys::window().unwrap().session_storage()? && let Some(v)=storage.get_item("nodekeep-rust-b/px-scroll")?{
-                root.set_scroll_top(v.parse().unwrap_or(0));
+                let value:serde_json::Value=serde_json::from_str(&v).unwrap_or_default();
+                let mut y=value["scrollTop"].as_i64().or(value.as_i64()).unwrap_or(0) as i32;
+                if let Some(name)=value["item"].as_str(){
+                    let cards=area.query_selector_all("[data-group]")?;
+                    for i in 0..cards.length(){
+                        let node=cards.item(i).unwrap().unchecked_into::<Element>();
+                        if attr(&node,"data-group")==name{
+                            y=(node.get_bounding_client_rect().top()-root.get_bounding_client_rect().top()-value["offset"].as_f64().unwrap_or(0.)).round() as i32;
+                            break
+                        }
+                    }
+                }
+                root.set_scroll_top(y);
             }
         }
         Ok(())

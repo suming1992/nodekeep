@@ -6,7 +6,7 @@ fn dropdown(k:&str,title:&str,options:&[(&str,&str)])->String{
     h+"</select></span></label>"
 }
 fn toggle(k:&str,title:&str,d:bool)->String{
-    format!(r#"<label>{title}<input class="ui-switch" type="checkbox" data-opt="{k}" {}></label>"#,if (if k=="automatic-disconnection"{proxies::automatic()}else{flag(k,d)}){"checked"}else{""})
+    format!(r#"<label>{title}<input class="ui-switch" type="checkbox" data-opt="{k}" {}></label>"#,if if k=="automatic-disconnection"{proxies::automatic()}else{flag(k,d)} {"checked"}else{""})
 }
 impl Page {
     pub(super) fn settings(&self)->Result{

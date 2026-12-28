@@ -114,7 +114,7 @@ impl Page{
         let mut tabs=String::from("<div>");
         let mut tab=|id:&str,name:&str,n:usize|{
             let active=state.active_id==id;
-            let _=write!(tabs,r#"<button data-p="tab" data-tab="{}" aria-pressed="{active}">{}{}<small>{n}</small></button>"#,esc(id),if active{icons::FOLDER_OPEN}else{icons::FOLDER},esc(name));
+            let _=write!(tabs,r#"<button data-p="tab" data-tab="{}" aria-pressed="{active}">{}{}<small>{n}</small></button>"#,esc(id),if id==ALL{icons::SQUARES2_X2}else if id==OTHER{icons::INBOX}else if active{icons::FOLDER_OPEN}else{icons::FOLDER},esc(name));
         };
         tab(ALL,t("All","全部"),map.order.len());
         let mut rows=String::new();

@@ -168,6 +168,7 @@ pub(crate) fn unary(window: &Window, backend: &settings::Backend, method: &str, 
 async fn close_result(promise: js_sys::Promise) -> Result<JsValue,JsValue> {
     let res: Response = JsFuture::from(promise).await?.dyn_into()?;
     if !res.ok() { return Err(JsValue::NULL); }
+    let mut message=res.headers().get("grpc-message")?;
     let mut status = res.headers().get("grpc-status")?.map(|v| v.parse::<u16>().unwrap_or(2));
     let mut reader = Reader::default();
     let input: web_sys::ReadableStreamDefaultReader = res.body().ok_or(JsValue::NULL)?.get_reader().unchecked_into();
@@ -176,9 +177,20 @@ async fn close_result(promise: js_sys::Promise) -> Result<JsValue,JsValue> {
         if js_sys::Reflect::get(&item,&"done".into())?.is_truthy(){break}
         let bytes = js_sys::Reflect::get(&item,&"value".into())?.unchecked_into();
         if feed(&mut reader,&bytes,|meta,data|{
-            if meta { status = wire::status(data).or(status); }
+            if meta {
+                status = wire::status(data).or(status);
+                if let Ok(text)=std::str::from_utf8(data){
+                    for line in text.lines(){
+                        if let Some((key,value))=line.split_once(':') && key.eq_ignore_ascii_case("grpc-message"){
+                            message=Some(value.trim().to_string());
+                        }
+                    }
+                }
+            }
             Ok(true)
         }).is_err(){let _=input.cancel();return Err(JsValue::NULL)}
     }
-    if status==Some(0)&&!reader.partial(){Ok(JsValue::TRUE)}else{Err(JsValue::NULL)}
+    if status==Some(0)&&!reader.partial(){return Ok(JsValue::TRUE)}
+    if let Some(raw)=message && let Ok(text)=js_sys::decode_uri_component(&raw){return Err(text.into())}
+    Err(JsValue::NULL)
 }
