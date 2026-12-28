@@ -365,7 +365,7 @@ impl Page {
             let result=proxies::measure(h.clone(),generation,key.clone()).await;
             if h.borrow().proxy_epoch!=generation{return}
             match result{
-                Err(())=>ui::notice(&id,&format!("{name}\n{}",l.text("Test failed","测试失败")),"failure"),
+                Err(())=>ui::notice(&id,&format!("{name}\n{}",if matches!(key,Test::Node(..)){l.text("Test timed out","测速超时")}else{l.text("Test failed","测试失败")}),"failure"),
                 Ok(Some(p)) if !matches!(key,Test::Node(..))=>{
                     let (ok,bad)=(p.total-p.failed,p.failed);
                     let msg=if l==Language::Chinese{format!("{name}\n测试完成: {ok} 成功，{bad} 超时")}else{format!("{name}\nTest complete: {ok} succeeded, {bad} failed")};

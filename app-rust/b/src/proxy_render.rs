@@ -22,8 +22,10 @@ impl Render<'_>{
         let name=node.unwrap_or(&g.selected);
         let key=if node.is_some(){Test::Node(g.tag.clone(),name.into())}else{Test::Group(g.tag.clone())};
         let d=self.p.visible.delay(name);
-        let body=if self.p.progress.contains_key(&key){r#"<i class="ui-dots"><b></b><b></b><b></b></i>"#.into()}
-            else if d==0{icons::BOLT.into()}else{format!("<span class=ui-number style='--value:{d}'>{d}</span>")};
+        let mut body=if d==0{icons::BOLT.into()}else{format!("<span class=ui-number style='--value:{d}'>{d}</span>")};
+        if self.p.progress.contains_key(&key){
+            body+=r#"<i class="ui-dots"><b></b><b></b><b></b></i>"#;
+        }
         let tip=self.p.visible.terminal(name).and_then(|k|self.p.visible.items.get(k)).filter(|i|i.time>0).map(|i|{
             let t=js_sys::Date::new(&JsValue::from_f64(i.time as f64*1000.));
             format!(r#"data-tip="{}-{:02}-{:02} {:02}:{:02}:{:02}  " data-delay="1000" data-tip-value="{d}ms" data-tone="px-t{}""#,t.get_full_year(),t.get_month()+1,t.get_date(),t.get_hours(),t.get_minutes(),t.get_seconds(),self.cfg.tone(d))

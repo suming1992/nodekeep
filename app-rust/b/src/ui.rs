@@ -59,10 +59,17 @@ pub fn notice(id:&str,text:&str,kind:&str){
     el.set_class_name(kind);
     let _=el.set_attribute("data-key",id);
     let _=el.set_attribute("role",if kind=="failure"{"alert"}else{"status"});
-    let icon=match kind{"ok"=>icons::CHECK,"info"=>icons::BOLT,_=>icons::EXCLAMATION_TRIANGLE};
+    let icon=match kind{"ok"=>icons::CHECK,"info"=>icons::INFORMATION_CIRCLE,_=>icons::EXCLAMATION_TRIANGLE};
     el.set_inner_html(&format!(r#"<i>{icon}</i><span>{}</span><button aria-label="关闭 / Close">{}</button>"#,escape(text),icons::X_MARK));
     let _=host.insert_before(&el,host.first_child().as_ref());
+    if kind!="info" && reduced_motion() && let Some(w)=web_sys::window(){
+        let done=wasm_bindgen::closure::Closure::once_into_js(move ||el.remove());
+        let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(),3000);
+    }
     let _=host.unchecked_ref::<web_sys::HtmlElement>().show_popover();
+}
+pub fn reduced_motion()->bool{
+    web_sys::window().and_then(|w|w.match_media("(prefers-reduced-motion: reduce)").ok().flatten()).is_some_and(|m|m.matches())
 }
 pub fn confirmation(id:&str,title:&str,cancel:&str,ok:&str)->String{
     format!(r#"<dialog id="{id}" class="ui-dialog ui-confirm"><div class="dialog-body"><p>{}</p><div class="ui-confirm-actions"><button autofocus data-close-dialog>{cancel}</button><button data-confirm>{ok}</button></div></div></dialog>"#,escape(title))
