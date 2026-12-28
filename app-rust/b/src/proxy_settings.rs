@@ -23,17 +23,9 @@ impl Page {
             ("disable-proxies-page-text-select",t("Disable text selection","禁用代理页文字选中"),true)]{
             quick+=&toggle(k,label,d);
         }
-        quick+=&format!(r#"<label>{}<span><input class="ui-input" type="number" min="80" max="1000" data-opt="min-proxy-card-width" value="{}"><button id="px-reset">{}</button></span></label><button data-open-dialog="px-more">{}</button>"#,t("Minimum card width","节点卡片最小宽度"),self.cfg.borrow().min,t("Reset","重置"),t("More settings","更多设置"));
-        let mut more=dropdown("proxy-folder-mode-setting",t("Folders","文件夹模式"),&[("auto",t("Auto","自动")),("on",t("On","开启")),("off",t("Off","关闭"))]);
-        more+=&toggle("two-columns",t("Show groups in two columns","双列显示代理组"),true);
-        more+=&toggle("truncate-proxy-name",t("Truncate node names","截断节点名称"),true);
-        more+=&dropdown("proxy-preview-type",t("Preview","节点预览类型"),&[("auto",t("Auto","自动")),("dots",t("Dots","点")),("bar",t("Bar","条"))]);
-        more+=&dropdown("proxy-card-size",t("Card size","节点卡片尺寸"),&[("large",t("Large","大")),("small",t("Small","小"))]);
-        for (k,label,d) in [("low-latency",t("Yellow threshold","黄色的阈值"),400),("medium-latency",t("Red threshold","红色的阈值"),800)]{
-            more+=&format!(r#"<label>{label}<span><input class="ui-input" type="number" data-opt="{k}" value="{}"> ms</span></label>"#,number(k,d));
-        }
+        quick+=&format!(r#"<label>{}<span><input class="ui-input" type="number" min="80" max="1000" data-opt="min-proxy-card-width" value="{}"><button id="px-reset">{}</button></span></label><button data-settings-link>{}</button>"#,t("Minimum card width","节点卡片最小宽度"),self.cfg.borrow().min,t("Reset","重置"),t("More settings","更多设置"));
         let area=self.find("#px-dialogs")?;
-        area.set_inner_html(&(open("px-settings",t("Proxy settings","代理设置"),&quick)+&open("px-more",t("More settings","更多设置"),&more)));
+        area.set_inner_html(&open("px-settings",t("Proxy settings","代理设置"),&quick));
         let items=area.query_selector_all("select")?;
         for i in 0..items.length(){
             let el=items.item(i).unwrap().unchecked_into::<HtmlSelectElement>();

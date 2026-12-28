@@ -104,17 +104,11 @@ impl Page {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
         }
-        for event in ["pointermove","pointerup","pointercancel","blur","resize","keydown"]{
+        for event in ["pointermove","pointerup","pointercancel","blur","resize"]{
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(),event,move|e|if let Some(p)=weak.upgrade(){
                 if event=="pointermove"{let _=p.dragging(&e);return}
-                if event=="keydown"{
-                    let k=e.unchecked_ref::<web_sys::KeyboardEvent>();
-                    if !panel && k.key().eq_ignore_ascii_case("h") && !k.ctrl_key() && !k.meta_key() && !k.alt_key() && p.find("input:focus,dialog[open]").is_err(){
-                        save("manage-hidden-group-mode",if p.cfg.borrow().manage{"false"}else{"true"});
-                        p.cfg.replace(Options::load());let _=p.settings();let _=p.refresh(true);
-                    }
-                }else if event=="pointerup"{
+                if event=="pointerup"{
                     let _=p.dragging(&e);
                     p.release(&e);
                 }else if event=="resize"{
@@ -257,13 +251,9 @@ impl Page {
             ui::dismiss_panel(self.find("#px-mobile")?.unchecked_ref());
             return Ok(())
         }
-        if kind=="click" && el.closest("[data-open-dialog=px-more]")?.is_some(){
+        if kind=="click" && el.closest("[data-settings-link]")?.is_some(){
             self.find("#px-settings")?.unchecked_ref::<HtmlDialogElement>().close();
-            self.find("[data-open-dialog=px-settings]")?.unchecked_ref::<HtmlElement>().focus()?;
-            let more=self.find("#px-more")?.unchecked_into::<HtmlDialogElement>();
-            more.show_modal()?;
-            more.focus()?;
-            return Ok(())
+            return web_sys::window().unwrap().location().set_hash("/settings?section=proxySettings")
         }
         if kind=="click" && Controls::activate_trigger(&el)?{return Ok(())}
         let target=el.closest("button[data-select],[data-tip]")?.unwrap_or_else(||el.clone());

@@ -116,3 +116,9 @@
 @keyframes st-focus{50%{box-shadow:inset 0 0 0 4px color-mix(in srgb,var(--color-primary) 30%,transparent)}}
 @keyframes st-enter{from{transform:translateX(100%)}}
 @keyframes st-return{from{transform:translateX(-25%);opacity:0}}
+#st-keys .dialog-body>div{display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;border-radius:8px;background:color-mix(in srgb,var(--background) 60%,transparent)}
+#st-keys label{flex:1}
+#st-keys input{width:112px;text-align:center}
+#st-keys p{font-size:12px;line-height:16px}
+#st-duplicates{color:light-dark(#974000,#ffb156)}
+#st-keys [data-reset-key=all]{float:right}
