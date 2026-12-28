@@ -13,6 +13,7 @@ extern "C" {
 pub struct Listener {
     target: EventTarget,
     name: &'static str,
+    capture:bool,
     callback: Closure<dyn FnMut(Event)>,
 }
 
@@ -20,13 +21,18 @@ impl Listener {
     pub fn new(target: &EventTarget, name: &'static str, handler: impl FnMut(Event) + 'static) -> Result<Self, JsValue> {
         let callback = Closure::new(handler);
         target.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())?;
-        Ok(Self { target: target.clone(), name, callback })
+        Ok(Self { target: target.clone(), name, callback, capture:false })
+    }
+    pub fn capture(target:&EventTarget,name:&'static str,handler:impl FnMut(Event)+'static)->Result<Self,JsValue>{
+        let callback=Closure::new(handler);
+        target.add_event_listener_with_callback_and_bool(name,callback.as_ref().unchecked_ref(),true)?;
+        Ok(Self{target:target.clone(),name,callback,capture:true})
     }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.target.remove_event_listener_with_callback(self.name, self.callback.as_ref().unchecked_ref());
+        let _ = self.target.remove_event_listener_with_callback_and_bool(self.name, self.callback.as_ref().unchecked_ref(),self.capture);
     }
 }
 

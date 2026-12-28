@@ -96,7 +96,21 @@ impl Page {
         }
         if !panel{
             let weak=Rc::downgrade(&page);
-            page.listeners.borrow_mut().push(Listener::new(&page.find("#px-scroll")?,"scroll",move|_|if let Some(p)=weak.upgrade(){let _=p.refresh(false);})?);
+            page.listeners.borrow_mut().push(Listener::capture(&page.root,"scroll",move|e|if let Some(p)=weak.upgrade()
+                && let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()){
+                    if el.id()=="px-scroll"{
+                        if let Ok(Some(store))=web_sys::window().unwrap().session_storage(){let _=store.set_item("nodekeep-rust-b/px-scroll",&el.scroll_top().to_string());}
+                        let _=p.refresh(false);
+                    }else if el.class_name()=="px-body" && let Ok(Some(card))=el.closest("[data-group]"){
+                        let top=el.scroll_top();
+                        let prev=p.scroll.borrow_mut().insert(attr(&card,"data-group"),top).unwrap_or(0);
+                        if let Some(body)=el.dyn_ref::<HtmlElement>(){
+                            let fade=(el.scroll_height()-el.client_height()-top).clamp(0,24)*2/3;
+                            let _=body.style().set_property("mask-image",&format!("linear-gradient(black calc(100% - {fade}px),transparent)"));
+                        }
+                        if prev/56!=top/56 {let _=p.refresh(true);}
+                    }
+                })?);
         }
         Ok(page)
     }
