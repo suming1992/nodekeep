@@ -58,7 +58,9 @@ impl Options {
         nodes
     }
 }
+#[path="proxy_folders.rs"] mod folders;
 pub struct Page{
+    folders:RefCell<folders::Folders>,drag:RefCell<Option<controls::SortDrag>>,
     root:Element,session:Rc<RefCell<Session>>,lang:Language,controls:RefCell<Controls>,cfg:RefCell<Options>,
     listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<bool>,
     query:RefCell<String>,shown:RefCell<Vec<String>>,chain:RefCell<(String,String)>,mobile:RefCell<String>,
@@ -74,24 +76,28 @@ impl Page {
         let page=Self::attach(root,session,lang,false)?;
         input(&page.find("#px-q")?).set_value(&page.query.borrow());
         page.settings()?;
+        page.folder_setup()?;
+        let weak=Rc::downgrade(&page);
+        page.listeners.borrow_mut().push(Listener::new(&page.find("#px-manager")?,"close",move |_|if let Some(p)=weak.upgrade(){p.manager_close();})?);
         Ok(page)
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
-        let page=Rc::new(Self{root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
+        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
         for event in ["click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
         }
-        for event in ["pointerup","pointercancel","blur","resize","keydown"]{
+        for event in ["pointermove","pointerup","pointercancel","blur","resize","keydown"]{
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(),event,move|e|if let Some(p)=weak.upgrade(){
+                if event=="pointermove"{let _=p.dragging(&e);return}
                 if event=="keydown"{
                     let k=e.unchecked_ref::<web_sys::KeyboardEvent>();
                     if !panel && k.key().eq_ignore_ascii_case("h") && !k.ctrl_key() && !k.meta_key() && !k.alt_key() && p.find("input:focus,dialog[open]").is_err(){
                         save("manage-hidden-group-mode",if p.cfg.borrow().manage{"false"}else{"true"});
                         p.cfg.replace(Options::load());let _=p.settings();let _=p.refresh(true);
                     }
-                }else{p.held.set(false);if event=="resize"{let _=p.refresh(true);}}
+                }else{p.held.set(false);let _=p.dragging(&e);if event=="resize"{let _=p.refresh(true);}}
             })?);
         }
         if !panel{
@@ -99,6 +105,7 @@ impl Page {
             page.listeners.borrow_mut().push(Listener::capture(&page.root,"scroll",move|e|if let Some(p)=weak.upgrade()
                 && let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()){
                     if el.id()=="px-scroll"{
+                        if let Ok(bar)=p.find("#px-folders"){let _=bar.toggle_attribute_with_force("data-stuck",el.scroll_top()>12);}
                         if let Ok(Some(store))=web_sys::window().unwrap().session_storage(){let _=store.set_item("nodekeep-rust-b/px-scroll",&el.scroll_top().to_string());}
                         let _=p.refresh(false);
                     }else if el.class_name()=="px-body" && let Ok(Some(card))=el.closest("[data-group]"){
@@ -125,7 +132,7 @@ impl Page {
         let action={let Ok(mut c)=self.controls.try_borrow_mut() else{return Ok(())};c.event(&target,&e)?};
         match action {
             Action::Handled=>return Ok(()),
-            Action::Select(id,v)=>{self.option(&id,&v)?;return Ok(())},
+            Action::Select(id,v)=>{if id.starts_with("pf-"){self.folder_option(&id,&v)?;}else{self.option(&id,&v)?;}return Ok(())},
             _=>{}
         }
         if target.has_attribute("data-select") && (kind=="click"||kind=="keydown"&&matches!(key.as_str(),"ArrowUp"|"ArrowDown"|"Enter"|" ")) {
@@ -134,6 +141,7 @@ impl Page {
             if c.opened(&target.id()){c.dismiss()}else{c.open(&target,None,"")?}
             return Ok(())
         }
+        if !self.panel&&self.folder_event(&el,&e,&key)?{return Ok(())}
         if self.settings_event(&el,&kind)?{return Ok(())}
         let card=el.closest("[data-group]")?;
         let group=card.as_ref().map(|c|attr(c,"data-group")).unwrap_or_default();

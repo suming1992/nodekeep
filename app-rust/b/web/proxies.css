@@ -119,3 +119,43 @@
 #ui-messages button{color:inherit;cursor:pointer;background:none;margin-left:auto}
 @media(max-width:768px){#ui-messages{inset:calc(12px + env(safe-area-inset-top)) 12px auto 12px;width:auto;max-width:none}}
 @media(prefers-reduced-motion:reduce){.ui-number,.ui-dots b,.ui-spin,#px-mobile[open],.px-node{animation:none;transition:none}}
+#px-folders,#px-side{border-radius:12px;background:var(--panel);box-shadow:0 1px 3px #0002}
+#px-folders{position:sticky;top:47px;z-index:3;margin:12px 12px 0;padding:4px;display:flex;align-items:center;height:40px;transition:margin .3s,padding .3s,border-radius .3s}
+#px-folders[data-stuck]{margin-inline:0;border-radius:0;padding:8px 16px 6px;height:46px}
+#px-folders>div{display:flex;gap:4px;overflow:auto;scrollbar-width:none;flex:1}
+#proxies #px-folders button{white-space:nowrap;gap:8px;padding:4px 8px;height:28px;border-radius:8px;transition:background .15s}
+#px-folders small,.pf-row small,.pf-editor small{font-size:12px;color:light-dark(#747475,#9c9c9e)}
+#proxies #px-folders>button{width:40px;height:32px;border-radius:10px}
+#proxies #px-folders button:hover,.pf-row:hover,.pf-names label:hover{background:var(--background)}
+#proxies #px-folders [aria-pressed=true]{background:color-mix(in srgb,var(--color-primary) 15%,transparent);color:var(--color-primary)}
+#px-folders [aria-pressed=true] small{color:inherit}
+#px-side{width:320px;margin:12px 0 12px 12px;display:flex;flex-direction:column;overflow:hidden}
+#px-side header,.pf-row,#proxies section footer,.pf-editor>div:not(.pf-names){display:flex;gap:8px;align-items:center}
+#px-side header{padding:10px 12px;border-bottom:1px solid var(--border)}
+#px-side strong,.pf-row span,#proxies section input:not([type=checkbox]){flex:1;min-width:0}
+#px-side section,#px-manager section{display:flex;flex-direction:column;flex:1;min-height:0}
+#px-manager .dialog-body{padding:0}
+#px-manager section{height:65dvh}
+#proxies section [data-sort-scroll]{padding:8px;overflow:auto;flex:1}
+.pf-row{height:36px;padding:6px;border-radius:6px;margin-bottom:4px}
+.pf-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pf-row i{display:flex;opacity:.4}
+#proxies :is(#px-side,#px-manager) button:not(.ui-select){width:24px;height:24px;border-radius:50%}
+#proxies section footer{padding:8px 12px;border-top:1px solid var(--border)}
+#proxies section footer button[data-p=new]{background:var(--color-primary);color:var(--panel);width:40px;height:32px;border-radius:9px}
+#proxies section input.ui-input{height:32px;padding:0 8px}
+#proxies section button:disabled{opacity:.4}
+.pf-editor{display:flex;flex-direction:column;overflow:auto;padding:12px;gap:6px}
+.pf-editor>*{flex:none}
+.pf-editor small{margin-top:6px}
+#proxies .pf-editor [data-p=delete]{color:#ea4242}
+#proxies .pf-editor button[data-p=rule]{width:auto;align-self:flex-start;font-size:11px;gap:4px}
+.pf-rule,.pf-names{border:1px solid light-dark(#d2d2d7,#414145);border-radius:6px}
+.pf-rule{height:38px;padding:6px;font-size:11px}
+#proxies section .pf-rule .ui-select,#proxies section .pf-rule input.ui-input,#proxies section input[data-manual]{height:24px;min-height:0;font-size:11px;padding-block:0}
+#proxies section input[aria-invalid]{border-color:#e33}
+.pf-editor article{background:light-dark(#fafafb,#0e0e0f);padding:8px;max-height:160px;border-radius:6px;overflow:auto;font-size:12px}
+.pf-editor article span{display:inline-block;border-radius:8px;padding:0 6px;line-height:20px;margin:2px;background:var(--panel)}
+.pf-names{max-height:256px;overflow:auto}
+.pf-names label{display:flex;gap:6px;align-items:center;height:28px;padding:0 6px;font-size:12px;cursor:pointer}
+@media(min-width:769px){#px-folders{background:color-mix(in srgb,var(--panel) 80%,transparent);backdrop-filter:blur(24px)}}

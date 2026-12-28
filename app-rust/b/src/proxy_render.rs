@@ -187,6 +187,8 @@ impl Page {
         let mut list=map.order.clone();
         if map.group("GLOBAL").is_some()&&!flag("display-global-by-mode",false){list.push("GLOBAL".into());}
         list.retain(|n|if q.trim().is_empty(){c.manage||c.hidden.get(n)!=Some(&true)}else if c.global{map.group(n).is_some_and(|g|g.items.iter().any(|i|matches(&i.tag)))}else{matches(n)});
+        self.folders_render(map,&mut list)?;
+        let width=root.client_width();
         let toggle=self.find("[data-p=toggle]")?;
         let expanded=list.iter().any(|n|c.expanded.get(n)==Some(&true));
         toggle.set_attribute("aria-label",if expanded{l.text("Collapse all","收起全部")}else{l.text("Expand all","展开全部")})?;
