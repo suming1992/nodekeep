@@ -145,11 +145,11 @@
 }
 @media (hover: hover) {
   #logs .log-actions button:hover {
-    background: light-dark(#dfdfe0, #000);
+    background: var(--theme-hover,light-dark(#dfdfe0, #000));
   }
 }
 #logs .log-actions button:active {
-  background: light-dark(#e5e5e7, #000);
+  background: var(--theme-press,light-dark(#e5e5e7, #000));
   translate: 0 0.5px;
 }
 #logs .log-actions button:focus-visible {
@@ -657,5 +657,5 @@
   opacity: 0.6;
 }
 #logs .search-box input::placeholder {
-  color: light-dark(rgb(29 29 31 / 66%), rgb(245 245 247 / 50%));
+  color: var(--theme-section,light-dark(rgb(29 29 31 / 66%), rgb(245 245 247 / 50%)));
 }

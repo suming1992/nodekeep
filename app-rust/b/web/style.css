@@ -1,3 +1,4 @@
+@import "./themes.css";
 @import "./settings.css";
 @import "./proxies.css";
 :root {
@@ -455,7 +456,7 @@ canvas {
 }
 #split-overview[aria-pressed='true'] {
   background: var(--color-primary);
-  color: var(--panel);
+  color: var(--color-primary-content,var(--panel));
 }
 @keyframes nav-tap {
   35% {
@@ -536,7 +537,7 @@ canvas {
   }
   #primary-nav a[aria-current] {
     font-weight: 600;
-    color: var(--color-primary);
+    color: var(--theme-selected-ink,var(--color-primary));
   }
   #nav-slider {
     width: calc(100% / var(--count));
@@ -581,7 +582,7 @@ canvas {
 .be-card [role=status]{font-size:12px;min-height:20px}
 #be-state[data-phase=online]{color:light-dark(#218447,#30d158)}
 .be-card footer{justify-content:flex-end}
-.be-card .be-primary{background:var(--color-primary);color:var(--panel);padding-inline:16px}
+.be-card .be-primary{background:var(--color-primary);color:var(--color-primary-content,var(--panel));padding-inline:16px}
 #be-start button,#be-start footer>button,#be-manager>.be-primary{width:100%}
 #be-start [data-action=be-list]{margin-top:12px}
 #be-manager{width:min(448px,100%);padding:16px;overflow:auto}

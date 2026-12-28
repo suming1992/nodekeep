@@ -13,6 +13,7 @@ struct Cache {
     rendered:HashMap<(String,u8,bool),Option<String>>,
     failed:std::collections::HashSet<String>,
     dark:bool,
+    colors:[String;4],
 }
 thread_local! {static CACHE:RefCell<Cache>=RefCell::default();}
 pub fn load(){
@@ -20,9 +21,7 @@ pub fn load(){
     if let Some(entries)=setting("icon-reflect-list").and_then(|v|serde_json::from_str::<Vec<Entry>>(&v).ok()){
         for item in entries {cache.icons.entry(item.name).or_insert(item.icon);}
     }
-    let w=web_sys::window().unwrap();
-    let theme=w.document().and_then(|d|d.document_element()).and_then(|e|e.get_attribute("data-theme")).unwrap_or_default();
-    cache.dark=theme=="dark" || (theme=="system" && w.match_media("(prefers-color-scheme: dark)").ok().flatten().is_some_and(|m|m.matches()));
+    palette(&mut cache);
     CACHE.with(|c|c.replace(cache));
 }
 fn px(value:Option<String>)->Option<f64>{
@@ -56,20 +55,33 @@ fn url<'a>(cache:&'a mut Cache,name:&str,mode:u8)->Option<&'a str>{
     let dark=cache.dark;
     let src=cache.icons.get(name)?;
     cache.rendered.entry((name.into(),mode,dark)).or_insert_with(||{
-        let text=if dark{"#f5f5f7"}else{"#1d1d1f"};
-        let active=if dark{"#1d1d1f"}else{"#ffffff"};
-        let fill=match mode{3=>"#f5f5f7",2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
+        let [text,primary,active,neutral]=&cache.colors;
+        let fill=match mode{3=>neutral,2=>active,1=>text,_ if dark=>text,_=>primary};
         rewrite(src,fill,if matches!(mode,2|3){fill}else{text})
     }).as_deref()
 }
 
-pub fn system_theme(dark:bool){
+fn palette(c:&mut Cache){
+    let Some(w)=web_sys::window() else{return};
+    let Some(el)=w.document().and_then(|d|d.document_element()) else{return};
+    let Some(css)=w.get_computed_style(&el).ok().flatten() else{return};
+    c.dark=css.get_property_value("color-scheme").as_deref()==Ok("dark");
+    let color=|k:&str,fallback:&str|{
+        let v=css.get_property_value(k).unwrap_or_default();
+        if v.trim().is_empty() {fallback.into()}else{v.trim().to_owned()}
+    };
+    c.colors=[color("--text","#1d1d1f"),color("--theme-selected-ink","#454a51"),
+        color("--color-primary-content",if c.dark{"#1d1d1f"}else{"#ffffff"}),color("--color-neutral-content","#f5f5f7")];
+}
+pub fn system_theme(_:bool){refresh()}
+pub fn refresh(){
     let Some(doc)=web_sys::window().and_then(|w|w.document()) else{return};
-    if doc.document_element().and_then(|e|e.get_attribute("data-theme")).as_deref()!=Some("system"){return}
     CACHE.with(|cell|{
         let mut c=cell.borrow_mut();
-        if c.dark==dark{return}
-        c.dark=dark;
+        let old=(c.dark,c.colors.clone());
+        palette(&mut c);
+        if old.0==c.dark&&old.1==c.colors{return}
+        c.rendered.clear();
         // Detail panels and unchanged connection rows may not repaint on a
         // media change. Update the existing isolated images in place.
         let Ok(images)=doc.query_selector_all("img[data-icon-mode]:not([data-broken])") else{return};

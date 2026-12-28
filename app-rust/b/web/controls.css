@@ -57,7 +57,7 @@
   flex: 1;
 }
 .ui-menu [aria-selected='true'] {
-  color: var(--color-primary);
+  color: var(--theme-selected-ink,var(--color-primary));
   font-weight: 500;
 }
 .ui-menu i {
@@ -341,7 +341,7 @@
   background: var(--text);
   z-index: 3;
 }
-.ui-check{appearance:none;width:16px;height:16px;border:1px solid var(--edge);border-radius:5px;cursor:pointer;display:grid;place-items:center;flex:none}.ui-check:checked{background:var(--color-primary)}.ui-check:checked:after{content:"";width:5px;height:9px;border:solid var(--panel);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.ui-check{appearance:none;width:16px;height:16px;border:1px solid var(--edge);border-radius:5px;cursor:pointer;display:grid;place-items:center;flex:none}.ui-check:checked{background:var(--color-primary)}.ui-check:checked:after{content:"";width:5px;height:9px;border:solid var(--color-primary-content,var(--panel));border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
 .ui-confirm .dialog-body>p{display:block;margin:0;min-height:0;padding:0;overflow-wrap:anywhere}
 .ui-confirm .dialog-body>.ui-confirm-actions{justify-content:flex-end;gap:8px;min-height:0;padding:16px 0 0;border:0}
 .ui-confirm .ui-confirm-actions button{width:auto;margin:0;white-space:nowrap;height:32px;min-height:0;padding:0 16px;border-radius:10px;background:var(--background)}
