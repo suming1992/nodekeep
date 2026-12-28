@@ -39,7 +39,10 @@
 .st-card>*+*{border-top:1px solid var(--theme-divider,light-dark(#ededed,#2d2d2f))}
 .st-row,.st-backend{padding:8px 16px;min-height:48px;justify-content:space-between;scroll-margin-top:20px;outline:0}
 .st-row label{display:block;min-width:0;overflow-wrap:anywhere}
-.st-row.sub{padding-left:32px}
+.st-row.sub{padding-left:28px;background:var(--theme-well,light-dark(#fcfcfd,#151517))}
+.st-row:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px}
+#settings label[for=updates]{cursor:pointer}
+@media(max-width:639px){#settings .st-row.wrap{flex-wrap:wrap;padding-block:12px}#settings .st-row.wrap .st-field{flex:1 1 100%}#settings .st-field #custom-background-image{flex:1;min-width:0}}
 .st-field{flex:none;gap:6px;max-width:100%}
 .st-field input[type=number]{width:80px}
 .st-field input[type=url]{width:100%}

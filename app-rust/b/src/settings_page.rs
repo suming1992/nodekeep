@@ -117,7 +117,7 @@ impl Model{
                 if !v.is_empty()&&get(&self.values,"css-enabled")!="true"{label+=&format!("<small id=st-css-disabled>{}</small>",t("Disabled. Review and save to enable.","已停用，请检查后手动保存启用。"))}
                 format!("<button id=custom-css {} aria-label='{name}' data-open-dialog=st-css>{}</button>",if v.is_empty(){""}else{"data-active"},icons::PENCIL_SQUARE)
             }
-            "custom-background-image"=>format!("<input type=text class=ui-input id='{k}' value='{v}'><button aria-label='{}' data-clear='{k}'>{}</button><button id=st-upload aria-label='{}'>{}</button><input id=st-picture type=file hidden accept='image/*'>",t("Clear","清空"),icons::X_MARK,t("Upload","上传"),icons::ARROW_UP_TRAY),
+            "custom-background-image"=>{extra="wrap";format!("<input type=text class=ui-input id='{k}' value='{v}'><button aria-label='{}' data-clear='{k}'>{}</button><button id=st-upload aria-label='{}'>{}</button><input id=st-picture type=file hidden accept='image/*'>",t("Clear","清空"),icons::X_MARK,t("Upload","上传"),icons::ARROW_UP_TRAY)},
             "dashboard-transparent"|"blur-intensity"=>{
                 extra="sub";
                 let (max,unit)=if k=="blur-intensity"{(40,"px")}else{(100,"%")};
@@ -458,6 +458,11 @@ impl App{
         let btn=target.closest("button")?;
         let t=btn.as_ref().unwrap_or(target);
         let id=t.id();
+        // The release link is not a labelable form control. Leave navigation
+        // to an explicit click on the link, even when its explanation wraps.
+        if kind=="click"&&target.closest("label[for=updates]")?.is_some(){
+            return element(&self.document,"updates")?.unchecked_ref::<HtmlElement>().focus()
+        }
         if self.appearance_event(t,e)?{return Ok(())}
         if self.icon_event(t,e)?{return Ok(())}
         if kind=="click"&&Controls::activate_trigger(target)?{return Ok(())}
