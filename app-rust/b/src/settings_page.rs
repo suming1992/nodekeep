@@ -7,6 +7,7 @@ struct Item{
 }
 include!("settings_catalog.rs");
 #[path="shortcuts.rs"] mod shortcuts;
+#[path="icon_settings.rs"] mod icon_settings;
 const ICON:[&str;5]=[icons::SERVER,icons::HOME,icons::SQUARES2_X2,icons::GLOBE_ALT,icons::ARROWS_RIGHT_LEFT];
 const ORDER:&str="settings-menu-order";
 const HIDDEN:&str="hidden-settings-items";
@@ -103,6 +104,11 @@ impl Model{
             h+"</select>"
         }else{match k{
             "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} <span id=be-version></span><small title='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
+            "icon-reflect-list"=>{
+                let count=serde_json::from_str::<Vec<serde_json::Value>>(value).unwrap_or_default().len();
+                label+=&format!(" (<span id=st-icon-count>{count}</span>)");
+                format!("<button id=icon-reflect-list data-open-dialog=st-icons aria-label='{name}'>{}</button>",icons::PENCIL_SQUARE)
+            }
             "keyboard-shortcuts"=>format!("<button id=keyboard-shortcuts aria-label='{name}' data-open-dialog=st-keys>{}</button>",icons::COG6_TOOTH),
             "config"=>format!("<button id=config aria-label='{name}' data-open-dialog=st-config>{}</button>",icons::COG6_TOOTH),
             "updates"=>{
@@ -308,6 +314,7 @@ impl App{
             back.set_text_content(Some(model.lang.text("Return to Vue","返回 Vue 版")));
             body.append_child(&back)?;
         }
+        if current==Some(3){root.insert_adjacent_html("beforeend",&self.icon_dialog())?}
         if current==Some(1)&&!model.mobile{root.insert_adjacent_html("beforeend",&model.shortcuts())?}
         let selects=root.query_selector_all("select")?;
         for i in 0..selects.length(){
@@ -390,6 +397,7 @@ impl App{
         let btn=target.closest("button")?;
         let t=btn.as_ref().unwrap_or(target);
         let id=t.id();
+        if self.icon_event(t,e)?{return Ok(())}
         if kind=="click"&&Controls::activate_trigger(target)?{return Ok(())}
         match self.st_controls.event(t,e)?{
             Action::Select(id,v)=>return self.store_setting(&id,v),
@@ -510,7 +518,10 @@ impl App{
     }
     pub(super) fn install_settings(&mut self,host:&HtmlElement)->Res{
         self.install_keys()?;
-        for kind in ["click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
+        self.listeners.push(Listener::capture(host,"close",|e|{
+            if let Some(t)=e.target().and_then(|t|t.dyn_into::<Element>().ok())&&t.is_connected(){run(|a|a.setting_event(&e,&t))}
+        })?);
+        for kind in ["dragover","dragleave","drop","click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
                 if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#setup-config").ok().flatten().is_some(){
                     run(|a|a.setting_event(&e,&target))

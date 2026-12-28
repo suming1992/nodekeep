@@ -122,3 +122,12 @@
 #st-keys p{font-size:12px;line-height:16px}
 #st-duplicates{color:light-dark(#974000,#ffb156)}
 #st-keys [data-reset-key=all]{float:right}
+.st-icon{display:flex;gap:12px;padding:8px;align-items:center;border:1px solid var(--edge);border-radius:8px;margin-bottom:8px}
+.st-icon[data-index=new]{border:2px dashed var(--color-base-300);padding:12px}
+.st-icon[data-over]{border-color:var(--color-primary);background:var(--st-hover)}
+.st-icon>div{display:grid;flex:1;min-width:0;gap:4px}
+.st-icon [data-name]{width:min(168px,100%)}
+#settings .st-icon button[data-icon=upload]{width:40px;height:40px;background:var(--background);flex:none}
+#settings .st-icon[data-index=new] button[data-icon=upload]{width:48px;height:48px}
+.st-icon img{width:28px;height:28px;object-fit:contain}
+.st-icon[data-index=new] img{width:32px;height:32px}
