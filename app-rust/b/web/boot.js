@@ -55,8 +55,31 @@ window.nkGeoSource = async (url, refresh) => {
   }
   return downloads.get(url)
 }
+// Share progress only within the current notice. Late chunks cannot write
+// into a replacement notice after navigation, a URL change or a failure.
+const geoProgress = new WeakMap()
+function downloadProgress() {
+  const label=document.querySelector('#ui-messages .info[data-key="geo"] span')
+  if (!label) return ()=>{}
+  if (!geoProgress.has(label)) geoProgress.set(label,{title:label.textContent,files:[],percent:-1})
+  const state=geoProgress.get(label)
+  const file={size:0,total:0}
+  state.files.push(file)
+  return (size,total)=>{
+    if (!label.isConnected) return
+    file.size=size
+    file.total=total
+    const known=state.files.every(f=>f.total>0 && f.size<=f.total)
+    const sum=k=>state.files.reduce((n,f)=>n+f[k],0)
+    const percent=known?Math.floor(100*sum('size')/sum('total')):-1
+    if (percent===state.percent) return
+    state.percent=percent
+    label.textContent=state.title+(percent<0?'':' '+percent+'%')
+  }
+}
 const releases=new Map()
 async function download(url) {
+  const report=downloadProgress()
   const db = await database()
   const previous = await transaction(db,'files',store => store.get(url))
   const id = Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
@@ -68,6 +91,7 @@ async function download(url) {
     })
     const r = await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
     if (!r.ok || !r.body) throw Error()
+    const total=r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"))
     const stream = r.body.getReader()
     let size = 0, index = 0, used = 0, bytes = new Uint8Array(chunkSize), batch = []
     const flush = async () => {
@@ -80,6 +104,7 @@ async function download(url) {
       const {value,done} = await stream.read()
       if (done) break
       size += value.length
+      report(size,total)
       if (size > 512*1024*1024) throw Error()
       for (let pos=0;pos<value.length;) {
         const count=Math.min(chunkSize-used,value.length-pos)

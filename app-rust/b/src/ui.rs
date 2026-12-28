@@ -51,7 +51,7 @@ pub fn notice(id:&str,text:&str,kind:&str){
     let mut current=host.first_element_child();
     while let Some(el)=current {
         if el.get_attribute("data-key").as_deref()==Some(id){
-            if el.class_name()==kind && kind=="info" {
+            if !text.is_empty() && el.class_name()==kind && kind=="info" {
                 if let Ok(Some(label))=el.query_selector("span"){label.set_text_content(Some(text));}
                 return
             }
