@@ -49,3 +49,5 @@ mod color_icon;
 mod ui;
 #[cfg(target_arch="wasm32")]
 mod migration;
+#[cfg(target_arch="wasm32")]
+mod transfer;

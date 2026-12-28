@@ -20,7 +20,7 @@ leptos = { version = "=0.8.23", default-features = false, features = ["csr"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = [
-    "AnimationEvent", "DomParser", "SupportedType", "XmlSerializer", "HtmlImageElement", "HtmlTemplateElement", "DocumentFragment", "HtmlCollection", "Blob", "BlobPropertyBag", "EventInit", "KeyboardEvent", "MouseEvent", "Touch", "TouchList", "TouchEvent", "Clipboard", "Text",
+    "File","FileList","RequestCredentials","UrlSearchParams","AnimationEvent", "DomParser", "SupportedType", "XmlSerializer", "HtmlImageElement", "HtmlTemplateElement", "DocumentFragment", "HtmlCollection", "Blob", "BlobPropertyBag", "EventInit", "KeyboardEvent", "MouseEvent", "Touch", "TouchList", "TouchEvent", "Clipboard", "Text",
     "AbortController", "AbortSignal", "BinaryType", "CanvasRenderingContext2d",
     "CssStyleDeclaration", "Document", "FontFaceSet", "DomRect", "Element", "Event", "EventTarget",
     "Headers", "History", "HtmlCanvasElement", "HtmlElement", "HtmlDialogElement", "HtmlTextAreaElement", "HtmlInputElement",

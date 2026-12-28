@@ -105,6 +105,15 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
                         </select>
                     </label>
                     <button type="button" data-action="import">{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
+                    <button data-action="export-settings">{lang.text("Export settings","导出设置")}</button>
+                    <label>{lang.text("Import file","导入文件")}<input type="file" id="settings-file" accept=".json,application/json"/></label>
+                    <label>{lang.text("Settings URL","设置网址")}<input id="import-settings-url"/></label>
+                    <button data-action="import-url">{lang.text("Import URL","网址导入")}</button>
+                    <label><input id="auto-import-settings" type="checkbox"/>{lang.text("Automatic import","自动导入")}</label>
+                    <label><input id="skip-confirm" type="checkbox"/>{lang.text("Skip ordinary confirmations","普通变更不再询问")}</label>
+                    <label><input id="css-enabled" type="checkbox"/>{lang.text("Enable saved CSS manually (external requests possible)","手动启用已保存 CSS（可能请求外链）")}</label>
+                    <button data-action="save-import">{lang.text("Save options","保存选项")}</button>
+                    <button data-action="reset-settings">{lang.text("Reset settings","重置设置")}</button>
                     <button id="split-overview" data-action="split">{lang.text("Separate overview page", "拆分概览页")}</button>
                     <a id="overview-link" href="#/overview">{Route::Overview.title(lang)}</a>
                     <button type="button" id="session-action" data-action="session"></button>

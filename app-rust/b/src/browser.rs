@@ -208,6 +208,7 @@ impl App {
             .ok_or("Missing release fingerprint")?;
         let logo = format!("./assets/{release}/icons/icon.svg");
         let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo, vue_path));
+        if route==Route::Settings&&let Some(s)=&self.storage{crate::transfer::mount(&self.window,s)}
         self.navigation(route)?;
         self.phase = None;
         if route == Route::Setup {
@@ -414,6 +415,9 @@ impl App {
 
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            "import-file"|"export-settings"|"import-url"|"reset-settings"|"save-import"=>{
+                if self.storage.as_ref().is_none_or(|s|crate::transfer::action(&self.window,s,action).is_err()){self.feedback("Settings operation failed","设置操作失败")}
+            }
             "sidebar" | "split" => {
                 let (name, default) = if action == "sidebar" { ("is-sidebar-collapsed",true) } else { ("split-overview-page",false) };
                 let value = !self.flag(name,default);
@@ -572,6 +576,7 @@ pub fn start() -> Result<(), JsValue> {
     })?;
     let weak = Rc::downgrade(&app);
     let change = Listener::new(&host, "change", move |event| {
+        if event.target().and_then(|v|v.dyn_into::<Element>().ok()).is_some_and(|e|e.id()=="settings-file")&&let Some(app)=weak.upgrade(){guarded(&app,|a|a.action("import-file"));return}
         if let (Some(app), Some(select)) = (weak.upgrade(), event.target().and_then(|target| target.dyn_into::<HtmlSelectElement>().ok())) {
             guarded(&app, |state| state.settings_changed(&select));
         }
@@ -586,7 +591,7 @@ pub fn start() -> Result<(), JsValue> {
         let event: StorageEvent = event.unchecked_into();
         if event.key().is_none_or(|k|k==crate::migration::KEY) && let Some(app)=weak.upgrade(){
             if let Some(s)=&app.borrow().storage {crate::migration::reload(s);}
-            guarded(&app,|a|{a.reload_logs();a.reload_preferences(true)});
+            guarded(&app,|a|{a.reload_logs();a.reload_preferences(false)});
         }
         if event.key().is_some_and(|key| key.ends_with("config/is-sidebar-collapsed") || key.ends_with("config/split-overview-page"))
             && let Some(app) = weak.upgrade() {
@@ -648,6 +653,10 @@ pub fn start() -> Result<(), JsValue> {
         app.change_connection(backend);
         app.apply_preferences();
         app.navigate(true)?;
+    }
+    if let Some(s)=&app.borrow().storage{
+        let _=crate::transfer::apply(&window,s);
+        let _=crate::transfer::action(&window,s,"auto-url");
     }
     host.set_attribute("data-running", "")?;
     for name in ["click","animationend"] {
