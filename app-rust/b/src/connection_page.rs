@@ -4,8 +4,18 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, Element, HtmlInputElement, Storage, Event};
 type Result<T = ()> = std::result::Result<T, JsValue>;
 const KEY: &str = "nodekeep-rust-b/connections-v1";
+// Runtime filters survive navigation and backend changes, but not a reload.
+#[derive(Clone, Default)]
+pub struct Filters {
+    all: bool,
+    search: String,
+    sources: Option<BTreeSet<String>>,
+}
+
 #[derive(Default)]
 struct State {
+    active_count: usize,
+    pressed: Option<i32>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
     cfg: Options, all: bool, search: String, sources: Option<BTreeSet<String>>,
@@ -30,7 +40,8 @@ impl Page {
     pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("connections").ok_or(JsValue::NULL)?;
         let cfg = storage.as_ref().and_then(|s|s.get_item(KEY).ok().flatten()).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
-        let page = Rc::new(Self {root, session, lang, storage, state: RefCell::new(State {cfg, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let Filters {all, search, sources} = session.borrow().connection_filters.clone();
+        let page = Rc::new(Self {root, session, lang, storage, state: RefCell::new(State {cfg, all, search, sources, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button data-op="all"></button></div>
  <div id="cn-order"></div><button data-op="sources"></button><div id="cn-search-box">{}<input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}">{}</div><datalist id="cn-history"></datalist>
@@ -40,6 +51,7 @@ impl Page {
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
         button("settings", t("Settings", "设置"), icons::WRENCH_SCREWDRIVER), button("quick", t("Quick filter", "快速过滤"), icons::LINK), button("pause", t("Pause", "暂停"), icons::PAUSE), button("batch", t("Close connections", "断开连接"), icons::X_MARK)));
+        page.find("#cn-search")?.unchecked_ref::<HtmlInputElement>().set_value(&page.state.borrow().search);
         for name in ["pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
             let weak = Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root, name, move|e|{if let Some(p) = weak.upgrade() {let _ = p.event(e);}})?);
@@ -56,9 +68,16 @@ impl Page {
         for name in ["pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick"]{
             let weak = Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(doc, name, move|e|{
-                if let Some(p) = weak.upgrade() {let _ = p.resize(e);}
+                if let Some(p) = weak.upgrade() {
+                    if matches!(name, "pointerup"|"pointercancel") {p.release(&e)}
+                    let _ = p.resize(e);
+                }
             })?);
         }
+        let weak = Rc::downgrade(&page);
+        page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(), "blur", move |_| {
+            if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None;}
+        })?);
         page.history()?;
         Ok(page)
     }
@@ -111,6 +130,22 @@ impl Page {
         Ok(())
     }
 
+    // A pointerup precedes click. Keep the DOM and its request snapshot intact
+    // through click dispatch, including when the connection stream has advanced.
+    fn release(self: &Rc<Self>, e: &Event) {
+        let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>() else {return};
+        let id = pointer.pointer_id();
+        if self.state.borrow().pressed != Some(id) {return}
+        let weak = Rc::downgrade(self);
+        let release = wasm_bindgen::closure::Closure::once_into_js(move || {
+            if let Some(p) = weak.upgrade() && p.state.borrow().pressed == Some(id) {
+                p.state.borrow_mut().pressed = None;
+                let _ = p.refresh();
+            }
+        });
+        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(release.unchecked_ref(), 0);
+    }
+
     fn resize(&self, e: Event) -> Result {
         let Some(mouse) = e.dyn_ref::<web_sys::MouseEvent>()else {return Ok(())};
         let mut s = self.state.borrow_mut();
@@ -138,6 +173,11 @@ impl Page {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
         let mut s = self.state.borrow_mut();
         if e.type_() == "pointerdown" {
+            if let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
+                && pointer.is_primary() && pointer.button() == 0
+                && target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some() {
+                s.pressed = Some(pointer.pointer_id());
+            }
             // Keep focus in the input so clearing cannot commit a history entry.
             if target.closest("[data-op=clear]")?.is_some() {e.prevent_default()}
             return Ok(())
@@ -218,6 +258,9 @@ impl Page {
             }
         } else {return Ok(())}
         s.revision = None;
+        self.session.borrow_mut().connection_filters = Filters {
+            all: s.all, search: s.search.clone(), sources: s.sources.clone(),
+        };
         self.save(&s);
         drop(s);
         self.find("#cn-scroll")?.set_scroll_top(0);
@@ -245,9 +288,10 @@ impl Page {
             self.find("#cn-message")?.set_text_content(None);}
         let batch = self.find("[data-op=batch]")?;
         if s.busy.contains("") || session.phase != crate::session::Phase::Online || s.all && s.cfg.closed_only {batch.set_attribute("disabled", "")?} else {batch.remove_attribute("disabled")?}
+        if s.pressed.is_some() && s.revision.is_some_and(|r|r.0 == session.generation) {return Ok(())}
         if s.revision == Some(rev) {return Ok(())}
         let backend = session.profile.as_ref().map(|b|b.id.as_str()).unwrap_or("");
-        if s.backend != backend {s.sources = None;
+        if s.backend != backend {
             s.card_open.clear();
             s.backend = backend.into();
             self.find("#cn-settings")?.set_attribute("hidden", "")?;
@@ -255,6 +299,7 @@ impl Page {
         s.card = card;
         s.revision = Some(rev);
         let data = c.published();
+        s.active_count = data.active.len();
         let cfg = &s.cfg;
         let display = Display {cfg, card, backend, lang: self.lang};
         let search = words(&s.search, "i");
@@ -394,14 +439,12 @@ impl Page {
         let mut s = self.state.borrow_mut();
         let generation = session.generation;
         if s.revision.map(|r|r.0) != Some(generation) || s.backend != backend.id {return Ok(())}
-        let active = &session.data.connections.published().active;
         let targets = if batch {
             if s.all && s.cfg.closed_only || s.targets.is_empty() {return Ok(())}
-            if !s.targets.iter().all(|id|active.contains_key(id)) {return Ok(())}
-            if s.targets.len() == active.len() {vec![None]} else {s.targets.iter().cloned().map(Some).collect()}
+            if s.targets.len() == s.active_count {vec![None]} else {s.targets.iter().cloned().map(Some).collect()}
         } else {
             let Some(id) = node.closest("[data-id]")?.and_then(|el|el.get_attribute("data-id"))else {return Ok(())};
-            if id.is_empty() || !active.contains_key(&id) {return Ok(())}
+            if id.is_empty() || !s.targets.contains(&id) {return Ok(())}
             vec![Some(id)]
         };
         let token = if batch {String::new()} else {targets[0].clone().unwrap_or_default()};
@@ -435,8 +478,6 @@ impl Page {
 
     fn action(self: &Rc<Self>, op: &str, node: Element, e: Event) -> Result {
         if matches!(op, "close"|"batch") {e.stop_propagation();
-            if self.state.borrow().revision.map(|r|r.0) != Some(self.session.borrow().generation) {return Ok(())}
-            self.refresh()?;
             return self.disconnect(&node, op == "batch")}
         let mut s = self.state.borrow_mut();
         let key = node.get_attribute("data-key").unwrap_or_default();

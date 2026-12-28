@@ -78,6 +78,7 @@ struct Active {
 pub struct Session {
     pub phase: Phase,
     pub data: Data,
+    pub connection_filters: crate::connection_page::Filters,
     pub attempts: u32,
     pub wanted: bool,
     pub(crate) profile: Option<Backend>,
@@ -96,7 +97,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            phase: Phase::Idle, data: Data::default(), attempts: 0, wanted: false,
+            phase: Phase::Idle, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
             foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
