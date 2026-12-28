@@ -142,6 +142,7 @@ impl App {
         if let Some(root) = self.document.document_element() {
             let _ = root.set_attribute("lang", self.prefs.language.code());
             let _ = root.set_attribute("data-theme", self.prefs.theme.value());
+            let _ = self.appearance();
         }
     }
 
@@ -543,6 +544,8 @@ pub fn start() -> Result<(), JsValue> {
                     a.session.borrow_mut().data.connections.reset_idle()
                 }
                 if has(crate::migration::L){a.reload_logs();}
+                if has(&crate::migration::slot("custom-css"))||has(&crate::migration::slot("css-enabled")){crate::transfer::apply(&a.window,storage)?}
+                if changed.iter().any(|k|k.ends_with("-theme")||k.ends_with("-themes")||k.ends_with("/font")||k.ends_with("/emoji")||k.ends_with("-image")||k.ends_with("-intensity")||k.ends_with("-transparent")){a.appearance()?}
                 if has(crate::migration::P){return a.reload_preferences(true)}
                 if a.route==Some(Route::Settings)&&a.root.query_selector("dialog[open],input:focus")?.is_none(){a.render_settings()?}
                 if let Some(page)=&a.page{
@@ -589,10 +592,8 @@ pub fn start() -> Result<(), JsValue> {
         let mut app = app.borrow_mut();
         app.listeners.extend([hash, click, change, submit, storage, visible, hide, show]);
         if let Some(media)=window.match_media("(prefers-color-scheme: dark)")?{
-            app.listeners.push(Listener::new(&media,"change",|event|{
-                if let Some(target)=event.target(){
-                    crate::color_icon::system_theme(target.unchecked_ref::<web_sys::MediaQueryList>().matches());
-                }
+            app.listeners.push(Listener::new(&media,"change",|_|{
+                APP.with(|slot|if let Some(a)=slot.borrow().as_ref(){let _=a.borrow().appearance();});
             })?);
         }
         app.timer = Some((timer, tick));

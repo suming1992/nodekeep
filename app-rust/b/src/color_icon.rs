@@ -73,7 +73,6 @@ fn palette(c:&mut Cache){
     c.colors=[color("--text","#1d1d1f"),color("--theme-selected-ink","#454a51"),
         color("--color-primary-content",if c.dark{"#1d1d1f"}else{"#ffffff"}),color("--color-neutral-content","#f5f5f7")];
 }
-pub fn system_theme(_:bool){refresh()}
 pub fn refresh(){
     let Some(doc)=web_sys::window().and_then(|w|w.document()) else{return};
     CACHE.with(|cell|{

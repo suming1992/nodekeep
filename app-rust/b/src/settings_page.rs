@@ -7,6 +7,7 @@ struct Item{
 }
 include!("settings_catalog.rs");
 #[path="shortcuts.rs"] mod shortcuts;
+#[path="appearance.rs"] mod appearance;
 #[path="icon_settings.rs"] mod icon_settings;
 #[path="label_editor.rs"] pub(crate) mod label_editor;
 const ICON:[&str;5]=[icons::SERVER,icons::HOME,icons::SQUARES2_X2,icons::GLOBE_ALT,icons::ARROWS_RIGHT_LEFT];
@@ -37,6 +38,7 @@ impl Model{
     fn new(app:&App)->Self{
         let mut values=app.storage.as_ref().map(data).unwrap_or_default();
         let lang=app.prefs.language;
+        if let Some(s)=&app.storage&&let Some(v)=migration::read(s,&migration::slot("css-enabled")){values.insert("css-enabled".into(),v);}
         values.insert("language".into(),lang.code().into());
         let requested:Vec<String>=serde_json::from_str(get(&values,ORDER)).unwrap_or_default();
         let mut order=vec![];
@@ -51,8 +53,7 @@ impl Model{
             app.window.inner_width().ok().and_then(|n|n.as_f64()).unwrap_or_default()>=900.+rail
         };
         if !values.contains_key("emoji"){
-            let apple=app.window.navigator().user_agent().unwrap_or_default();
-            values.insert("emoji".into(),if ["Macintosh","iPhone","iPad"].iter().any(|k|apple.contains(k)){"twemoji"}else{"noto-color-emoji"}.into());
+            values.insert("emoji".into(),appearance::default_emoji(app).into());
         }
         let hidden=serde_json::from_str(get(&values,HIDDEN)).unwrap_or_default();
         Self{lang,values,hidden,order,mobile,wide}
@@ -78,12 +79,18 @@ impl Model{
         let mut label=name.to_string();
         let value=get(&self.values,k);
         let v=escape(value);
-        if k=="auto-theme"{return String::new()}
+        let names;
         let mut note="";
         let mut tip="";
         let mut extra="";
         let mut id=k.to_string();
         let choices=match k{
+            "default-theme"|"dark-theme"=>{names=appearance::themes(&self.values);&names},
+            "font"=>{
+                if !matches!(value,"MiSans"|"SystemUI"){note=t("Requires the font on this device.","设备上装了才会生效")}
+                "MiSans,SarasaUi,PingFang,FiraSans,SystemUI"
+            }
+            "emoji"=>"twemoji,noto-color-emoji",
             "language"=>"en-US:English,zh-CN:简体中文",
             "number-of-charts-in-sidebar"=>"1,2,3",
             "proxy-preview-type"=>"auto:Auto|自动,dots:Dots|点,bar:Bar|条",
@@ -102,8 +109,20 @@ impl Model{
                 h+=&format!("<option value='{key}' {}>{}</option>",if key==value{"selected"}else{""},local(self.lang,text))
             }
             id+="-trigger";
-            h+"</select>"
+            h+="</select>";
+            if k=="default-theme"{h+=&format!("<button id=st-add-theme data-open-dialog=st-theme aria-label='{}'>{}</button>",t("Custom theme","自定义主题"),icons::PLUS)}
+            h
         }else{match k{
+            "custom-css"=>{
+                if !v.is_empty()&&get(&self.values,"css-enabled")!="true"{label+=&format!("<small id=st-css-disabled>{}</small>",t("Disabled. Review and save to enable.","已停用，请检查后手动保存启用。"))}
+                format!("<button id=custom-css {} aria-label='{name}' data-open-dialog=st-css>{}</button>",if v.is_empty(){""}else{"data-active"},icons::PENCIL_SQUARE)
+            }
+            "custom-background-image"=>format!("<input type=text class=ui-input id='{k}' value='{v}'><button aria-label='{}' data-clear='{k}'>{}</button><button id=st-upload aria-label='{}'>{}</button><input id=st-picture type=file hidden accept='image/*'>",t("Clear","清空"),icons::X_MARK,t("Upload","上传"),icons::ARROW_UP_TRAY),
+            "dashboard-transparent"|"blur-intensity"=>{
+                extra="sub";
+                let (max,unit)=if k=="blur-intensity"{(40,"px")}else{(100,"%")};
+                format!("<input type=range id='{k}' min=0 max={max} value='{v}'><output for='{k}'>{v}{unit}</output>")
+            }
             "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} <span id=be-version></span><small title='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
             "source-ip-label-list"=>{
                 let n=serde_json::from_str::<Vec<crate::log_settings::Label>>(value).unwrap_or_default().len();
@@ -324,6 +343,7 @@ impl App{
             root.insert_adjacent_html("beforeend",&dialog("cn-labels",model.lang.text("Source IP labels","源IP标签"),"",model.lang))?
         }
         if current==Some(3){root.insert_adjacent_html("beforeend",&self.icon_dialog())?}
+        if current==Some(1){root.insert_adjacent_html("beforeend",&model.look_dialogs())?}
         if current==Some(1)&&!model.mobile{root.insert_adjacent_html("beforeend",&model.shortcuts())?}
         let selects=root.query_selector_all("select")?;
         for i in 0..selects.length(){
@@ -379,22 +399,52 @@ impl App{
             if let Some(i)=GROUP.iter().position(|k|*k==value){self.go_settings(&jump(i,""))?}
             return Ok(())
         }
+        if id=="st-base"{
+            let sel=element(&self.document,id)?.unchecked_into::<HtmlSelectElement>();
+            sel.set_value(&value);
+            return controls::sync(&sel)
+        }
         if !ITEMS.iter().any(|r|r.key==id){return Ok(())}
         let s=self.storage.as_ref().ok_or("storage")?;
         if id.ends_with("-database-url")&&!value.is_empty()&&transfer::valid_url(&self.window,&value).is_err(){
             ui::notice("settings",self.prefs.language.text("Invalid database URL","归属库网址无效"),"failure");
             return Ok(())
         }
-        if write(s,Map::from([(id.into(),value.clone())])).is_err(){
+        let before=if id=="custom-background-image"{migration::read(s,&migration::slot(id)).unwrap_or_default()}else{String::new()};
+        let look=matches!(id,"auto-theme"|"default-theme"|"dark-theme"|"custom-background-image"|"font"|"emoji"|"blur-intensity"|"dashboard-transparent");
+        let mut changes=Map::from([(id.into(),value.clone())]);
+        if id=="default-theme"{changes.insert("auto-theme".into(),(self.prefs.theme==settings::Theme::System).to_string());}
+        if write(s,changes).is_err(){
             self.render_settings()?;
             return Err(JsValue::NULL)
         }
-        if id=="language"||id=="auto-theme"{return self.reload_preferences(false)}
+        if id=="language"{return self.reload_preferences(false)}
+        if look{
+            self.prefs.theme=Preferences::load(&self.window,Some(s)).theme;
+            self.appearance()?;
+            if id=="custom-background-image"{
+                if before!=value{appearance::drop_picture(&before)}
+                let el=element(&self.document,id)?.unchecked_into::<HtmlInputElement>();
+                if el.value()!=value{el.set_value(&value)}
+                if before.is_empty()!=value.is_empty(){
+                    let focus=el.matches(":focus")?;
+                    let pos=el.selection_start().ok().flatten();
+                    self.render_settings()?;
+                    if focus{
+                        let new=element(&self.document,id)?.unchecked_into::<HtmlInputElement>();
+                        new.focus()?;new.set_selection_start(pos)?;new.set_selection_end(pos)?
+                    }
+                }
+            }
+            if let Some(out)=self.document.query_selector(&format!("output[for='{id}']"))?{
+                out.set_text_content(Some(&format!("{value}{}",if id=="blur-intensity"{"px"}else{"%"})))
+            }
+        }
         if id=="auto-disconnect-idle-udp"{self.session.borrow_mut().data.connections.reset_idle()}
         if id=="scroll-animation-effect"{self.root.toggle_attribute_with_force("data-bounce",value=="true")?;}
         if id=="disable-pull-to-refresh"{self.root.toggle_attribute_with_force("data-no-pull",value=="true")?;}
         if id=="split-overview-page"{self.navigation(Route::Settings)?}
-        if matches!(id,"connection-display-style"|"swipe-in-pages"|"auto-disconnect-idle-udp"){
+        if matches!(id,"auto-theme"|"font"|"connection-display-style"|"swipe-in-pages"|"auto-disconnect-idle-udp"){
             self.render_settings()?;
             if let Some(el)=self.document.get_element_by_id(&format!("{id}-trigger")).or_else(||self.document.get_element_by_id(id)){el.unchecked_ref::<HtmlElement>().focus()?}
         }else if let Some(el)=self.document.get_element_by_id(id)&&let Some(sel)=el.dyn_ref::<HtmlSelectElement>(){
@@ -408,6 +458,7 @@ impl App{
         let btn=target.closest("button")?;
         let t=btn.as_ref().unwrap_or(target);
         let id=t.id();
+        if self.appearance_event(t,e)?{return Ok(())}
         if self.icon_event(t,e)?{return Ok(())}
         if kind=="click"&&Controls::activate_trigger(target)?{return Ok(())}
         match self.st_controls.event(t,e)?{

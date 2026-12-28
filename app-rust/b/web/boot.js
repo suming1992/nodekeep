@@ -193,6 +193,115 @@ function reportFailure(filename, error) {
 window.addEventListener('error', (event) => reportFailure(event.filename, event.error))
 window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
+// Keep inherited pictures read-only. New uploads use their own immutable key
+// so a failed settings save never replaces the user's previous picture.
+const pictures = 'nodekeep-rust-b/base64'
+async function picture(dbName, key, value) {
+  const db = await new Promise((resolve,reject)=>{
+    const r=indexedDB.open(dbName)
+    r.onupgradeneeded=()=>dbName===pictures ? r.result.createObjectStore(dbName) : r.transaction.abort()
+    r.onsuccess=()=>resolve(r.result)
+    r.onerror=()=>reject(r.error)
+  })
+  try {
+    return await transaction(db,dbName,store=>value===undefined ? store.get(key) :
+      value===null ? store.delete(key) : store.put(value,key),value===undefined?'readonly':'readwrite')
+  } finally { db.close() }
+}
+window.nkDropPicture = key => { if(key.startsWith('local-image-rust-')) picture(pictures,key,null).catch(()=>{}) }
+window.nkStorePicture = async (key,url) => {
+  const img = new Image()
+  img.src=url
+  await img.decode()
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=48
+  const ctx=canvas.getContext('2d')
+  ctx.drawImage(img,0,0,48,48)
+  const {data}=ctx.getImageData(0,0,48,48)
+  let total=0,count=0
+  for(let i=0;i<data.length;i+=4) {
+    total+=(.299*data[i]+.587*data[i+1]+.114*data[i+2])*data[i+3]
+    count+=data[i+3]
+  }
+  await picture(pictures,key,url)
+  return total < count*140 ? 'dark' : 'light'
+}
+let currentPicture
+async function displayPicture(key) {
+  if(key===currentPicture)return
+  currentPicture=key
+  const root=document.documentElement
+  root.removeAttribute('data-wall')
+  root.style.removeProperty('background-image')
+  if(!key)return
+  try {
+    let src
+    if(key.startsWith('local-image-')) {
+      if(key.startsWith('local-image-rust-'))src=await picture(pictures,key)
+      else {
+        const own=localStorage.getItem('nodekeep-beta/config/custom-background-image')!==null
+        src=(await picture(own?'nodekeep-beta/base64':'base64','background-image'))?.value
+      }
+      if(!/^data:image\/[a-z0-9.+-]+;base64,/i.test(src))return
+    } else {
+      const u=new URL(key,location.href)
+      if(!/^https?:$/.test(u.protocol)||u.username||u.password)return
+      const d=new Date()
+      u.searchParams.append('v',[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'))
+      src=u.href
+    }
+    const img=new Image()
+    img.referrerPolicy='no-referrer'
+    img.src=src
+    await img.decode()
+    if(key!==currentPicture)return
+    root.style.backgroundImage='url('+JSON.stringify(src)+')'
+    root.setAttribute('data-wall','')
+  } catch { if(currentPicture===key)currentPicture=null }
+}
+const colors='base-100 base-200 base-300 base-content primary primary-content secondary secondary-content accent accent-content neutral neutral-content info info-content success success-content warning warning-content error error-content'.split(' ')
+const dimensions='radius-box radius-field radius-selector size-field size-selector border'.split(' ')
+const themeVar=k=>k==='--border'?'--line-width':k
+window.nkPaint=(name,custom,font,emoji,background,opacity,blur)=>{
+  const root=document.documentElement
+  const values=JSON.parse(custom||'null')||{}
+  const style=root.style
+  for(const k of [...colors.map(k=>'--color-'+k),...dimensions.map(k=>'--'+k),'--depth','--noise','color-scheme']) {
+    const v=values[k]
+    const ok=typeof v==='string' && (k.startsWith('--color-') ? /^#[a-f\d]{6}$/i.test(v) :
+      k==='color-scheme'? /^(dark|light)$/.test(v) : k==='--depth'||k==='--noise'? /^[01]$/.test(v) :
+      /^([0-9]*\.)?[0-9]+(rem|em|px|%)$|^0$/.test(v))
+    if(name==='custom'&&ok)style.setProperty(themeVar(k),v)
+    else style.removeProperty(themeVar(k))
+  }
+  root.dataset.theme=name
+  const fonts=new Map([['MiSans','MiSans-VF'],['SarasaUi','SarasaUiSC-Regular'],['PingFang','"PingFang SC"'],['FiraSans','"Fira Sans"'],['SystemUI','system-ui']])
+  style.fontFamily=(fonts.get(font)||'MiSans-VF')+','+(emoji==='twemoji'?'Twemoji':'"Noto Color Emoji"')+',system-ui'
+  style.setProperty('--wall-opacity',opacity+'%')
+  style.setProperty('--wall-blur',blur+'px')
+  document.querySelector('meta[name=theme-color]').content=getComputedStyle(root).getPropertyValue('--background').trim()
+  displayPicture(background)
+}
+window.nkThemePreset=name=>{
+  const sample=document.createElement('div')
+  sample.dataset.swatch=name
+  document.body.append(sample)
+  const cs=getComputedStyle(sample),values={}
+  for(const k of [...colors.map(k=>'--color-'+k),...dimensions.map(k=>'--'+k),'--depth','--noise','color-scheme']){
+    let v=cs.getPropertyValue(themeVar(k)).trim()
+    if(k.startsWith('--color-')&&!/^#[a-f\d]{6}$/i.test(v)){
+      sample.style.color=v
+      const ctx=document.createElement('canvas').getContext('2d')
+      ctx.fillStyle=cs.color
+      ctx.fillRect(0,0,1,1)
+      v='#'+Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3),x=>x.toString(16).padStart(2,'0')).join('')
+    }
+    values[k]=v||'.25rem'
+  }
+  sample.remove()
+  return JSON.stringify(values)
+}
+
 try {
   const { default: init, connect_setup } = await import('./dashboard.js')
   if (login) app.dataset.login = ''

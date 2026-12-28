@@ -338,6 +338,9 @@ impl Controls {
             row.set_attribute("role","option")?;
             row.set_id(&format!("ui-choice-{i}"));
             row.set_attribute("data-option",&i.to_string())?;
+            if matches!(anchor.id().as_str(),"default-theme-trigger"|"dark-theme-trigger"|"st-base-trigger"){
+                row.set_attribute("data-swatch",&choice.value)?;
+            }
             row.set_attribute("aria-selected",if choice.value == selected {"true"} else {"false"})?;
             row.set_attribute("aria-disabled",if choice.disabled {"true"} else {"false"})?;
             let text = doc.create_element("span")?;
