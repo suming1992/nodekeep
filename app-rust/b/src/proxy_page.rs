@@ -244,6 +244,14 @@ impl Page {
             if web_sys::window().unwrap().match_media("(hover:none)")?.is_some_and(|m|m.matches()){return Ok(())}
         }
         if el.closest("#px-mobile[data-leaving]")?.is_some(){e.prevent_default();return Ok(())}
+        // Browser close requests can emit a non-cancelable cancel event.
+        // Keep Escape on the filter local, and intercept dialog Escape earlier.
+        if kind=="keydown" && key=="Escape" && !el.has_attribute("data-filter")
+            && let Some(dialog)=el.closest("#px-mobile[open]")?{
+            e.prevent_default();
+            ui::dismiss_panel(dialog.unchecked_ref());
+            return Ok(())
+        }
         if kind=="click" && el.closest("#px-mobile")?.is_some() && el.id()!="px-mobile"
             && el.closest("[data-node],[data-p]:not([data-p=stay]),.px-filter")?.is_none(){
             ui::dismiss_panel(self.find("#px-mobile")?.unchecked_ref());
