@@ -671,7 +671,11 @@ impl Page {
                     (format!("r{}", r.id), "detail", &r.id, *closed && s.all && !s.cfg.closed_only, html)
                 }};
             let (node, last) = match old.remove(&id) {Some(n) => n, None => (doc.create_element(if s.card {"div"} else {"tr"})?, String::new())};
-            if html != last {node.set_inner_html(&html)}
+            if html != last {
+                if last.contains("ui-color-icon") || html.contains("ui-color-icon"){
+                    crate::ui::patch(&node,&html)?;
+                }else{node.set_inner_html(&html)}
+            }
             node.toggle_attribute_with_force("data-stripe", i % 2 == 0)?;
             node.set_attribute("data-op", op)?;
             node.set_attribute("class", if op == "group" {"cn-group"} else if dim {"cn-row dim"} else {"cn-row"})?;

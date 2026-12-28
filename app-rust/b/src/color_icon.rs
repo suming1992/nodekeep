@@ -10,6 +10,7 @@ struct Entry { name:String, icon:String }
 struct Cache {
     icons:HashMap<String,String>,
     rendered:HashMap<(String,u8,bool),Option<String>>,
+    failed:std::collections::HashSet<String>,
     dark:bool,
 }
 thread_local! {static CACHE:RefCell<Cache>=RefCell::default();}
@@ -47,11 +48,14 @@ fn rewrite(icon:&str,fill:&str,color:&str)->Option<String>{
     let xml=XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
     Some(format!("{PREFIX}{}",String::from(js_sys::encode_uri_component(&xml))))
 }
+pub fn failed(url:String){
+    CACHE.with(|c|{c.borrow_mut().failed.insert(url);});
+}
 pub fn icon(name:&str,size:u32,margin:u32,mode:u8)->String{
     CACHE.with(|c|{
         let mut c=c.borrow_mut();
         let dark=c.dark;
-        let Cache{icons,rendered,..}=&mut *c;
+        let Cache{icons,rendered,failed,..}=&mut *c;
         let Some(src)=icons.get(name) else{return String::new()};
         let url=rendered.entry((name.into(),mode,dark)).or_insert_with(||{
             let text=if dark{"#f5f5f7"}else{"#1d1d1f"};
@@ -59,6 +63,10 @@ pub fn icon(name:&str,size:u32,margin:u32,mode:u8)->String{
             let fill=match mode{2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
             rewrite(src,fill,if mode==2{active}else{text})
         });
+        // Keep the hidden slot to avoid shifting sibling images during a patch.
+        if url.as_ref().is_some_and(|u|failed.contains(u)){
+            return r#"<img alt="" class="ui-color-icon" data-broken>"#.into()
+        }
         url.as_ref().map(|u|format!(r#"<img alt="" class="ui-color-icon" width="{size}" height="{size}" style="margin-right:{margin}px" src="{}">"#,escape(u))).unwrap_or_default()
     })
 }

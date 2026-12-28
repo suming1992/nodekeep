@@ -5,11 +5,13 @@ use wasm_bindgen::{JsCast,JsValue};
 use web_sys::{Element,Node};
 type Result<T=()>=std::result::Result<T,JsValue>;
 pub fn patch(parent:&Element,html:&str)->Result {
-    let stage=parent.owner_document().ok_or("detached")?.create_element("div")?;
+    // Template contents are inert, so comparison never starts an image request.
+    let stage=parent.owner_document().ok_or("detached")?.create_element("template")?
+        .unchecked_into::<web_sys::HtmlTemplateElement>();
     stage.set_inner_html(html);
-    children(parent,&stage)
+    children(parent,stage.content().as_ref())
 }
-fn children(parent:&Element, stage:&Element)->Result {
+fn children(parent:&Element, stage:&Node)->Result {
     let mut old=parent.first_child();
     while let Some(new)=stage.first_child(){
         if let Some(node)=old.as_ref() {
@@ -32,7 +34,7 @@ fn children(parent:&Element, stage:&Element)->Result {
                 }
             }else{parent.replace_child(&new,node)?;}
             old=next;
-            if new.parent_element().as_ref()==Some(stage){stage.remove_child(&new)?;}
+            if new.parent_node().as_ref()==Some(stage){stage.remove_child(&new)?;}
         }else{parent.append_child(&new)?;}
     }
     while let Some(node)=old {old=node.next_sibling();parent.remove_child(&node)?;}

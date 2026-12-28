@@ -682,7 +682,10 @@ pub fn start() -> Result<(), JsValue> {
     }
     let failed=Closure::<dyn FnMut(Event)>::new(move |e:Event|{
         if let Some(el)=e.target().and_then(|v|v.dyn_into::<web_sys::HtmlImageElement>().ok())
-            && el.class_name()=="ui-color-icon" {let _=el.set_attribute("data-broken","");}
+            && el.class_name()=="ui-color-icon" {
+            if let Some(url)=el.get_attribute("src"){crate::color_icon::failed(url);}
+            let _=el.set_attribute("data-broken","");
+        }
     });
     doc.add_event_listener_with_callback_and_bool("error",failed.as_ref().unchecked_ref(),true)?;
     failed.forget();
