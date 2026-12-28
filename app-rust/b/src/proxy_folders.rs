@@ -41,7 +41,7 @@ impl Folder {
                     if r.kind=="excludeRegex"{return false}
                     yes|=r.kind=="regex";
                 }else{
-                    let nested=map.group(n).is_some_and(|g|g.items.iter().any(|i|map.group(&i.tag).is_some()));
+                    let nested=map.group(n).is_some_and(|g|g.items.iter().any(|i|map.order.contains(&i.tag)));
                     yes|=r.value==if nested{"hasGroup"}else{"nodeOnly"};
                 }
             }
@@ -106,6 +106,10 @@ impl Page{
         side.toggle_attribute_with_force("hidden",!on||!state.open||small())?;
         let mobile=on&&state.open&&small();
         if !mobile&&dialog.open(){dialog.close();}
+        if state.open{
+            let inactive=if mobile{side.query_selector("section")?}else{dialog.query_selector("section")?};
+            if let Some(el)=inactive && el.first_element_child().is_some(){el.set_text_content(None);el.remove_attribute("data-edit")?;}
+        }
         if !on{return Ok(())}
         if !map.order.is_empty()&&state.active_id!=ALL&&state.active_id!=OTHER&&!state.folders.iter().any(|f|f.id==state.active_id){
             state.active_id=ALL.into();state.commit();

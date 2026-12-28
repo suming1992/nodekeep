@@ -6,7 +6,8 @@ fn dropdown(k:&str,title:&str,options:&[(&str,&str)])->String{
     h+"</select></span></label>"
 }
 fn toggle(k:&str,title:&str,d:bool)->String{
-    format!(r#"<label>{title}<input class="ui-switch" type="checkbox" data-opt="{k}" {}></label>"#,if if k=="automatic-disconnection"{proxies::automatic()}else{flag(k,d)} {"checked"}else{""})
+    let checked=if k=="automatic-disconnection"{proxies::automatic()}else{flag(k,d)};
+    format!(r#"<label>{title}<input class="ui-switch" type="checkbox" data-opt="{k}" {}></label>"#,if checked{"checked"}else{""})
 }
 impl Page {
     pub(super) fn settings(&self)->Result{
@@ -29,7 +30,7 @@ impl Page {
         more+=&dropdown("proxy-preview-type",t("Preview","节点预览类型"),&[("auto",t("Auto","自动")),("dots",t("Dots","点")),("bar",t("Bar","条"))]);
         more+=&dropdown("proxy-card-size",t("Card size","节点卡片尺寸"),&[("large",t("Large","大")),("small",t("Small","小"))]);
         for (k,label,d) in [("low-latency",t("Yellow threshold","黄色的阈值"),400),("medium-latency",t("Red threshold","红色的阈值"),800)]{
-            more+=&format!(r#"<label>{label}<input class="ui-input" type="number" data-opt="{k}" value="{}"></label>"#,number(k,d));
+            more+=&format!(r#"<label>{label}<span><input class="ui-input" type="number" data-opt="{k}" value="{}"> ms</span></label>"#,number(k,d));
         }
         let area=self.find("#px-dialogs")?;
         area.set_inner_html(&(open("px-settings",t("Proxy settings","代理设置"),&quick)+&open("px-more",t("More settings","更多设置"),&more)));

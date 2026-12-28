@@ -140,7 +140,7 @@ impl State {
             if !g.selectable || g.selected == name { return Ok(Decision::Skip); }
         }
         let g = self.groups.as_ref().and_then(|gs| gs.iter().find(|g| g.tag == group)).ok_or(())?;
-        if !g.selectable || !g.items.iter().any(|i| i.tag == name) { return Err(()); }
+        if !g.selectable || g.kind.eq_ignore_ascii_case("loadbalance") || !g.items.iter().any(|i| i.tag == name) { return Err(()); }
         let confirmed = g.selected == name;
         self.pending.insert(group.into(), Selection { name:name.into(), deadline:now+5000., confirmed });
         Ok(if confirmed {Decision::ReadBack} else {Decision::Send})

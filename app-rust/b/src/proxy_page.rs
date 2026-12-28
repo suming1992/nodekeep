@@ -78,6 +78,13 @@ impl Page {
         page.settings()?;
         page.folder_setup()?;
         let weak=Rc::downgrade(&page);
+        page.listeners.borrow_mut().push(Listener::capture(&page.root,"close",move|e|{
+            if let Some(page)=weak.upgrade() && let Some(target)=e.target().and_then(|n|n.dyn_into::<Element>().ok())
+                && let Ok(mut controls)=page.controls.try_borrow_mut(){
+                controls.dialog_closed(&target);
+            }
+        })?);
+        let weak=Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(&page.find("#px-manager")?.as_ref(),"close",move |_|if let Some(p)=weak.upgrade(){p.manager_close();})?);
         Ok(page)
     }
@@ -171,6 +178,14 @@ impl Page {
         if kind=="click" && el.closest("#px-mobile")?.is_some() && el.id()!="px-mobile"
             && el.closest("[data-node],[data-p]:not([data-p=stay]),.px-filter")?.is_none(){
             self.find("#px-mobile")?.unchecked_ref::<HtmlDialogElement>().close();
+            return Ok(())
+        }
+        if kind=="click" && el.closest("[data-open-dialog=px-more]")?.is_some(){
+            self.find("#px-settings")?.unchecked_ref::<HtmlDialogElement>().close();
+            self.find("[data-open-dialog=px-settings]")?.unchecked_ref::<HtmlElement>().focus()?;
+            let more=self.find("#px-more")?.unchecked_into::<HtmlDialogElement>();
+            more.show_modal()?;
+            more.focus()?;
             return Ok(())
         }
         if kind=="click" && Controls::activate_trigger(&el)?{return Ok(())}

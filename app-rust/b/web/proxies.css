@@ -1,8 +1,8 @@
-#page:has(#proxies){padding:0;overflow:hidden;display:flex;flex-direction:column}
+#page:has(#proxies){padding:0;border:0;background:var(--background);overflow:hidden;display:flex;flex-direction:column}
 #page:has(#proxies) h1{display:none}
 #proxies,#px-main,#px-scroll{min-width:0;min-height:0;height:100%;flex:1;font-size:14px}
 #proxies{display:flex}#proxies[data-unselect]{user-select:none;-webkit-user-select:none}
-#px-main{container-type:inline-size}#px-scroll{overflow-y:scroll}
+#px-main{container-type:inline-size}#px-top:has(+#px-folders:not([hidden])){background:var(--panel)}#px-scroll{overflow-y:scroll}
 #px-top{position:sticky;top:0;z-index:4;background:color-mix(in srgb,var(--panel) 60%,transparent);backdrop-filter:blur(24px);box-shadow:0 1px 2px #0001}
 #px-tools,#px-back{display:flex;align-items:center;gap:8px;padding:8px;height:48px}
 #px-back{display:none}
@@ -16,7 +16,7 @@
 #px-search input{height:32px;min-height:0;width:100%;border-radius:10px;padding:0 28px;font-size:14px}
 #px-search button{position:absolute;top:4px;width:24px;height:24px;left:3px;color:color-mix(in srgb,var(--text) 60%,transparent)!important}
 #px-search button:last-child{left:auto;right:3px}#px-search svg{width:14px;height:14px}
-#px-list{display:flex;padding:12px 8px 12px 12px;gap:12px}
+#px-list{display:flex;padding:12px 4px 12px 12px;gap:12px}
 .px-column{display:flex;flex-direction:column;flex:1;min-width:0;gap:12px}
 .px-card{background:var(--panel);border-radius:12px;box-shadow:0 1px 2px #0001;overflow:hidden;color:var(--text);font-size:14px}
 .px-head{padding:16px 16px 2px;height:72px;cursor:pointer}
@@ -174,13 +174,13 @@
 #cn-proxies .px-head .px-title{font-size:17px}
 #cn-proxies .px-card{overflow-wrap:normal}
 #cn-proxies .px-body,#px-chain .px-body{max-height:none;overflow:visible}
-#px-mobile{max-height:var(--panel-max);overflow:hidden}
+#px-mobile{max-height:var(--panel-max);overflow:hidden;outline:none}
 #px-mobile .px-body{max-height:min(432px,calc(var(--panel-max) - 96px))}
 #proxies:has(#px-mobile[open]) #px-scroll{overflow:hidden}
 #px-mobile .px-card [data-p=filter]{opacity:1}
 #px-mobile .px-head{cursor:pointer}
-#px-scroll{scrollbar-width:thin}
-#px-scroll::-webkit-scrollbar{width:8px}
+#px-scroll{scrollbar-width:auto}
+#px-scroll::-webkit-scrollbar{width:4px}
 #px-scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:6px}
 #proxies .px-title{padding:0;min-height:0;border:0}
 #px-list{padding-bottom:calc(12px + var(--dock))}
@@ -196,8 +196,8 @@
  #px-list .mini .px-line .px-title{font-size:16px}
  #px-list .mini .px-line .px-meta{font-size:12px;letter-spacing:0}
  #px-list .mini .px-line{align-content:start}
- #px-list .mini .px-head{padding:8px}
- #px-list .mini .px-now{font-size:12px}
+ #px-list .mini .px-head{padding:8px}#px-folders{top:87px}
+ #px-list .mini .px-now{font-size:12px}#px-mobile .px-line .px-title{font-size:16px;font-weight:500}
  #px-mobile .px-title{text-align:left}
 }
 @media(prefers-reduced-motion:no-preference){
@@ -208,3 +208,17 @@
   @keyframes ui-enter{from{scale:.85;opacity:.5}to{scale:1;opacity:1}}
  }
 }
+#px-back i.ui-spin{background:none;width:12px;height:12px}
+#px-folders button[data-p=manager]{border-radius:10px}
+#px-folders>div button[data-p=tab]{font-size:14px}
+#px-search input{background:var(--panel)}
+#px-dialogs .dialog-body{padding:0}
+#px-dialogs #px-reset{padding:0 8px}
+#px-dialogs label span{display:inline-flex;align-items:center;gap:6px}
+#px-mobile .px-head{padding-bottom:0}
+#px-mobile .px-line{min-height:48px}
+#px-mobile .px-second{margin-top:0}
+#proxies .px-card .px-filter input{min-height:0;height:28px}
+@media(hover:none){.px-card:not(.panel) [data-p=filter]{opacity:1}}
+@media(max-width:768px){#px-list{padding-right:12px}}
+@media(min-width:721px) and (max-width:768px){#px-folders{top:47px}}

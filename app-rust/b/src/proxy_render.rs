@@ -52,7 +52,7 @@ impl Render<'_>{
         let mut h=format!(r#"<article data-id="{group}" data-group="{group}" class="px-card {} {} {} {} {}"><div class="px-head" data-p="{}"><div class="px-line">{marker}<button class="px-title" aria-expanded="{expanded}">{group}</button>"#,if compact{"mini"}else{""},if panel{"panel"}else{""},if selectable{"selectable"}else{""},if pending.is_some(){"busy"}else{""},if c.compact{"tiny"}else{""},if panel{"stay"}else if compact{"mobile"}else{"fold"});
         let info=format!("{} · {count}/{}",esc(&g.kind.to_uppercase()),g.items.len());
         let _=write!(h,r#"<span class="px-meta" data-tip="{info}" data-delay="700">{info}</span>"#);
-        if !g.selectable{h+=&format!("<i aria-label='{}'>{}</i>",l.text("Read only","只读策略组"),icons::LOCK_CLOSED);}
+        if !selectable{h+=&format!("<i aria-label='{}'>{}</i>",l.text("Read only","只读策略组"),icons::LOCK_CLOSED);}
         if !compact{
             if let Some(q)=c.filters.get(&g.tag){
                 h+=&format!(r#"<div class="px-filter" data-p="stay"><input data-filter value="{}" placeholder="{} | Regex">{}</div>"#,esc(q),l.text("Search","搜索"),btn("reset",l.text("Clear","清空"),icons::X_MARK));
@@ -160,6 +160,10 @@ impl Page {
             if let Some(messages)=self.root.owner_document().and_then(|d|d.get_element_by_id("ui-messages")){messages.set_text_content(None);}
             for id in ["#px-mobile","#px-chain"]{if let Ok(d)=self.find(id){d.unchecked_ref::<HtmlDialogElement>().close();}}
         }
+        if self.seen.get().is_some_and(|old|old.3==Phase::Online) && s.phase!=Phase::Online
+            && let Some(messages)=self.root.owner_document().and_then(|d|d.get_element_by_id("ui-messages")){
+            while let Some(info)=messages.query_selector(".info")?{info.remove();}
+        }
         self.seen.set(Some(rev));
         let c=self.cfg.borrow();let q=self.query.borrow();let l=self.lang;
         let r=Render{cfg:&c,p,lang:l,speed:speeds(&s),query:&q};
@@ -178,11 +182,12 @@ impl Page {
             else{m.unchecked_ref::<HtmlDialogElement>().close();}
         }
         let online=s.phase==Phase::Online;
+        if let Ok(body)=self.find("#px-mobile[open] .px-body"){Self::fade(&body);}
         self.root.toggle_attribute_with_force("data-unselect",flag("disable-proxies-page-text-select",true))?;
         if let Some(b)=&s.profile{
             let name=esc(b.label.as_deref().filter(|n|!n.is_empty()).unwrap_or(&b.endpoint));
             let version=s.data.version.as_ref().map(|v|format!("{} sing-box {} <small>API v{}</small>",icons::SERVER,esc(&v.version),v.api)).unwrap_or_default();
-            ui::patch(&self.find("#px-back")?,&format!(r##"<a href="#/setup"><i class="{}"></i>{name}{}</a><span>{version}</span>"##,if online{"online"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
+            ui::patch(&self.find("#px-back")?,&format!(r##"<a href="#/setup"><i class="{}"></i>{name}{}</a><span>{version}</span>"##,if online{"online"}else if s.phase==Phase::Connecting{"ui-spin"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
         }
         self.root.toggle_attribute_with_force("data-bounce",flag("scroll-animation-effect",true))?;
         let mode=self.find("[data-p=mode]")?;
@@ -207,7 +212,7 @@ impl Page {
         ui::patch(&toggle,if expanded{icons::CHEVRON_UP}else{icons::CHEVRON_DOWN})?;
         let cols=if c.two&&list.len()>1{2}else{1};
         let mini=small()&&cols==2;
-        let inner=(width-if small(){24}else{20}-12*(cols-1) as i32)/cols as i32-32;
+        let inner=(width-if small(){24}else{16}-12*(cols-1) as i32)/cols as i32-32;
         let mut html=String::new();
         if list.is_empty(){
             let text=if s.phase==Phase::Connecting{l.text("Connecting…","正在连接…")}else if !q.is_empty(){l.text("No matching groups","没有匹配的代理组")}else{l.text("No data","暂无数据")};
