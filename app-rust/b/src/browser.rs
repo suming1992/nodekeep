@@ -1,3 +1,4 @@
+#[path="gestures.rs"] mod gestures;
 #[path="settings_page.rs"] mod settings_page;
 #[path="backend.rs"] mod backend;
 use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences}, view::{self, Route}};
@@ -64,6 +65,8 @@ enum FeedbackLifetime {
 }
 
 struct App {
+    gestures:gestures::Gestures,
+    label_drag:Option<crate::controls::SortDrag>,
     st_controls:crate::controls::Controls,
     manager:backend::Manager,
     window: Window,
@@ -200,10 +203,14 @@ impl App {
 
     fn navigate(&mut self, force: bool) -> Result<(), JsValue> {
         let route = self.target()?;
+        self.stop_gestures();
+        self.root.toggle_attribute_with_force("data-bounce",self.flag("scroll-animation-effect",true))?;
+        self.root.toggle_attribute_with_force("data-no-pull",self.flag("disable-pull-to-refresh",true))?;
         if self.route == Some(route) && !force {
             if route==Route::Settings{self.root.set_scroll_top(0);return self.render_settings()}
             return Ok(())
         }
+        self.label_drag.take();
         self.st_controls.dismiss();
         if self.route!=Some(route){element(&self.document,"skip-notice")?.set_attribute("hidden","")?;}
         if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
@@ -212,6 +219,12 @@ impl App {
         if self.route==Some(Route::Setup)&&route!=Route::Setup&&self.session.borrow().profile.is_none(){
             self.change_connection(self.prefs.active_backend().cloned());
         }
+        if let Some(previous)=self.route.filter(|v|*v!=route&&*v!=Route::Setup&&route!=Route::Setup){
+            let index=|r|view::NAV.iter().position(|item|item.0==r).unwrap_or_default();
+            let direction=self.root.get_attribute("data-swipe").unwrap_or_else(||if index(route)>index(previous){"next".into()}else{"prev".into()});
+            self.root.remove_attribute("data-swipe")?;
+            self.root.set_attribute("data-arrival",&direction)?;
+        }else{self.root.remove_attribute("data-arrival")?}
         self.reset_manager();
         self.page.take();
         self.route = Some(route);
@@ -252,7 +265,7 @@ impl App {
             Some(crate::proxy_page::Page::mount(&self.document,self.session.clone(),self.prefs.language)?)
         }else{None};
         let connections = if route == Route::Connections {
-            Some(crate::connection_page::Page::mount(&self.document, &self.prefs.backends, self.session.clone(), self.prefs.language, self.storage.clone())?)
+            Some(crate::connection_page::Page::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
         self.page = Some(Page { proxies, connections, logs, chart, _release: Box::new(move || drop(handle)) });
         self.refresh()
@@ -478,6 +491,8 @@ pub fn start() -> Result<(), JsValue> {
     if let Some(s)=&storage {let _=crate::migration::init(s);}
     let prefs = Preferences::load(&window, storage.as_ref());
     let app = Rc::new(RefCell::new(App {
+        gestures:Default::default(),
+        label_drag:None,
         st_controls:Default::default(),
         manager:backend::Manager::default(),
         window: window.clone(), document: doc.clone(), root, prefs, storage,
@@ -587,6 +602,7 @@ pub fn start() -> Result<(), JsValue> {
         app.reload_logs();
         app.install(&host)?;
         app.install_settings(&host)?;
+        app.install_gestures()?;
         if !host.has_attribute("data-login"){app.change_connection(backend);}
         app.apply_preferences();
         app.navigate(true)?;
@@ -636,3 +652,5 @@ pub async fn proxy_fixture(op:String, group:String, name:String) -> Result<bool,
         _=>Err("unknown".into())
     }
 }
+
+pub(crate) use settings_page::label_editor::open as open_labels;

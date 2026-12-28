@@ -22,20 +22,16 @@ impl Page {
         opener.set_attribute("data-open-dialog","cn-dialog")?;
         opener.set_attribute("aria-haspopup","dialog")?;
         let mut html=String::new();
-        for (id,name) in [("cn-dialog",t("Connection settings","连接设置")),("cn-more",t("More settings","更多设置")),("cn-labels",t("Source IP labels","源IP标签"))] {
+        for (id,name) in [("cn-dialog",t("Connection settings","连接设置")),("cn-labels",t("Source IP labels","源IP标签"))] {
             html+=&section(id,name,t("Close","关闭"));
         }
         self.find("#cn-settings")?.set_inner_html(&html);
-        for id in ["cn-dialog","cn-more","cn-labels"] {
+        for id in ["cn-dialog","cn-labels"] {
             let dialog=self.dialog(id)?;
             let weak=Rc::downgrade(self);
             page_listener(self,&dialog,"close",move |_|{
                 if let Some(p)=weak.upgrade() && let Ok(d)=p.dialog(id) && !d.open() {
                     p.controls.borrow_mut().dialog_closed(&d);
-                    if id=="cn-labels" {let _=p.commit_label();}
-                    if id=="cn-more" && let Ok(opener)=p.find("[data-op=settings]") {
-                        let _=opener.unchecked_ref::<web_sys::HtmlElement>().focus();
-                    }
                 }
             })?;
             let weak=Rc::downgrade(self);
@@ -46,27 +42,14 @@ impl Page {
         Ok(())
     }
 
-    pub(super) fn settings_dialog(&self,more:bool)->Result {
+    pub(super) fn settings_dialog(&self)->Result {
         let t=|a,b|self.lang.text(a,b);
         let doc=self.root.owner_document().ok_or(JsValue::NULL)?;
         let mut s=self.state.borrow_mut();
         let c=&s.cfg;
-        let body=self.find(if more {"#cn-more .dialog-body"} else {"#cn-dialog .dialog-body"})?;
+        let body=self.find("#cn-dialog .dialog-body")?;
         let mut h=String::new();
-        if more {
-            for (k,label,value,options) in [
-                ("mode",t("Connection style","连接样式"),c.mode.as_str(),vec![("auto",t("Auto","自动")),("card",t("Card","卡片")),("table",t("Table","表格"))]),
-                ("reverse",t("Proxy chain direction","代理链方向"),if c.reverse {"reverse"} else {"normal"},vec![("normal",t("Normal","正常")),("reverse",t("Reverse","反向"))]),
-                ("manual",t("Table width mode","表格宽度模式"),if c.manual {"manual"} else {"auto"},vec![("auto",t("Auto","自动")),("manual",t("Manual","手动"))]),
-                ("small",t("Table size","表格尺寸"),if c.small {"small"} else {"large"},vec![("small",t("Small","小")),("large",t("Large","大"))])
-            ] {
-                let hide=if s.card && matches!(k,"manual"|"small") {" hidden"} else {""};
-                let items=options.into_iter().map(|(v,n)|option(v,n,value==v)).collect::<String>();
-                h+=&format!(r#"<label data-row="{k}"{hide}>{label}<select id="cn-{k}" data-field="{k}">{items}</select></label>"#);
-            }
-            let label=t("Source IP labels","源IP标签");
-            h+=&format!(r#"<div><span>{label} (<span id="cn-label-count">{}</span>)</span>{}</div>"#,c.source_labels.as_deref().unwrap_or_default().len(),button("labels",label,icons::PENCIL_SQUARE));
-        } else {
+        {
             if s.card {
                 h+=&format!(r#"<label>{}<select id="cn-card-group" data-field="cardGroup">{}{}</select></label>"#,t("Group by","分组方式"),option("",t("None","不分组"),c.card_group.is_empty()),choices(self.lang,PICKER,&c.card_group));
             }
@@ -86,7 +69,7 @@ impl Page {
             let name=el.parent_element().and_then(|v|v.first_child()).and_then(|n|n.text_content()).unwrap_or_default();
             controls::enhance(&doc,&el,&name)?;
         }
-        if !more {s.reset_available();self.fields(&s)?}
+        s.reset_available();self.fields(&s)?;
         Ok(())
     }
 
@@ -186,106 +169,6 @@ impl State {
     }
 }
 
-use crate::log_settings::Label;
-
-impl Page {
-    pub(super) fn open_labels(&self,ip:&str)->Result {
-        let session=self.session.borrow();
-        let ips=session.data.connections.published().active.values()
-            .map(|row|address(&row.source).0).collect::<BTreeSet<_>>();
-        let choices=ips.into_iter().map(|ip|option(ip,ip,false)).collect::<String>();
-        drop(session);
-        let body=self.find("#cn-labels .dialog-body")?;
-        let draft=Label {key:ip.into(),label:String::new(),scope:None};
-        body.set_inner_html(&format!(r#"<datalist id="cn-ips">{choices}</datalist>{}<div data-sort-list="labels"></div>"#,self.label_row(&draft,None)));
-        self.draw_labels()?;
-        let dialog=self.dialog("cn-labels")?;
-        dialog.show_modal()?;
-        Ok(())
-    }
-
-    fn label_row(&self,l:&Label,index:Option<usize>)->String {
-        let t=|a,b|self.lang.text(a,b);
-        let (id,handle,op,name,icon)=match index {
-            Some(i)=>(format!(r#"data-sort-item="{i}""#),icons::CHEVRON_UP_DOWN,"delete-label",t("Delete","删除"),icons::TRASH),
-            None=>("id=cn-draft".into(),icons::TAG,"add-label",t("Add","添加"),icons::PLUS)
-        };
-        let mut scope=String::new();
-        if self.backends.len()>1 || l.scope.is_some() {
-            let lock=if l.scope.as_ref().is_some_and(|ids|!ids.is_empty()){icons::LOCK_CLOSED}else{icons::LOCK_OPEN};
-            scope=format!(r#"<details><summary aria-label="{}">{lock}</summary>"#,t("Backend scope","限定后端"));
-            for (key,label) in &self.backends {
-                let active=l.scope.as_ref().is_some_and(|ids|ids.contains(key));
-                scope+=&format!(r#"<label><input type="checkbox" value="{}"{}>{}</label>"#,escape(key),checked(active),escape(label));
-            }
-            for key in l.scope.iter().flatten().filter(|id|!self.backends.iter().any(|b|b.0==**id)){
-                scope+=&format!(r#"<label><input type="checkbox" checked value="{}">{} ({})</label>"#,escape(key),t("Deleted backend","已删除的后端"),escape(key));
-            }
-            scope+="</details>";
-        }
-        format!(r#"<div {id} class="cn-label-edit"><i data-sort-handle>{handle}</i><div><input class="ui-input" data-label-key list="cn-ips" placeholder="IP/CIDR | eui64 | /Regex" value="{}"><input class="ui-input" data-label-value placeholder="{}" value="{}"></div>{scope}{}</div>"#,
-            escape(&l.key),t("Label","标签"),escape(&l.label),button(op,name,icon))
-    }
-
-    fn draw_labels(&self)->Result {
-        let s=self.state.borrow();
-        let labels=s.cfg.source_labels.as_deref().unwrap_or_default();
-        let html=labels.iter().enumerate().map(|(i,l)|self.label_row(l,Some(i))).collect::<String>();
-        self.find("#cn-labels [data-sort-list]")?.set_inner_html(&html);
-        if let Ok(count)=self.find("#cn-label-count") {count.set_text_content(Some(&labels.len().to_string()))}
-        Ok(())
-    }
-
-    fn label_value(&self,row:&Element)->Result<Label> {
-        let value=|sel:&str|->Result<String>{
-            Ok(row.query_selector(sel)?.ok_or(JsValue::NULL)?.unchecked_ref::<HtmlInputElement>().value())
-        };
-        let checked=row.query_selector_all("input:checked")?;
-        let mut ids=(0..checked.length()).filter_map(|i|checked.item(i)).map(|el|el.unchecked_ref::<HtmlInputElement>().value()).collect::<Vec<_>>();
-        Ok(Label{key:value("[data-label-key]")?,label:value("[data-label-value]")?,scope:(!ids.is_empty()).then_some(ids)})
-    }
-
-    fn labels_changed(&self,draw:bool)->Result {
-        let mut s=self.state.borrow_mut();
-        self.save(&s);
-        s.revision=None;
-        drop(s);
-        if draw {self.draw_labels()?}
-        self.refresh()
-    }
-
-    fn commit_label(&self)->Result {
-        let row=self.find("#cn-draft")?;
-        let label=self.label_value(&row)?;
-        if label.key.is_empty() || label.label.is_empty() {return Ok(())}
-        self.state.borrow_mut().cfg.source_labels.get_or_insert_default().push(label);
-        row.query_selector("[data-label-value]")?.unwrap().unchecked_ref::<HtmlInputElement>().set_value("");
-        self.labels_changed(true)
-    }
-
-    pub(super) fn label_event(&self,target:&Element,e:&Event)->Result<bool> {
-        let Some(row)=target.closest(".cn-label-edit")? else {return Ok(false)};
-        let index=row.get_attribute("data-sort-item").and_then(|v|v.parse::<usize>().ok());
-        if e.type_()=="click" && let Some(btn)=target.closest("[data-op]")? {
-            if let Some(i)=index {
-                self.state.borrow_mut().cfg.source_labels.get_or_insert_default().remove(i);
-                self.labels_changed(true)?;
-            } else if btn.get_attribute("data-op").as_deref()==Some("add-label") {self.commit_label()?}
-            return Ok(true)
-        }
-        if e.type_()=="input" {
-            let l=self.label_value(&row)?;
-            if let Some(lock)=row.query_selector("summary")? {lock.set_inner_html(if l.scope.is_some(){icons::LOCK_CLOSED}else{icons::LOCK_OPEN})}
-            if let Some(i)=index {
-                self.state.borrow_mut().cfg.source_labels.get_or_insert_default()[i]=l;
-                self.labels_changed(false)?;
-            }
-            return Ok(true)
-        }
-        Ok(false)
-    }
-}
-
 impl Page {
     pub(super) fn sort_event(&self,e:&web_sys::PointerEvent)->Result {
         let mut drag=self.drag.borrow_mut();
@@ -300,14 +183,6 @@ impl Page {
         drop(drag);
         let Some(controls::Move{from_list,from,to_list,to})=result else {return Ok(())};
         let mut s=self.state.borrow_mut();
-        if from_list=="labels" && to_list=="labels" {
-            let labels=s.cfg.source_labels.get_or_insert_default();
-            if from>=labels.len(){return Ok(())}
-            let label=labels.remove(from);
-            labels.insert(to.min(labels.len()),label);
-            drop(s);
-            return self.labels_changed(true)
-        }
         s.move_field(&from_list,from,&to_list,to);
         self.fields(&s)?;
         s.revision=None;

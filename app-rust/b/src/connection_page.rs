@@ -31,7 +31,8 @@ impl SourceFilter {
 // Runtime filters survive navigation and backend changes, but not a reload.
 #[derive(Clone, Default)]
 pub struct Filters {
-    all: bool,
+    position:Option<(i32,i32)>,
+    pub(crate) all: bool,
     search: String,
     source: SourceFilter,
 }
@@ -54,7 +55,6 @@ struct State {
 
 pub struct Page {
     proxy: RefCell<Option<Rc<crate::proxy_page::Page>>>,
-    backends: Vec<(String,String)>,
     root: Element, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>,
     drag: RefCell<Option<controls::SortDrag>>,
     controls: RefCell<Controls>, history: History,
@@ -112,14 +112,13 @@ fn matches_filters(display:&Display,row:&Row,closed:bool,enabled:bool,search:&[j
 
 impl Page {
 
-    pub fn mount(doc: &Document, backends: &[crate::settings::Backend], session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
+    pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("connections").ok_or(JsValue::NULL)?;
         let mut cfg: Options = storage.as_ref().and_then(|s|crate::migration::read(s,KEY)).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
         if matches!(cfg.sort.as_str(),"geo"|"geoip"){cfg.sort="host".into()}
         cfg.migrate_labels();
-        let backends = backends.iter().map(|b|(b.id.clone(),b.label.clone().filter(|v|!v.is_empty()).unwrap_or_else(||b.id.clone()))).collect();
-        let Filters {all, search, source} = session.borrow().connection_filters.clone();
-        let page = Rc::new(Self {proxy:Default::default(),backends, root, session, lang, storage, drag: Default::default(), controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let Filters {all, search, source,..} = session.borrow().connection_filters.clone();
+        let page = Rc::new(Self {proxy:Default::default(),root, session, lang, storage, drag: Default::default(), controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_attribute("data-control-host", "")?;
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
@@ -169,6 +168,12 @@ impl Page {
         })?);
         page.mount_controls(doc)?;
         page.mount_settings()?;
+        let position=page.session.borrow_mut().connection_filters.position.take();
+        if let Some((left,top))=position{
+            page.refresh()?;
+            let area=page.find("#cn-scroll")?;
+            area.set_scroll_top(top);area.set_scroll_left(left);
+        }
         Ok(page)
     }
 
@@ -178,7 +183,7 @@ impl Page {
         if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = crate::migration::write(store,KEY, &json);}
     }
 
-    fn cancel_press(&self) {
+    pub(crate) fn cancel_press(&self) {
         let pending = {let mut s=self.state.borrow_mut();s.batch_press=None;s.pressed.take()};
         if pending.is_some() {let _ = self.refresh();}
     }
@@ -225,6 +230,7 @@ impl Page {
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
         if target.closest("#cn-proxies")?.is_some(){return Ok(())}
+        if target.closest("#cn-labels")?.is_some(){self.control_event(&target,&e)?;return Ok(())}
         if e.type_()=="click" {
             let mut s=self.state.borrow_mut();
             let press=s.pressed.take();
@@ -245,9 +251,8 @@ impl Page {
             *self.drag.borrow_mut()=controls::SortDrag::start(&target,e.unchecked_ref())?;
         }
         if e.type_()=="click" && target.closest("[data-op=settings]")?.is_some() {
-            self.settings_dialog(false)?;
+            self.settings_dialog()?;
         }
-        if target.closest("#cn-labels")?.is_some() && self.label_event(&target,&e)? {return Ok(())}
         if self.control_event(&target, &e)? {return Ok(())}
         if !matches!(e.type_().as_str(),"click"|"pointerdown"|"contextmenu"|"change"|"input") {return Ok(())}
         let Ok(mut s) = self.state.try_borrow_mut() else {return Ok(())};
@@ -280,12 +285,8 @@ impl Page {
             let on = input.is_some_and(|i|i.checked());
             let value = js_sys::Reflect::get(&target, &"value".into())?.as_string().unwrap_or_default();
             match key.as_str() {
-                "mode" => s.cfg.mode = value,
                 "full" => s.cfg.full = on,
                 "quick" => s.cfg.quick = on,
-                "reverse" => s.cfg.reverse = value == "reverse",
-                "small" => s.cfg.small = value == "small",
-                "manual" => s.cfg.manual = value == "manual",
                 "closed" => s.cfg.closed_only = value != "all",
                 "exclude" => s.cfg.exclude = value,
                 "source" => s.source = SourceFilter::decode(&value),
@@ -298,12 +299,6 @@ impl Page {
                     s.card_open.clear();
                 }
                 _ => return Ok(())
-            }
-            if key=="mode" {
-                let table = s.cfg.mode=="table" || (s.cfg.mode=="auto" && web_sys::window().unwrap().inner_width()?.as_f64().unwrap_or(1024.)>768.);
-                for k in ["manual","small"] {
-                    self.find(&format!("#cn-more [data-row={k}]"))?.toggle_attribute_with_force("hidden",!table)?;
-                }
             }
         } else if e.type_() == "click" {
             let Some(node) = target.closest("[data-op]")? else {return Ok(())};
@@ -330,9 +325,9 @@ impl Page {
                 "more" => {
                     drop(s);
                     self.dialog("cn-dialog")?.close();
-                    self.settings_dialog(true)?;
-                    self.dialog("cn-more")?.show_modal()?;
-                    return Ok(())
+                    let scroll=self.find("#cn-scroll")?;
+                    self.session.borrow_mut().connection_filters.position=Some((scroll.scroll_left(),scroll.scroll_top()));
+                    return web_sys::window().unwrap().location().set_hash("/settings?section=connectionSettings")
                 }
                 "add-field"|"remove-field"|"add-line"|"remove-line"|"preset" => {
                     self.edit_fields(&mut s,&op,&node)?;
@@ -347,7 +342,7 @@ impl Page {
     fn apply_filters(&self, mut s: std::cell::RefMut<'_, State>) -> Result {
         s.revision = None;
         self.session.borrow_mut().connection_filters = Filters {
-            all: s.all, search: s.search.clone(), source: s.source.clone(),
+            position:None, all: s.all, search: s.search.clone(), source: s.source.clone(),
         };
         self.save(&s);
         drop(s);
@@ -418,7 +413,7 @@ impl Page {
         if s.backend != backend {
             s.card_open.clear();
             s.backend = backend.into();
-            for id in ["cn-dialog","cn-more","cn-labels"] {self.dialog(id)?.close()}
+            for id in ["cn-dialog","cn-labels"] {self.dialog(id)?.close()}
             self.proxy.take();self.find("#cn-detail")?.set_text_content(None);}
         s.card = card;
         s.revision = Some(rev);
@@ -602,7 +597,7 @@ impl Page {
             },
             "labels" => {
                 drop(s);
-                self.open_labels(&key)?;
+                crate::browser::open_labels(&key)?;
                 return Ok(())
             }
             "group-column" => {if s.cfg.groups.contains(&key) {s.cfg.groups.retain(|v|v != &key)} else {s.cfg.groups.push(key)}s.cfg.expanded.clear();},

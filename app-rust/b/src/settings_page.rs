@@ -8,6 +8,7 @@ struct Item{
 include!("settings_catalog.rs");
 #[path="shortcuts.rs"] mod shortcuts;
 #[path="icon_settings.rs"] mod icon_settings;
+#[path="label_editor.rs"] pub(crate) mod label_editor;
 const ICON:[&str;5]=[icons::SERVER,icons::HOME,icons::SQUARES2_X2,icons::GLOBE_ALT,icons::ARROWS_RIGHT_LEFT];
 const ORDER:&str="settings-menu-order";
 const HIDDEN:&str="hidden-settings-items";
@@ -104,6 +105,11 @@ impl Model{
             h+"</select>"
         }else{match k{
             "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} <span id=be-version></span><small title='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
+            "source-ip-label-list"=>{
+                let n=serde_json::from_str::<Vec<crate::log_settings::Label>>(value).unwrap_or_default().len();
+                label+=&format!(" (<span id=cn-label-count>{n}</span>)");
+                format!("<button id=source-ip-label-list aria-label='{name}'>{}</button>",icons::PENCIL_SQUARE)
+            }
             "icon-reflect-list"=>{
                 let count=serde_json::from_str::<Vec<serde_json::Value>>(value).unwrap_or_default().len();
                 label+=&format!(" (<span id=st-icon-count>{count}</span>)");
@@ -314,6 +320,9 @@ impl App{
             back.set_text_content(Some(model.lang.text("Return to Vue","返回 Vue 版")));
             body.append_child(&back)?;
         }
+        if current==Some(4){
+            root.insert_adjacent_html("beforeend",&dialog("cn-labels",model.lang.text("Source IP labels","源IP标签"),"",model.lang))?
+        }
         if current==Some(3){root.insert_adjacent_html("beforeend",&self.icon_dialog())?}
         if current==Some(1)&&!model.mobile{root.insert_adjacent_html("beforeend",&model.shortcuts())?}
         let selects=root.query_selector_all("select")?;
@@ -382,6 +391,8 @@ impl App{
         }
         if id=="language"||id=="auto-theme"{return self.reload_preferences(false)}
         if id=="auto-disconnect-idle-udp"{self.session.borrow_mut().data.connections.reset_idle()}
+        if id=="scroll-animation-effect"{self.root.toggle_attribute_with_force("data-bounce",value=="true")?;}
+        if id=="disable-pull-to-refresh"{self.root.toggle_attribute_with_force("data-no-pull",value=="true")?;}
         if id=="split-overview-page"{self.navigation(Route::Settings)?}
         if matches!(id,"connection-display-style"|"swipe-in-pages"|"auto-disconnect-idle-udp"){
             self.render_settings()?;
@@ -518,6 +529,7 @@ impl App{
     }
     pub(super) fn install_settings(&mut self,host:&HtmlElement)->Res{
         self.install_keys()?;
+        self.install_labels()?;
         self.listeners.push(Listener::capture(host,"close",|e|{
             if let Some(t)=e.target().and_then(|t|t.dyn_into::<Element>().ok())&&t.is_connected(){run(|a|a.setting_event(&e,&t))}
         })?);

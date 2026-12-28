@@ -171,14 +171,7 @@
 .cn-edit-line:nth-child(odd){background:var(--selection)}
 #connections .cn-edit-line .cn-chips{padding:0;background:transparent;min-height:32px}
 #connections .cn-edit-line [data-op=remove-line]{border-radius:50%;width:32px;height:32px;padding:0;justify-content:center;flex:none}
-#cn-labels #cn-ips{display:none}
-#cn-labels .dialog-body>.cn-label-edit,#cn-labels [data-sort-list=labels]{padding:0;display:block;border:0}
-#cn-labels .dialog-body .cn-label-edit{padding:10px;display:flex;border:1px solid var(--edge);border-radius:10px;margin-bottom:8px;gap:8px}
-#cn-labels .dialog-body #cn-draft{border-style:dashed}
-#cn-labels .cn-label-edit>div{min-width:0;flex:1;display:grid;gap:6px}
-#cn-labels .cn-label-edit input.ui-input{width:100%}
-#cn-labels summary{list-style:none;cursor:pointer}
-#cn-labels details label{display:flex;align-items:center}
+
 @media(max-width:767px){#connections #cn-exclude{width:128px}}
 @media(min-width:768px){#cn-settings .ui-dialog{max-height:90dvh}}
 
@@ -236,3 +229,7 @@
 #connections .cn-chips [data-no-drag] svg{width:14px;height:14px}
 #connections .cn-columns .cn-chips{padding-inline:8px}
 #connections #cn-notice svg{width:14px;height:14px}
+@media(pointer:fine){
+ #cn-list table{user-select:none;cursor:pointer}
+ #cn-scroll[data-panning],#cn-scroll[data-panning] *{cursor:grabbing}
+}

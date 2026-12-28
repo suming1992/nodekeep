@@ -8,7 +8,10 @@ pub const KEY: &str = "nodekeep-rust-b/logs-v1";
 pub struct Label {
     pub key: String,
     pub label: String,
+    #[serde(skip_serializing_if="Option::is_none")]
     pub scope: Option<Vec<String>>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub id: Option<serde_json::Value>,
 }
 
 #[derive(Default, Clone, Serialize)]

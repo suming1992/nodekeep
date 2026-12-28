@@ -58,7 +58,7 @@ impl Options {
         for (backend, lines) in &self.labels {
             for (key, name) in lines.lines().filter_map(|line|line.split_once('=')) {
                 if !key.is_empty() {
-                    labels.push(crate::log_settings::Label {key:key.into(),label:name.into(),scope:Some(vec![backend.clone()])});
+                    labels.push(crate::log_settings::Label {id:None,key:key.into(),label:name.into(),scope:Some(vec![backend.clone()])});
                 }
             }
         }

@@ -346,3 +346,19 @@
 .ui-confirm .dialog-body>.ui-confirm-actions{justify-content:flex-end;gap:8px;min-height:0;padding:16px 0 0;border:0}
 .ui-confirm .ui-confirm-actions button{width:auto;margin:0;white-space:nowrap;height:32px;min-height:0;padding:0 16px;border-radius:10px;background:var(--background)}
 .ui-confirm .ui-confirm-actions [data-confirm]{background:light-dark(#ff3b30,#ff453a);color:#fff}
+#cn-labels #cn-ips{display:none}
+#cn-labels #cn-label-list{display:block;padding:0;border:0}
+#cn-labels .dialog-body .cn-label-edit{display:grid;grid-template-columns:16px minmax(0,1fr) auto 32px;gap:6px 8px;align-items:center;padding:10px;border:1px solid var(--edge);border-radius:12px;margin-bottom:8px}
+#cn-labels .dialog-body #cn-draft{border-style:dashed}
+#cn-labels [data-label-key]{grid-column:2/4}
+#cn-labels [data-label-value]:not(:has(~[data-names])){grid-column:2/5}
+#cn-labels .cn-label-edit button{height:32px;min-height:0;border:0;border-radius:50%;padding:0;background:none;color:inherit;cursor:pointer}
+#cn-labels i,#cn-labels .cn-label-edit button{display:grid;place-items:center}
+#cn-labels svg{width:16px;height:16px}
+#cn-labels [data-names]{font-size:12px;opacity:.6;white-space:nowrap;max-width:min(192px,28vw);overflow:hidden;text-overflow:ellipsis}
+#cn-labels [popover]{inset:auto;margin:0;position:fixed;min-width:168px;max-width:min(272px,90vw);max-height:40dvh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:10px;box-shadow:0 6px 20px #0002;padding:6px}
+#cn-labels [popover] label{display:flex;align-items:center;padding:6px;gap:8px;overflow-wrap:anywhere}
+#cn-labels [popover] input{height:18px;width:18px;min-height:0}
+#cn-labels small{display:none;grid-column:2/5;color:light-dark(#ac2319,#ffa49a)}
+#cn-labels [aria-invalid=true]~small{display:block}
+#cn-labels [aria-invalid=true]{border-color:light-dark(#ac2319,#ffa49a)}

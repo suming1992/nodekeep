@@ -131,3 +131,18 @@
 #settings .st-icon[data-index=new] button[data-icon=upload]{width:48px;height:48px}
 .st-icon img{width:28px;height:28px;object-fit:contain}
 .st-icon[data-index=new] img{width:32px;height:32px}
+@media(max-width:768px){
+ html:has(#page[data-no-pull]),#page[data-no-pull]{overscroll-behavior-y:none}
+ #page[data-sliding]{transition:translate .35s cubic-bezier(.32,.72,0,1)}
+}
+@media(max-width:768px) and (prefers-reduced-motion:no-preference){
+ #page[data-arrival=next]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-enter .35s cubic-bezier(.32,.72,0,1)}
+ #page[data-arrival=prev]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-enter-back .35s cubic-bezier(.32,.72,0,1)}
+ #page[data-bounce] :is(#logs[data-style=card] .log-item,#connections[data-layout=card] .cn-row,#px-list .px-card){animation:st-bounce .32s ease-out}
+}
+@media(min-width:769px) and (prefers-reduced-motion:no-preference){
+ #page[data-arrival]>:is(#connections,#logs,#proxies,#settings,#overview){animation:st-appear .2s ease-out}
+}
+@keyframes st-enter-back{from{transform:translateX(-100%)}}
+@keyframes st-appear{from{opacity:0}}
+@keyframes st-bounce{from{scale:.85;opacity:0}70%{scale:1.02}}
