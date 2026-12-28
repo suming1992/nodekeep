@@ -66,6 +66,7 @@ enum FeedbackLifetime {
 
 struct App {
     gestures:gestures::Gestures,
+    label_all:bool,
     label_drag:Option<crate::controls::SortDrag>,
     st_controls:crate::controls::Controls,
     manager:backend::Manager,
@@ -227,6 +228,7 @@ impl App {
             self.root.set_attribute("data-arrival",&direction)?;
         }else{self.root.remove_attribute("data-arrival")?}
         self.reset_manager();
+        if let Some(tab)=self.document.get_element_by_id("cn-tab-all"){self.label_all=tab.get_attribute("aria-pressed").as_deref()==Some("true")}
         self.page.take();
         self.route = Some(route);
         self.displayed = None;
@@ -465,6 +467,7 @@ impl App {
                 self.window.location().set_hash("/proxies")?;
             }
         }
+        self.refresh_label_choices()?;
         self.refresh()
     }
 }
@@ -494,6 +497,7 @@ pub fn start() -> Result<(), JsValue> {
     let prefs = Preferences::load(&window, storage.as_ref());
     let app = Rc::new(RefCell::new(App {
         gestures:Default::default(),
+        label_all:false,
         label_drag:None,
         st_controls:Default::default(),
         manager:backend::Manager::default(),

@@ -81,6 +81,21 @@ impl App{
         }
         Ok(())
     }
+    pub(super) fn reload_language(&mut self)->Res{
+        if self.route!=Some(Route::Setup){return self.reload_preferences(false)}
+        let doc=&self.document;
+        let value=|id|field(doc,id).map(|v|v.value());
+        let f=Fields{protocol:element(doc,"be-protocol")?.unchecked_into::<HtmlSelectElement>().value(),
+            host:value("be-host")?,port:value("be-port")?,path:value("be-path")?,label:value("be-label")?,password:value("token")?,local:false};
+        self.reload_preferences(false)?;
+        self.fill(&f)?;
+        self.schedule()
+    }
+    fn switch_label(&self,b:&Backend)->String{
+        let label=name(b);
+        if self.window.inner_width().ok().and_then(|v|v.as_f64()).unwrap_or_default()<=768.||b.label.as_deref().unwrap_or_default().is_empty(){label}
+        else{format!("{label} · {}",b.endpoint)}
+    }
     fn values(&self,report:bool)->Res<Option<Backend>>{
         let doc=&self.document;
         let value=|id|field(doc,id).map(|v|v.value());
@@ -192,6 +207,7 @@ impl App{
                 match result{
                     Ok(_)=>{
                         set_text(doc,"be-state",&format!("{} · {:.0} ms",t("Connected","连接正常"),monotonic_ms()-start));
+                        state.insert_adjacent_html("afterbegin",icons::CHECK_CIRCLE)?;
                         if matches!(mode,Check::Save|Check::Login(_)){a.save_backend(b)?}
                     }
                     Err(err)=>{
@@ -210,6 +226,7 @@ impl App{
                         if auth&&mode==Check::Preview{state.set_attribute("data-phase","password")?}
                         state.set_attribute("data-badge",if auth{t("Password","需要密码")}else{t("Unavailable","无法连接")})?;
                         set_text(doc,"be-state",reason);
+                        state.insert_adjacent_html("afterbegin",&format!("<b>{}{}</b>",icons::EXCLAMATION_TRIANGLE,state.get_attribute("data-badge").unwrap_or_default()))?;
                         if auth&&mode!=Check::Preview{element(doc,"token")?.set_attribute("data-invalid","")?}
                     }
                 }
@@ -274,7 +291,7 @@ impl App{
     fn switch_to(&mut self,id:&str)->Res{
         if self.prefs.backend(id).is_none(){return Ok(())}
         let mut next=self.prefs.clone();next.active_id=Some(id.into());
-        let endpoint=next.backend(id).unwrap().endpoint.clone();
+        let endpoint=self.switch_label(next.backend(id).unwrap());
         if self.store_backends(next)?{
             self.manager.race+=1;
             self.dialog("be-manager")?.close();
@@ -291,7 +308,8 @@ impl App{
         let mut next=self.prefs.clone();
         next.remove_backend(&b.id);
         let t=|e,c|self.prefs.language.text(e,c);
-        let mut msg=format!("{} “{}” ({})？\n{}",t("Delete backend","确定删除后端"),name(&b),b.endpoint,t("The saved address and password will be removed permanently.","保存的地址和密码会一起删除，不能撤销。"));
+        let f=Fields::new(Some(&b));
+        let mut msg=format!("{} “{}” ({}:{}){}\n{}",t("Delete backend","确定删除后端"),name(&b),f.host,f.port,t("?","？"),t("The saved address and password will be removed permanently.","保存的地址和密码会一起删除，不能撤销。"));
         if self.prefs.active_backend()==Some(&b){
             msg.push_str(&next.active_backend().map(|v|format!("\n{} “{}”",t("Switch to","将切换到"),name(v))).unwrap_or_else(||t("\nThis is the last backend. You will return to setup.","\n这是最后一个后端，删除后会回到首次连接页。").into()));
         }
@@ -429,7 +447,7 @@ impl App{
             self.manager.switching=false;
             let l=self.prefs.language;
             let (msg,kind)=if phase==Phase::Online{(format!("{} · {:.0} ms",l.text("Connected","连接正常"),self.session.borrow().data.probe_ms),"ok")}else{(l.text("Unavailable","无法连接").into(),"failure")};
-            ui::notice("switch",&format!("{} · {msg}",b.endpoint),kind);
+            ui::notice("switch",&format!("{} · {msg}",self.switch_label(b)),kind);
         }
         if let Some(b)=self.prefs.active_backend(){
             set_text(&self.document,"be-current",&name(b));

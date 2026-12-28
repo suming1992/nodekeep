@@ -118,7 +118,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
         wasm_bindgen_futures::spawn_local(async move{
             let msg=if reset{if zh(&w){"重置设置并保留后端？"}else{"Reset settings and keep backends?"}}
                 else{if zh(&w){"自定义网址中的令牌也会导出。继续？"}else{"Tokens in custom URLs will be included. Continue?"}};
-            if crate::ui::ask(msg).await&&action(&w,&s,if reset{"reset-approved"}else{"export-approved"}).is_err(){
+            if crate::ui::confirm_settings(msg,if reset{"reset"}else{"export"},None).await.0&&action(&w,&s,if reset{"reset-approved"}else{"export-approved"}).is_err(){
                 crate::ui::notice("settings",if zh(&w){"设置操作失败"}else{"Settings operation failed"},"failure")
             }
         });
@@ -252,8 +252,8 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
     let apply=if delta.is_empty(){false}else if !ask{true}else{
         let names=delta.keys().cloned().collect::<Vec<_>>().join("\n");
         let msg=if zh(w){format!("导入的设置将覆盖以下本地设置：\n{names}\n是否应用？")}else{format!("These local settings will be overwritten:\n{names}\nApply settings?")};
-        let (ok,on)=crate::ui::confirm_settings(&msg,false,remote.then(||m.get(&slot(SKIP)).is_some_and(|v|v=="true"))).await;
-        if ok&&remote{m.insert(slot(SKIP),on.to_string());}
+        let (ok,on)=crate::ui::confirm_settings(&msg,"import",(remote&&!sensitive).then(||m.get(&slot(SKIP)).is_some_and(|v|v=="true"))).await;
+        if ok&&remote&&!sensitive{m.insert(slot(SKIP),on.to_string());}
         ok
     };
     if !apply{m=original.clone()}

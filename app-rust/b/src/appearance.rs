@@ -86,13 +86,20 @@ impl App{
             let mut mismatch=false;
             let mut saved=false;
             run(|a|{
+                if a.route!=Some(Route::Settings){return Ok(())}
                 let root=a.document.document_element().ok_or("root")?;
                 mismatch=a.window.get_computed_style(&root)?.is_some_and(|cs|cs.get_property_value("color-scheme").unwrap_or_default()!=tone);
                 a.store_setting(WALL,key.clone())?;
                 saved=true;
                 Ok(())
             });
-            if !saved{drop_picture(&key);return}
+            if !saved{
+                run(|a|{
+                    if let Some(s)=&a.storage&&migration::load(s).is_ok_and(|m|m.get(&migration::slot(WALL))!=Some(&key)){drop_picture(&key)}
+                    Ok(())
+                });
+                return
+            }
             let prompt=if tone=="dark"{lang.text("Switch to dark theme?","是否切换到深色主题？")}else{lang.text("Switch to light theme?","是否切换到浅色主题？")};
             if mismatch&&ui::ask(prompt).await{
                 run(|a|{

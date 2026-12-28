@@ -287,6 +287,10 @@ impl Controls {
     }
 
     pub fn dismiss(&mut self) { self.menu = None; self.tip = None; }
+    pub fn update_choices(&mut self,anchor:&Element,choices:&[String])->Result {
+        if self.menu.as_ref().is_some_and(|m|m.floating.anchor.is_same_node(Some(anchor))&&m.values.iter().map(|v|&v.value).eq(choices)){return Ok(())}
+        self.open(anchor,Some(choices),"")
+    }
     pub fn opened(&self, id: &str) -> bool {
         self.menu.as_ref().is_some_and(|m| m.floating.anchor.id() == id)
     }

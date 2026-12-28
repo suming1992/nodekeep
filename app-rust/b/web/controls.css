@@ -249,7 +249,7 @@
   }
 }
 
-:is(#logs,#connections,#proxies,#settings) :is(.ui-select,.ui-input,.ui-switch):where(:not([data-close-dialog])) {
+:is(#app,body) .ui-select, :is(#logs,#connections,#proxies,#settings) :is(.ui-input,.ui-switch):where(:not([data-close-dialog])) {
   min-width: 0;
   min-height: 0;
   height: 32px;
@@ -263,10 +263,10 @@
     border-color 200ms,
     background-color 200ms;
 }
-:is(#logs,#connections,#proxies,#settings) .ui-select {
+:is(#app,body) .ui-select {
   padding: 0 28px 0 12px;
 }
-:is(#logs,#connections,#proxies,#settings) .ui-select::after {
+:is(#app,body) .ui-select::after {
   content: '';
   width: 8px;
   height: 4px;
@@ -276,16 +276,16 @@
     linear-gradient(45deg, transparent 50%, currentColor 50%) left / 4px 4px no-repeat,
     linear-gradient(-45deg, transparent 50%, currentColor 50%) right / 4px 4px no-repeat;
 }
-:is(#logs,#connections,#proxies,#settings) .ui-select:is(:focus, [aria-expanded='true'])::after {
+:is(#app,body) .ui-select:is(:focus, [aria-expanded='true'])::after {
   scale: 1 -1;
   transform: translateY(50%);
 }
 @media (hover: hover) {
-  :is(#logs,#connections,#proxies,#settings) :is(.ui-select, .ui-input, .ui-switch):hover {
+  :is(#app,body) .ui-select:hover, :is(#logs,#connections,#proxies,#settings) :is(.ui-input, .ui-switch):hover {
     border-color: color-mix(in srgb, var(--text) 18%, transparent);
   }
 }
-:is(#logs,#connections,#proxies,#settings) :is(.ui-select, .ui-input, .ui-switch):focus {
+:is(#app,body) .ui-select:focus, :is(#logs,#connections,#proxies,#settings) :is(.ui-input, .ui-switch):focus {
   position: relative;
   z-index: 1;
   outline: none;

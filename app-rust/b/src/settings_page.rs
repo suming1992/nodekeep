@@ -420,12 +420,13 @@ impl App{
             self.render_settings()?;
             return Err(JsValue::NULL)
         }
-        if id=="language"{return self.reload_preferences(false)}
+        if id=="language"{return self.reload_language()}
         if look{
             self.prefs.theme=Preferences::load(&self.window,Some(s)).theme;
             self.appearance()?;
             if id=="custom-background-image"{
-                if before!=value{appearance::drop_picture(&before)}
+                if before!=value&&migration::load(s).is_ok_and(|m|m.get(&migration::slot(id))==Some(&value)){appearance::drop_picture(&before)}
+                if self.route!=Some(Route::Settings){return Ok(())}
                 let el=element(&self.document,id)?.unchecked_into::<HtmlInputElement>();
                 if el.value()!=value{el.set_value(&value)}
                 if before.is_empty()!=value.is_empty(){
@@ -465,7 +466,18 @@ impl App{
         if kind=="click"&&target.closest("label[for=updates]")?.is_some(){
             return element(&self.document,"updates")?.unchecked_ref::<HtmlElement>().focus()
         }
-        if let Some(list)=target.get_attribute("data-suggest"){
+        if key=="Escape"&&t.has_attribute("data-select")&&self.st_controls.opened(&id){
+            e.prevent_default();e.stop_propagation();self.st_controls.dismiss();return Ok(())
+        }
+        if target.has_attribute("data-label-key"){
+            let open=self.st_controls.opened(&id);
+            if matches!(kind.as_str(),"focusout"|"input")||kind=="click"&&open{
+                self.st_controls.dismiss();return Ok(())
+            }
+            if kind=="click"||!open&&kind=="keydown"&&matches!(key.as_str(),"ArrowDown"|"ArrowUp"){
+                e.prevent_default();return self.show_label_choices(target)
+            }
+        }else if let Some(list)=target.get_attribute("data-suggest"){
             if kind=="focusout"{self.st_controls.dismiss()}
             if matches!(kind.as_str(),"focusin"|"input"){
                 let q=target.unchecked_ref::<HtmlInputElement>().value().to_lowercase();

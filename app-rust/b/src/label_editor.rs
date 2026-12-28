@@ -41,7 +41,8 @@ impl App{
             scope=format!("<span data-names>{}</span><button popovertarget='{pop}' aria-label='{}'>{}</button><div popover id='{pop}'>{targets}</div>",names.join(", "),t("Backend scope","限定后端"),if locked{icons::LOCK_CLOSED}else{icons::LOCK_OPEN});
         }
         let err=t("Invalid regular expression","正则写错了");
-        format!("<div {id} class=cn-label-edit><i data-sort-handle>{handle}</i><input class=ui-input data-label-key data-suggest=cn-ips autocomplete=off placeholder='IP/CIDR | eui64 | /Regex' value='{}' aria-invalid='{}'><button data-label-action aria-label='{name}'>{icon}</button><i>{}</i><input class=ui-input data-label-value placeholder='{}' value='{}'>{scope}<small role=alert>{err}</small></div>",escape(&label.key),invalid(&label.key),icons::ARROW_RIGHT_CIRCLE,t("Label","标签"),escape(&label.label))
+        let input=i.map_or(0,|i|i+1);
+        format!("<div {id} class=cn-label-edit><i data-sort-handle>{handle}</i><input id=cn-ip-{input} class=ui-input data-label-key data-suggest=cn-ips autocomplete=off placeholder='IP/CIDR | eui64 | /Regex' value='{}' aria-invalid='{}'><button data-label-action aria-label='{name}'>{icon}</button><i>{}</i><input class=ui-input data-label-value placeholder='{}' value='{}'>{scope}<small role=alert>{err}</small></div>",escape(&label.key),invalid(&label.key),icons::ARROW_RIGHT_CIRCLE,t("Label","标签"),escape(&label.label))
     }
     fn draw_labels(&self,labels:&[Label])->Res{
         let html=labels.iter().enumerate().map(|(i,l)|self.label_row(l,Some(i))).collect::<String>();
@@ -49,16 +50,28 @@ impl App{
         set_text(&self.document,"cn-label-count",&if labels.is_empty(){String::new()}else{format!(" ({})",labels.len())});
         Ok(())
     }
-    fn start_labels(&self,ip:&str)->Res{
+    pub(super) fn show_label_choices(&mut self,input:&Element)->Res{
+        let all=self.document.get_element_by_id("cn-tab-all").map_or(self.label_all,|t|t.get_attribute("aria-pressed").as_deref()==Some("true"));
         let cfg=self.label_config();
         let session=self.session.borrow();
-        let backend=self.prefs.active_id.as_deref().unwrap_or_default();
-        let ips=session.data.connections.published().active.values().map(|row|address(&row.source).0)
-            .filter(|s|cfg.label(s,backend)==*s).collect::<std::collections::BTreeSet<_>>();
-        let options=ips.into_iter().map(|s|format!("<option value='{}'></option>",escape(s))).collect::<String>();
+        let data=session.data.connections.published();
+        let ips=data.active.values().filter(|_|!all||!cfg.closed_only)
+            .chain(data.closed.iter().filter(|_|all)).map(|row|address(&row.source).0)
+            .filter(|ip|!ip.is_empty()&&!cfg.source_labels.iter().flatten().any(|l|l.key==*ip))
+            .map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+        self.st_controls.update_choices(input,&ips.into_iter().collect::<Vec<_>>())
+    }
+    pub(super) fn refresh_label_choices(&mut self)->Res{
+        if let Some(input)=self.document.active_element()&&input.has_attribute("data-label-key")&&self.st_controls.opened(&input.id()){
+            self.show_label_choices(&input)?
+        }
+        Ok(())
+    }
+    fn start_labels(&self,ip:&str)->Res{
+        let cfg=self.label_config();
         let draft=Label{key:ip.into(),label:String::new(),scope:None,id:None};
         let d=element(&self.document,"cn-labels")?;
-        d.query_selector(".dialog-body")?.ok_or("body")?.set_inner_html(&format!("<div hidden id=cn-ips>{options}</div>{}<div id=cn-label-list data-sort-list=labels></div>",self.label_row(&draft,None)));
+        d.query_selector(".dialog-body")?.ok_or("body")?.set_inner_html(&format!("{}<div id=cn-label-list data-sort-list=labels></div>",self.label_row(&draft,None)));
         self.draw_labels(cfg.source_labels.as_deref().unwrap_or_default())?;
         d.unchecked_ref::<HtmlDialogElement>().show_modal()
     }
@@ -150,6 +163,7 @@ impl App{
         if kind=="input"{return self.edit_label(&row,false)}
         if kind=="click"&&t.closest("[data-label-action]")?.is_some(){return self.edit_label(&row,true)}
         if kind=="keydown"&&e.unchecked_ref::<KeyboardEvent>().key()=="Enter"&&t.tag_name()=="INPUT"&&row.id()=="cn-draft"{
+            if self.st_controls.opened(&t.id()){return Ok(())}
             e.prevent_default();return self.edit_label(&row,true)
         }
         Ok(())
