@@ -1,3 +1,4 @@
+@import "./settings.css";
 @import "./proxies.css";
 :root {
   color-scheme: light;

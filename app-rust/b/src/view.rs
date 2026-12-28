@@ -77,7 +77,7 @@ pub fn shell() -> impl IntoView {
     }
 }
 
-pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -> impl IntoView + use<> {
+pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + use<> {
     let lang = prefs.language;
     let body = match route {
         Route::Proxies => view! { <div id="proxies" data-control-host=""></div> }.into_any(),
@@ -89,43 +89,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
         }.into_any(),
         Route::Connections => view! { <section id="connections"></section> }.into_any(),
         Route::Logs => view! { <section id="logs"></section> }.into_any(),
-        Route::Settings => {
-            let theme = prefs.theme.value();
-            view! {
-                <div class="settings">
-                    <div>{lang.text("Backend","后端")} <span id="be-version"></span></div>
-                    <button id="be-current" popovertarget="backend-menu"></button>
-                    <label>{lang.text("Language", "语言")}
-                        <select id="language" prop:value=lang.code()>
-                            <option value="en-US" selected=lang.code()=="en-US">"English"</option>
-                            <option value="zh-CN" selected=lang.code()=="zh-CN">"简体中文"</option>
-                        </select>
-                    </label>
-                    <label>{lang.text("Theme", "主题")}
-                        <select id="theme" prop:value=theme>
-                            <option value="system" selected=theme=="system">{lang.text("System", "跟随系统")}</option>
-                            <option value="light" selected=theme=="light">{lang.text("Light", "浅色")}</option>
-                            <option value="dark" selected=theme=="dark">{lang.text("Dark", "深色")}</option>
-                        </select>
-                    </label>
-                    <button type="button" data-action="import">{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
-                    <button data-action="export-settings">{lang.text("Export settings","导出设置")}</button>
-                    <label>{lang.text("Import file","导入文件")}<input type="file" id="settings-file" accept=".json,application/json"/></label>
-                    <label>{lang.text("Settings URL","设置网址")}<input id="import-settings-url"/></label>
-                    <button data-action="import-url">{lang.text("Import URL","网址导入")}</button>
-                    <label><input id="auto-import-settings" type="checkbox"/>{lang.text("Automatic import","自动导入")}</label>
-                    <label><input id="skip-confirm" type="checkbox"/>{lang.text("Skip ordinary confirmations","普通变更不再询问")}</label>
-                    <label><input id="css-enabled" type="checkbox"/>{lang.text("Enable saved CSS manually (external requests possible)","手动启用已保存 CSS（可能请求外链）")}</label>
-                    <button data-action="save-import">{lang.text("Save options","保存选项")}</button>
-                    <button data-action="reset-settings">{lang.text("Reset settings","重置设置")}</button>
-                    <button id="split-overview" data-action="split">{lang.text("Separate overview page", "拆分概览页")}</button>
-                    <a id="overview-link" href="#/overview">{Route::Overview.title(lang)}</a>
-                    <button type="button" id="session-action" data-action="session"></button>
-                    <a id="setup-link" href="#/setup">{lang.text("Connection settings", "连接设置")}</a>
-                    <a id="vue-nav" href=vue_path>{lang.text("Return to Vue", "返回 Vue 版")}</a>
-                </div>
-            }.into_any()
-        }
+        Route::Settings => view! { <div id="settings" data-control-host=""></div> }.into_any(),
         Route::Setup => {
             view! {
                 <div class="be-card" id="be-start">
@@ -136,7 +100,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
             }.into_any()
         }
     };
-    let brand = matches!(route, Route::Setup | Route::Settings).then(|| view! {
+    let brand = matches!(route, Route::Setup).then(|| view! {
         <img class="brand-icon" src=logo alt="" width="40" height="40" />
     });
     view! { <h1>{brand}{route.title(lang)}</h1>{body} }

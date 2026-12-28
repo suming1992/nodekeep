@@ -67,7 +67,7 @@ fn encode(field:&str,v:&V)->String{
         _=>v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string())
     }
 }
-fn export(m:&Map)->Result<Map,()>{
+pub fn export(m:&Map)->Result<Map,()>{
     let mut data=Map::new();
     for k in keys(){if let Some(v)=m.get(&slot(k)){data.insert(k.into(),v.clone());}}
     for (pack,fields) in [(C,CN),(L,LOG)]{
@@ -82,7 +82,7 @@ fn export(m:&Map)->Result<Map,()>{
     }
     Ok(data)
 }
-fn valid_url(w:&Window,s:&str)->Result<Url,JsValue>{
+pub fn valid_url(w:&Window,s:&str)->Result<Url,JsValue>{
     let url=Url::new_with_base(s,&w.location().href()?)?;
     if !matches!(url.protocol().as_str(),"http:"|"https:")||!url.username().is_empty()||!url.password().is_empty(){return Err(JsValue::NULL)}
     Ok(url)
@@ -92,7 +92,7 @@ fn input(w:&Window,k:&str)->Result<HtmlInputElement,JsValue>{
 }
 pub fn mount(w:&Window,s:&Storage){
     if let Ok(el)=input(w,URL){el.set_value(&read(s,&slot(URL)).unwrap_or(DEFAULT.into()))}
-    for k in [AUTO,SKIP,"css-enabled"]{if let Ok(el)=input(w,k){el.set_checked(read(s,&slot(k)).as_deref()==Some("true"))}}
+    for k in [AUTO,SKIP,"css-enabled"]{if let Ok(el)=input(w,k){el.set_checked((k==SKIP)^(read(s,&slot(k)).as_deref()==Some("true")))}}
 }
 pub fn apply(w:&Window,s:&Storage)->Result<(),JsValue>{
     let doc=w.document().ok_or(JsValue::NULL)?;
@@ -137,7 +137,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
         "save-import"=>{
             let url=input(w,URL)?.value();valid_url(w,&url)?;
             m.insert(slot(URL),url);
-            for k in [AUTO,SKIP,"css-enabled"]{m.insert(slot(k),input(w,k)?.checked().to_string());}
+            for k in [AUTO,SKIP,"css-enabled"]{m.insert(slot(k),((k==SKIP)^input(w,k)?.checked()).to_string());}
             commit(s,m).map_err(|_|JsValue::NULL)?;apply(w,s)
         },
         "import-url"|"auto-url"|"import-file"=>{
@@ -146,7 +146,9 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             wasm_bindgen_futures::spawn_local(async move{
                 if let Err(error)=receive(&w,&s,&name,m).await&&let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
                     let key=error.as_string().filter(|k|keys().any(|known|k==known)).unwrap_or_default();
-                    el.set_text_content(Some(&format!("导入失败，设置未更改 / Import failed, settings unchanged {key}")))
+                    let message=format!("导入失败，设置未更改 / Import failed, settings unchanged {key}");
+                    el.set_text_content(Some(&message));
+                    crate::ui::notice("settings",&message,"failure")
                 }
             });Ok(())
         },

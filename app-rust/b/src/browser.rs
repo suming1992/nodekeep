@@ -1,5 +1,6 @@
+#[path="settings_page.rs"] mod settings_page;
 #[path="backend.rs"] mod backend;
-use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences, Theme}, view::{self, Route}};
+use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences}, view::{self, Route}};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
@@ -63,6 +64,7 @@ enum FeedbackLifetime {
 }
 
 struct App {
+    st_controls:crate::controls::Controls,
     manager:backend::Manager,
     window: Window,
     document: Document,
@@ -198,7 +200,11 @@ impl App {
 
     fn navigate(&mut self, force: bool) -> Result<(), JsValue> {
         let route = self.target()?;
-        if self.route == Some(route) && !force { return Ok(()); }
+        if self.route == Some(route) && !force {
+            if route==Route::Settings{self.root.set_scroll_top(0);return self.render_settings()}
+            return Ok(())
+        }
+        self.st_controls.dismiss();
         if self.route!=Some(route){element(&self.document,"skip-notice")?.set_attribute("hidden","")?;}
         if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
             self.feedback("", "");
@@ -216,15 +222,14 @@ impl App {
         self.document.set_title(&format!("{} | {}", name, route.title(self.prefs.language)));
         set_text(&self.document,"backend-name",name);
         set_text(&self.document,"current-backend",name);
-        let vue_path = element(&self.document,"vue-return")?.get_attribute("href").ok_or("Missing Vue return path")?;
         self.root.set_scroll_top(0);
         let prefs = self.prefs.clone();
         let release = self.document.document_element().and_then(|root| root.get_attribute("data-release"))
             .ok_or("Missing release fingerprint")?;
         let logo = format!("./assets/{release}/icons/icon.svg");
-        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo, vue_path));
-        if route==Route::Settings&&let Some(s)=&self.storage{crate::transfer::mount(&self.window,s)}
+        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo));
         self.navigation(route)?;
+        if route==Route::Settings{self.render_settings()?}
         self.phase = None;
         if route == Route::Setup {
             self.setup()?;
@@ -375,7 +380,10 @@ impl App {
                 if !self.storage.as_ref().is_some_and(|s| crate::migration::write(s,&format!("nodekeep-rust-b/config/{name}"),&value.to_string()).is_ok()) {
                     self.feedback("Settings could not be saved","设置保存失败");
                 }
-                if let Some(route) = self.route { self.navigation(route)?; }
+                if let Some(route) = self.route {
+                    self.navigation(route)?;
+                    if route==Route::Settings{self.render_settings()?}
+                }
             }
             "retry-logs" => {
                 self.session.borrow_mut().retry_logs();
@@ -401,25 +409,6 @@ impl App {
             name if name.starts_with("be-")=>return self.backend_action(name),
             _ => {}
         }
-        Ok(())
-    }
-
-    fn settings_changed(&mut self, select: &HtmlSelectElement) -> Result<(), JsValue> {
-        let mut next = Preferences::load(&self.window, self.storage.as_ref());
-        match select.id().as_str() {
-
-            "language" => next.language = if select.value() == "zh-CN" { Language::Chinese } else { Language::English },
-            "theme" => if let Some(theme) = Theme::parse(&select.value()) { next.theme = theme; },
-            _ => return Ok(()),
-        }
-        let saved = next.save(self.storage.as_ref()).is_ok();
-        if saved { self.adopt_preferences(next); }
-        self.apply_preferences();
-        self.phase = None;
-        self.navigate(true)?;
-        if saved {
-            self.success("Settings saved", "设置已保存");
-        } else { self.feedback("Settings could not be saved", "设置保存失败"); }
         Ok(())
     }
 
@@ -488,6 +477,7 @@ pub fn start() -> Result<(), JsValue> {
     if let Some(s)=&storage {let _=crate::migration::init(s);}
     let prefs = Preferences::load(&window, storage.as_ref());
     let app = Rc::new(RefCell::new(App {
+        st_controls:Default::default(),
         manager:backend::Manager::default(),
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,
@@ -518,9 +508,6 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let change = Listener::new(&host, "change", move |event| {
         if event.target().and_then(|v|v.dyn_into::<Element>().ok()).is_some_and(|e|e.id()=="settings-file")&&let Some(app)=weak.upgrade(){guarded(&app,|a|a.action("import-file"));return}
-        if let (Some(app), Some(select)) = (weak.upgrade(), event.target().and_then(|target| target.dyn_into::<HtmlSelectElement>().ok())) {
-            guarded(&app, |state| state.settings_changed(&select));
-        }
     })?;
     let weak = Rc::downgrade(&app);
     let submit = Listener::new(&host, "submit", move |event| {
@@ -541,6 +528,7 @@ pub fn start() -> Result<(), JsValue> {
                 }
                 if has(crate::migration::L){a.reload_logs();}
                 if has(crate::migration::P){return a.reload_preferences(true)}
+                if a.route==Some(Route::Settings)&&a.root.query_selector("dialog[open],input:focus")?.is_none(){a.render_settings()?}
                 if let Some(page)=&a.page{
                     if has(crate::migration::L)&&let Some(logs)=&page.logs{logs.sync_settings()?}
                     if (has(crate::migration::C)||changed.iter().any(|k|k.ends_with("-database-url")))&&let Some(c)=&page.connections{c.sync_settings()?}
@@ -597,6 +585,7 @@ pub fn start() -> Result<(), JsValue> {
         app.storage_warning()?;
         app.reload_logs();
         app.install(&host)?;
+        app.install_settings(&host)?;
         if !host.has_attribute("data-login"){app.change_connection(backend);}
         app.apply_preferences();
         app.navigate(true)?;
