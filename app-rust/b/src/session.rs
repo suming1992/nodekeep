@@ -88,6 +88,7 @@ pub struct Session {
     closing: Vec<WebSocket>,
     probe: Option<AbortController>,
     pub(crate) generation: u64,
+    in_flight:Rc<RefCell<std::collections::BTreeMap<(String,i64),js_sys::Promise>>>,
     pub proxy_epoch:u64,
     outbound_retry: f64,
     outbound_delay: f64,
@@ -103,13 +104,53 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             phase: Phase::Idle, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
-            profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
+            in_flight:Default::default(),profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
             proxy_epoch:0, outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
     }
 }
 
 impl Session {
+    // A request belongs to this session and connection incarnation. Every
+    // caller awaits the same result. The all-connections RPC is independent.
+    pub fn disconnect(&self,w:&Window,id:Option<&str>,live:bool)->Result<js_sys::Promise,JsValue>{
+        let b=self.profile.as_ref().ok_or(JsValue::NULL)?;
+        if !self.wanted||self.phase!=Phase::Online{return Err(JsValue::NULL)}
+        let Some(id)=id else{return transport::disconnect(w,b,None)};
+        let connections=&self.data.connections;
+        let row=connections.live.active.get(id).ok_or(JsValue::NULL)?;
+        if !live&&connections.published().active.get(id).is_none_or(|v|v.created_at!=row.created_at){return Err(JsValue::NULL)}
+        let key=(id.to_owned(),row.created_at);
+        if let Some(call)=self.in_flight.borrow().get(&key){return Ok(call.clone())}
+        let rpc=transport::disconnect(w,b,Some(id))?;
+        let pending=self.in_flight.clone();
+        let done=key.clone();
+        let call=wasm_bindgen_futures::future_to_promise(async move{
+            let result=wasm_bindgen_futures::JsFuture::from(rpc).await;
+            pending.borrow_mut().remove(&done);
+            result
+        });
+        self.in_flight.borrow_mut().insert(key,call.clone());
+        Ok(call)
+    }
+    fn close_idle(&mut self,weak:std::rc::Weak<RefCell<Session>>){
+        let Some(window)=web_sys::window()else{return};
+        let generation=self.generation;
+        for (id,start,serial) in std::mem::take(&mut self.data.connections.due){
+            if self.data.connections.live.active.get(&id).is_none_or(|r|r.created_at!=start){continue}
+            let Ok(call)=self.disconnect(&window,Some(&id),true)else{
+                self.data.connections.retry_idle(&id,serial);continue
+            };
+            let weak=weak.clone();
+            spawn_local(async move{
+                if wasm_bindgen_futures::JsFuture::from(call).await.is_err()&&let Some(s)=weak.upgrade(){
+                    let mut s=s.borrow_mut();
+                    if s.generation==generation{s.data.connections.retry_idle(&id,serial)}
+                }
+            })
+        }
+    }
+
     pub fn configure(&mut self, mut backend: Backend) {
         let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
         backend.endpoint = endpoint;
@@ -171,6 +212,7 @@ impl Session {
         self.subscribed = false;
         self.data.logs.start();
         self.generation += 1;
+        self.in_flight=Default::default();
         self.wanted = false;
         self.phase = Phase::Idle;
         if let Some(probe) = self.foreground.take() { probe.abort(); }
@@ -375,6 +417,9 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                             log_retry.failed(crate::browser::monotonic_ms(), true);
                         }
                     }
+                }
+                if stream==Stream::Connections&&!session.data.connections.due.is_empty(){
+                    session.close_idle(weak.clone());
                 }
                 drop(session);
                 if stream == Stream::Logs { crate::browser::publish_logs(false); }

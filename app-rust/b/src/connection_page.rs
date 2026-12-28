@@ -463,7 +463,7 @@ impl Page {
         let calls = js_sys::Array::new();
         let mut failed = false;
         for id in targets {
-            match crate::transport::disconnect(&window, backend, id.as_deref()) {
+            match session.disconnect(&window,id.as_deref(),false) {
                 Ok(call) => {calls.push(&call);}, Err(_) => failed = true
             }
         }

@@ -504,6 +504,9 @@ pub fn start() -> Result<(), JsValue> {
                 let changed=crate::migration::reload(storage);
                 let has=|k:&str|changed.iter().any(|v|v==k);
                 a.storage_warning()?;
+                if has(&crate::migration::slot("auto-disconnect-idle-udp"))||crate::migration::unsafe_storage(){
+                    a.session.borrow_mut().data.connections.reset_idle()
+                }
                 if has(crate::migration::L){a.reload_logs();}
                 if has(crate::migration::P){return a.reload_preferences(true)}
                 if let Some(page)=&a.page{
