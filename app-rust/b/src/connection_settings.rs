@@ -232,6 +232,9 @@ impl Page {
                 let active=l.scope.as_ref().is_some_and(|ids|ids.contains(key));
                 scope+=&format!(r#"<label><input type="checkbox" value="{}"{}>{}</label>"#,escape(key),checked(active),escape(label));
             }
+            for key in l.scope.iter().flatten().filter(|id|!self.backends.iter().any(|b|b.0==**id)){
+                scope+=&format!(r#"<label><input type="checkbox" checked value="{}">{} ({})</label>"#,escape(key),t("Deleted backend","已删除的后端"),escape(key));
+            }
             scope+="</details>";
         }
         format!(r#"<div {id} class="cn-label-edit"><i data-sort-handle>{handle}</i><div><input class="ui-input" data-label-key list="cn-ips" placeholder="IP/CIDR | eui64 | /Regex" value="{}"><input class="ui-input" data-label-value placeholder="{}" value="{}"></div>{scope}{}</div>"#,
@@ -253,15 +256,6 @@ impl Page {
         };
         let checked=row.query_selector_all("input:checked")?;
         let mut ids=(0..checked.length()).filter_map(|i|checked.item(i)).map(|el|el.unchecked_ref::<HtmlInputElement>().value()).collect::<Vec<_>>();
-        // Deleted backends have no checkbox. Editing the text must not
-        // silently turn their scoped label into a global one.
-        if let Some(i) = row.get_attribute("data-sort-item").and_then(|v| v.parse::<usize>().ok()) {
-            let state = self.state.borrow();
-            let label = state.cfg.source_labels.as_ref().and_then(|labels| labels.get(i)).ok_or(JsValue::NULL)?;
-            if let Some(scope) = &label.scope {
-                ids.extend(scope.iter().filter(|id| !self.backends.iter().any(|(key, _)| key == *id)).cloned());
-            }
-        }
         Ok(Label{key:value("[data-label-key]")?,label:value("[data-label-value]")?,scope:(!ids.is_empty()).then_some(ids)})
     }
 

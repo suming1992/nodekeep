@@ -95,7 +95,7 @@ pub fn endpoint(raw: &str) -> Option<String> {
     endpoint_parts(&protocol.to_ascii_lowercase(), host, port, path)
 }
 
-fn endpoint_parts(protocol: &str, host: &str, port: Option<&str>, path: &str) -> Option<String> {
+pub(crate) fn endpoint_parts(protocol: &str, host: &str, port: Option<&str>, path: &str) -> Option<String> {
     let origin = backend_origin(protocol, host, port)?;
     if (!path.is_empty() && !path.starts_with('/')) || path.contains(['\\', '?', '#'])
         || path.chars().any(char::is_control)
@@ -192,8 +192,8 @@ impl Preferences {
     }
 
     pub fn add_backend(&mut self, endpoint: String, password: String) -> String {
-        let id = (1..).map(|n| format!("b-{n}")).find(|id| self.backend(id).is_none())
-            .expect("available backend id");
+        // Deleted identities may still occur in the scope of source labels.
+        let id = format!("b-{}-{}",js_sys::Date::now(),js_sys::Math::random());
         self.backends.push(Backend { id: id.clone(), endpoint, label: None, password });
         id
     }
