@@ -79,7 +79,7 @@
 }
 #connections :is(button,select,input){min-height:0}
 #cn-order button{flex:none}
-#cn-scroll{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--text) 35%,transparent) transparent}
+#cn-scroll,#cn-detail .cn-panel{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--text) 35%,transparent) transparent}
 #cn-list table:not(.manual) td:is([data-col=host],[data-col=rule],[data-col=chains]){max-width:576px}
 #cn-list table:not(.manual) td[data-col=host]{max-width:320px}
 #cn-list tr.cn-space{background:transparent;pointer-events:none}
@@ -120,7 +120,11 @@
 #connections .cn-line i svg{width:14px;height:14px}
 #connections .cn-line :is([data-col=dl],[data-col=ul]) i svg{width:12px;height:12px;stroke-width:2}
 .cn-separator{display:inline-flex;align-items:center;font-size:0;line-height:0;vertical-align:middle;transform:translateY(-1.3px)}
-#connections #cn-order{flex:1 1 184px;max-width:344px}
+#connections #cn-order{flex:1 1 184px}
+@container(min-width:861px){
+ #connections[data-layout=card] #cn-order{flex-basis:0%}
+ #connections[data-layout=card] #cn-search-box{max-width:none}
+}
 #connections #cn-sort-trigger{flex:1;width:auto;border-radius:10px 0 0 10px}
 #connections #cn-direction{background:var(--background);width:40px;height:32px;display:grid;place-items:center;border-radius:0 10px 10px 0;margin-left:-1px}
 #connections #cn-search{padding-inline-start:28px}

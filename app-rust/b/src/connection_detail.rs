@@ -32,7 +32,7 @@ pub fn content(r: &Row, closed: bool, display: &Display) -> String {
     (t("Basic", "基本"), "id type time rule process user"),
     (t("Source and destination", "来源与目的"), "source port host sniff destination addressType remote"),
     (t("Traffic", "流量"), "download upload dl ul"),
-    (t("Outbound", "出站"), "chains outbound"),
+    (t("Outbound", "出站节点"), "chains outbound"),
     ]{
         let mut rows = String::new();
         for k in keys.split_whitespace() {
@@ -80,7 +80,7 @@ pub fn lookup(el: Element, storage: Option<&Storage>, ip: &str, lang: Language) 
     // re-query the document and write into a newer selection.
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(text) = fetch(&url, &api, ip).await && el.is_connected() {
-            el.set_inner_html(&format!("<h3>{}</h3>{text}", lang.text("Geo information", "地理信息")));
+            el.set_inner_html(&format!("<h3>{}</h3>{text}", lang.text("GeoIP", "归属信息")));
             let _ = el.remove_attribute("hidden");
         }
     });
