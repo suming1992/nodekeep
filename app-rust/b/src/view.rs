@@ -80,8 +80,8 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
     let body = match route {
         Route::Proxies => view! { <ul id="groups"></ul> }.into_any(),
         Route::Overview => view! {
-            <div class="chart-legend"><span>{lang.text("↑ Upload", "↑ 上传")}</span>
-                <span>{lang.text("↓ Download", "↓ 下载")}</span></div>
+            <div class="chart-legend"><span>{lang.text("Upload", "上传")}</span>
+                <span>{lang.text("Download", "下载")}</span></div>
             <canvas aria-label=lang.text("Upload and download over the latest samples", "最近的上传与下载流量")></canvas>
             <output id="traffic-reading"></output>
         }.into_any(),

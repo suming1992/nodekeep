@@ -9,7 +9,7 @@
   width: 100%;
 }
 .ui-select::after {
-  content: '⌄';
+  content: '';
   position: absolute;
   right: 0.45em;
   top: 45%;

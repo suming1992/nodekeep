@@ -475,7 +475,8 @@ impl LogPage {
             notice.set_text_content(Some(lang.text("Copied successfully","复制成功")));
             let Ok(close) = doc.create_element("button") else { return; };
             close.set_id("log-dismiss");
-            close.set_text_content(Some("×"));
+            // beta.14 helper/notification.ts uses a 14 px, 1.75 stroke close glyph.
+            close.set_inner_html(r#"<svg width="14" height="14" style="pointer-events:none;vertical-align:middle" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>"#);
             let _ = close.set_attribute("aria-label",lang.text("Close","关闭"));
             let _ = notice.append_child(&close);
             let clear = Closure::once_into_js(move || {

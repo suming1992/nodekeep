@@ -1,4 +1,4 @@
-use crate::{connection_fields::*, settings::Language, wire::{ConnectionRow as Row, Group}};
+use crate::{icons, connection_fields::*, settings::Language, wire::{ConnectionRow as Row, Group}};
 use serde_json::Value;
 use wasm_bindgen::{JsValue, JsCast};
 use wasm_bindgen_futures::JsFuture;
@@ -18,11 +18,11 @@ pub fn content(r: &Row, closed: bool, display: &Display, groups: &[Group]) -> St
         map.insert("uploadSpeed".into(), r.speed(false, closed).into());
         if let Some(info) = map.get_mut("processInfo") {info["$typeName"] = "daemon.ProcessInfo".into()}
     }
-    let mut h = format!(r#"<dialog aria-label="{}"><header><button data-op="overview">{}</button><button data-op="raw">{}</button><button data-op="dismiss" aria-label="{}">×</button></header><div id="cn-overview">"#,
-    t("Connection details", "连接详情"), t("Overview", "概览"), t("Raw data", "原始数据"), t("Close", "关闭"));
+    let mut h = format!(r#"<dialog aria-label="{}"><header><button data-op="overview">{}</button><button data-op="raw">{}</button><button data-op="dismiss" aria-label="{}">{}</button></header><div id="cn-overview">"#,
+    t("Connection details", "连接详情"), t("Overview", "概览"), t("Raw data", "原始数据"), t("Close", "关闭"), icons::X_MARK);
     let source = address(&r.source).0;
     if !source.is_empty() {
-        h += &format!(r#"<button data-op="labels" data-key="{}">{}</button>"#, escape(source), t("Source IP labels", "来源 IP 标签"));
+        h += &format!(r#"<button data-op="labels" data-key="{}">{} {}</button>"#, escape(source), icons::PENCIL_SQUARE, t("Source IP labels", "来源 IP 标签"));
     }
     for (label, keys) in [
     (t("Basic", "基本信息"), "id type time rule process user"),
@@ -48,7 +48,7 @@ pub fn content(r: &Row, closed: bool, display: &Display, groups: &[Group]) -> St
                         node += &format!(r#" <small class="{speed}">{delay} ms</small>"#);
                     }
                     node
-                }).collect::<Vec<_>>().join(" → ");
+                }).collect::<Vec<_>>().join(&format!(r#" <span class="cn-separator">→{}</span> "#, icons::CHEVRON_RIGHT));
                 html = format!(r#"<div class="cn-chain">{html}</div>"#);
             }
             rows += &format!("<dt>{name}</dt><dd>{html}</dd>");
@@ -86,7 +86,7 @@ pub fn lookup(el: Element, storage: Option<&Storage>, ip: &str, lang: Language) 
     // re-query the document and write into a newer selection.
     wasm_bindgen_futures::spawn_local(async move {
         if let Ok(text) = fetch(&url, &api, ip).await && el.is_connected() {
-            el.set_text_content(Some(&format!("{} · {text}", lang.text("Geo information", "地理信息"))));
+            el.set_inner_html(&format!("{} · {text}", lang.text("Geo information", "地理信息")));
             let _ = el.remove_attribute("hidden");
         }
     });
@@ -109,13 +109,14 @@ async fn fetch(url: &str, api: &str, ip: IpAddr) -> Result<String, JsValue> {
     };
     let city = text("/city");
     let region = text("/region");
-    let mut parts = vec![ip.to_string()];
-    if !asn.is_empty() {parts.push(format!("AS{asn}"))}
+    let mut parts = vec![format!("{} {ip}", icons::ARROW_RIGHT_CIRCLE)];
+    if !asn.is_empty() {parts.push(format!("AS{}", escape(&asn)))}
     if !country.is_empty() {
-        if !city.is_empty() && city != country {parts.push(city)} else if !region.is_empty() && region != country {parts.push(region)}
-        parts.push(country);
+        parts.push(icons::MAP_PIN.to_string());
+        if !city.is_empty() && city != country {parts.push(escape(&city))} else if !region.is_empty() && region != country {parts.push(escape(&region))}
+        parts.push(escape(&country));
     }
-    if !org.is_empty() {parts.push(org)}
+    if !org.is_empty() {parts.push(format!("{} {}", icons::SERVER, escape(&org)))}
     Ok(parts.join(" · "))
 }
 

@@ -33,13 +33,14 @@ impl Page {
         let page = Rc::new(Self {root, session, lang, storage, state: RefCell::new(State {cfg, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button data-op="all"></button></div>
- <div id="cn-order"></div><button data-op="sources"></button><input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}"><datalist id="cn-history"></datalist>
+ <div id="cn-order"></div><button data-op="sources"></button><div id="cn-search-box">{}<input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}">{}</div><datalist id="cn-history"></datalist>
  <div class="cn-actions">{}{}{}{}</div></div>
  <div id="cn-settings" hidden></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
-        t("Search | Regex", "搜索 | Regex"),
+        button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
+        t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
         button("settings", t("Settings", "设置"), icons::WRENCH_SCREWDRIVER), button("quick", t("Quick filter", "快速过滤"), icons::LINK), button("pause", t("Pause", "暂停"), icons::PAUSE), button("batch", t("Close connections", "断开连接"), icons::X_MARK)));
-        for name in ["click", "input", "change", "contextmenu", "keydown"]{
+        for name in ["pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
             let weak = Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root, name, move|e|{if let Some(p) = weak.upgrade() {let _ = p.event(e);}})?);
         }
@@ -136,6 +137,11 @@ impl Page {
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
         let mut s = self.state.borrow_mut();
+        if e.type_() == "pointerdown" {
+            // Keep focus in the input so clearing cannot commit a history entry.
+            if target.closest("[data-op=clear]")?.is_some() {e.prevent_default()}
+            return Ok(())
+        }
         if e.type_() == "contextmenu" {
             if let Some(cell) = target.closest("td[data-col]")?{e.prevent_default();
                 crate::connection_detail::copy(cell.get_attribute("title").unwrap_or_default());}
@@ -178,6 +184,19 @@ impl Page {
             let Some(node) = target.closest("[data-op]")? else {return Ok(())};
             let op = node.get_attribute("data-op").unwrap_or_default();
             match op.as_str() {
+                "clear" => {
+                    let input = self.find("#cn-search")?.unchecked_into::<HtmlInputElement>();
+                    input.set_value("");
+                    s.search.clear();
+                    input.remove_attribute("list")?;
+                    input.set_attribute("list", "cn-history")?;
+                },
+                "scope" => {
+                    s.cfg.hidden = !s.cfg.hidden;
+                    if let Some(el) = self.root.query_selector("[data-field=hidden]")? {
+                        el.unchecked_ref::<HtmlInputElement>().set_checked(s.cfg.hidden);
+                    }
+                },
                 "toggle-groups" => {
                     if s.card_open.is_empty() {s.card_open = s.items.iter().filter_map(|v|if let Item::Group(key, _, _) = v {Some(key.clone())} else {None}).collect()} else {s.card_open.clear()}
                 },
@@ -203,6 +222,16 @@ impl Page {
         drop(s);
         self.find("#cn-scroll")?.set_scroll_top(0);
         self.refresh()
+    }
+
+    fn icon_button(&self, op: &str, label: &str, svg: &str) -> Result<Element> {
+        let el = self.find(&format!("[data-op={op}]"))?;
+        if el.get_attribute("aria-label").as_deref() != Some(label) {
+            el.set_attribute("aria-label", label)?;
+            el.set_attribute("title", label)?;
+            el.set_inner_html(svg);
+        }
+        Ok(el)
     }
 
     pub fn refresh(&self) -> Result {
@@ -251,23 +280,44 @@ impl Page {
         let count = |n: usize, total: usize|if n == total {n.to_string()} else {format!("{n} / {total}")};
         for (key, label, n, active) in [("active", t("Active", "活跃"), count(counts[0], data.active.len()), !s.all), ("all", if cfg.closed_only {t("Closed", "已关闭")} else {t("All", "全部")}, if cfg.closed_only {count(counts[1], data.closed.len())} else {count(counts[0]+counts[1], data.active.len()+data.closed.len())}, s.all)]{
             let el = self.find(&format!("[data-op={key}]"))?;
-            let text = if active {format!("{label} {n}{}", if key == "all" {" ⌄"} else {""})} else {label.into()};
-            el.set_text_content(Some(&text));
+            let text = if active {format!("{label} {n}{}", if key == "all" {icons::CHEVRON_DOWN} else {""})} else {label.into()};
+            el.set_inner_html(&text);
             el.set_attribute("aria-pressed", if active {"true"} else {"false"})?;
         }
         self.root.set_attribute("data-layout", if card {"card"} else {"table"})?;
         let source = self.find("[data-op=sources]")?;
-        source.set_text_content(Some(&format!("{}  ▾", s.sources.as_ref().map(|set|set.iter().map(|ip|cfg.label(ip, backend)).collect::<Vec<_>>().join(", ")).unwrap_or_else( || t("All", "全部").into()))));
+        source.set_text_content(Some(&s.sources.as_ref().map(|set|set.iter().map(|ip|cfg.label(ip, backend)).collect::<Vec<_>>().join(", ")).unwrap_or_else( || t("All", "全部").into())));
         let order = self.find("#cn-order")?;
         if card {
             let choices = ["host", "rule", "chains", "source", "type", "user", "time", "dl", "ul", "download", "upload"].iter().map(|k|option(k, title(k, self.lang), *k == cfg.sort)).collect::<String>();
             let choice = format!("{}{}{}", cfg.sort, cfg.desc, cfg.card_group);
             if order.get_attribute("data-order") != Some(choice.clone()) {
                 order.set_attribute("data-order", &choice)?;
-                order.set_inner_html(&format!(r#"<select data-field="sort">{choices}</select><button data-op="direction">{}</button>{}"#, if cfg.desc {"≡↓"} else {"≡↑"}, if groupable(&cfg.card_group) {button("toggle-groups", t("Toggle groups", "展开或折叠分组"), "⌄")} else {String::new()}));
+                order.set_inner_html(&format!(r#"<select data-field="sort" aria-label="{}">{choices}</select><button data-op="direction"></button>{}"#,
+                    t("Sort by", "排序方式"), if groupable(&cfg.card_group) {r#"<button data-op="toggle-groups"></button>"#} else {""}));
+            }
+            let direction = match (cfg.sort.as_str(), cfg.desc) {
+                ("time", true) => t("Newest first", "最新在前"),
+                ("time", false) => t("Oldest first", "最早在前"),
+                (k, true) if numeric(k) => t("Largest first", "从大到小"),
+                (k, false) if numeric(k) => t("Smallest first", "从小到大"),
+                (_, true) => "Z → A",
+                (_, false) => "A → Z",
+            };
+            self.icon_button("direction", direction, if cfg.desc {icons::BARS_ARROW_DOWN} else {icons::BARS_ARROW_UP})?;
+            if groupable(&cfg.card_group) {
+                let open = !s.card_open.is_empty();
+                let toggle = self.icon_button("toggle-groups",
+                    if open {t("Collapse all groups", "折叠全部分组")} else {t("Expand all groups", "展开全部分组")},
+                    if open {icons::CHEVRON_UP} else {icons::CHEVRON_DOWN})?;
+                if rows.is_empty() {toggle.set_attribute("disabled", "")?} else {toggle.remove_attribute("disabled")?}
             }
         }
-        self.find("[data-op=quick]")?.set_attribute("aria-pressed", if cfg.quick {"true"} else {"false"})?;
+        let scope = self.icon_button("scope", if cfg.hidden {t("Search hidden columns too", "搜索包含隐藏的列")} else {t("Search displayed columns", "仅搜索展示的列")}, icons::FUNNEL)?;
+        scope.set_attribute("aria-pressed", if cfg.hidden {"true"} else {"false"})?;
+        let quick = self.icon_button("quick", if cfg.quick {t("Show connection", "显示连接")} else {t("Hide connection", "隐藏连接")},
+            if cfg.quick {icons::LINK_SLASH} else {icons::LINK})?;
+        quick.set_attribute("aria-pressed", if cfg.quick {"true"} else {"false"})?;
         let pause = self.find("[data-op=pause]")?;
         pause.set_inner_html(if c.paused() {icons::PLAY} else {icons::PAUSE});
         let label = if c.paused() {t("Resume", "恢复")} else {t("Pause", "暂停")};
@@ -300,11 +350,13 @@ impl Page {
             if !KEYS.contains(&k) {continue}
             if k == "geo" {h += &format!(r#"<fieldset disabled><label><input disabled type="checkbox">{} · {}</label><label><input disabled type="checkbox">{}</label></fieldset>"#, title(k, self.lang), t("Unavailable", "暂不可用"), t("Group", "分组"));
                 continue}
+            let up = t("Move up", "上移");
+            let down = t("Move down", "下移");
             let pin = c.pinned.get(k).map(String::as_str).unwrap_or("");
             h += &format!(r#"<div class="cn-column"><label><input type="checkbox" data-field="show:{k}"{}>{}</label>
- <button data-op="up" data-key="{k}">↑</button><button data-op="down" data-key="{k}">↓</button>
+ <button data-op="up" data-key="{k}" title="{up}" aria-label="{up}">{}</button><button data-op="down" data-key="{k}" title="{down}" aria-label="{down}">{}</button>
  <input type="number" min="40" max="1400" data-field="width:{k}" value="{}">
- <select data-field="pin:{k}">{}{}{}</select>"#, checked(c.columns.iter().any(|v|v == k)), title(k, self.lang), width(c, k), option("", "–", pin == ""), option("left", t("Left", "左"), pin == "left"), option("right", t("Right", "右"), pin == "right"));
+ <select data-field="pin:{k}">{}{}{}</select>"#, checked(c.columns.iter().any(|v|v == k)), title(k, self.lang), icons::ARROW_UP, icons::ARROW_DOWN, width(c, k), option("", "–", pin == ""), option("left", t("Left", "左"), pin == "left"), option("right", t("Right", "右"), pin == "right"));
             if groupable(k) {h += &format!(r#"<label><input type="checkbox" data-field="group:{k}"{}>{}</label>"#, checked(c.groups.iter().any(|v|v == k)), t("Group", "分组"))}
             h += "</div>";
         }
@@ -515,16 +567,16 @@ impl Page {
             header = String::from(if s.cfg.manual {r#"<table class="manual">"#} else {"<table>"});
             header += "<thead><tr>";
             for k in &s.columns {
-                let arrow = s.cfg.sorts.iter().find(|v|&v.id == k).map_or("", |v|if v.desc {"<i>↓</i>"} else {"<i>↑</i>"});
+                let arrow = s.cfg.sorts.iter().find(|v|&v.id == k).map_or("", |v|if v.desc {icons::ARROW_DOWN_CIRCLE} else {icons::ARROW_UP_CIRCLE});
                 let mut tools = String::new();
                 if groupable(k) {
                     let label = self.lang.text("Group", "分组");
-                    let glyph = if s.cfg.groups.contains(k) {"⊖"} else {"⊕"};
+                    let glyph = if s.cfg.groups.contains(k) {icons::MAGNIFYING_GLASS_MINUS} else {icons::MAGNIFYING_GLASS_PLUS};
                     tools += &format!(r#"<button data-op="group-column" data-key="{k}" title="{label}" aria-label="{label}">{glyph}</button>"#);
                 }
                 if matches!(k.as_str(), "host"|"sniff") {
                     let label = self.lang.text("Pin", "固定");
-                    let glyph = if s.cfg.pinned.get(k).is_some_and(|v|v == "left") {"×"} else {"⌖"};
+                    let glyph = if s.cfg.pinned.get(k).is_some_and(|v|v == "left") {icons::X_MARK} else {icons::MAP_PIN};
                     tools += &format!(r#"<button data-op="pin-column" data-key="{k}" title="{label}" aria-label="{label}">{glyph}</button>"#);
                 }
                 let handle = if s.cfg.manual {format!(r#"<span data-op="resize" data-resize="{k}"></span>"#)} else {String::new()};
@@ -546,7 +598,8 @@ impl Page {
             let (id, op, key, dim, html) = match &s.items[i]{
                 Item::Group(key, name, count) => {
                     let open = if s.card {s.card_open.contains(key)} else {s.cfg.expanded.contains(key)};
-                    let text = format!("{} · {count} {}", escape(name), if open {"⌄"} else {"›"});
+                    let text = if s.card {format!("{} · {count} {}", escape(name), icons::CHEVRON_RIGHT)}
+                        else {format!("{} {} · {count}", if open {icons::MAGNIFYING_GLASS_MINUS} else {icons::MAGNIFYING_GLASS_PLUS}, escape(name))};
                     let html = if s.card {format!("<small>{}</small><div>{text}</div>", title(&s.cfg.card_group, self.lang))} else {format!("<td colspan={}>{text}</td>", s.columns.len())};
                     (format!("g{key}"), "group", key, false, html)
                 },
@@ -559,7 +612,8 @@ impl Page {
                             for k in line {
                                 if k == "geo" || !KEYS.contains(&k.as_str()) || (*closed && k == "close") {continue}
                                 let val = display.value(r, *closed, k);
-                                let arrow = match k.as_str() {"dl"|"download" => "↓", "ul"|"upload" => "↑", _ => ""};
+                                let arrow = match k.as_str() {"dl" => icons::ARROW_DOWN, "ul" => icons::ARROW_UP,
+                                    "download" => icons::ARROW_DOWN_TRAY, "upload" => icons::ARROW_UP_TRAY, _ => ""};
                                 html += &format!(r#"<div data-col="{k}" title="{}" class="{}"><i>{arrow}</i>{}</div>"#, escape(&val), if val == "0 B/s" {"is-zero"} else {""}, field(k, &val, *closed, &marks, self.lang)?);
                             }
                             html += "</div>";
@@ -661,7 +715,7 @@ fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Languag
             }}
     }
     let mut h = format!(r#"<span class="num {class}">"#);
-    if spans.is_empty() {
+    if spans.is_empty() && k != "chains" {
         if let Some(i) = split {h += &escape(&v[..i]);
             h += "<span class=\"unit\">";
             h += &escape(&v[i..]);
@@ -679,7 +733,12 @@ fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Languag
             if Some(i) == split {h += "<span class=\"unit\">"}
             if hit && !marked {h += "<mark>";
                 marked = true}
-            h += &escape(&ch.to_string());
+            // Retain the original separator in copied text and in UTF-16 offsets.
+            if k == "chains" && ch == '→' && v[..i].ends_with(' ') && v[i..].starts_with("→ ") {
+                h += r#"<span class="cn-separator">→"#;
+                h += icons::ARROW_RIGHT_CIRCLE;
+                h += "</span>";
+            } else {h += &escape(&ch.to_string())}
             pos += ch.len_utf16();
         }
         if marked {h += "</mark>"} if split.is_some() {h += "</span>"}
