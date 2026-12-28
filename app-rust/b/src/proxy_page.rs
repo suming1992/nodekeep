@@ -293,7 +293,14 @@ impl Page {
                 "toggle"=>{let mut cfg=self.cfg.borrow_mut();let list=self.shown.borrow();
                     self.scroll.borrow_mut().clear();let expand=!list.iter().any(|n|cfg.expanded.get(n)==Some(&true));
                     cfg.expanded=list.iter().map(|n|(n.clone(),expand)).collect();store("cache/collapse-group-map",&cfg.expanded);}
-                "all"=>self.test(Test::All),
+                "all"=>{
+                    // measure registers progress in the next microtask.
+                    if !button.has_attribute("disabled"){
+                        button.set_attribute("disabled","")?;
+                        self.test(Test::All);
+                    }
+                    return Ok(())
+                }
                 "test"=>self.test(Test::Group(group)),
                 "single"=>if let Some(n)=node{self.test(Test::Node(group,n))},
                 "choose"=>if let Some(n)=node{self.select(group,n)},
