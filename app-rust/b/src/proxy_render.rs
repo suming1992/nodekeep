@@ -172,6 +172,8 @@ impl Page {
             while let Some(info)=messages.query_selector(".info")?{info.remove();}
         }
         self.seen.set(Some(rev));
+        // An empty filter represents an open editor only while its group exists.
+        self.cfg.borrow_mut().filters.retain(|name,text|!text.is_empty()||map.group(name).is_some());
         let c=self.cfg.borrow();let q=self.query.borrow();let l=self.lang;
         let r=Render{cfg:&c,p,lang:l,speed:speeds(&s),query:&q};
         for (key,job) in &p.progress {
