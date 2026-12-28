@@ -39,3 +39,5 @@ mod connection_fields;
 mod connection_page;
 #[cfg(target_arch = "wasm32")]
 mod connection_detail;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod proxies;

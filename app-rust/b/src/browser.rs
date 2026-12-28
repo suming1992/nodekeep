@@ -276,7 +276,7 @@ impl App {
             Route::Proxies => {
                 let list = element(&self.document, "groups")?;
                 list.set_text_content(None);
-                for group in &data.groups {
+                for group in &data.proxies.visible.groups {
                     let row = self.document.create_element("li")?;
                     row.set_text_content(Some(&format!("{} · {}", group.tag, group.selected)));
                     list.append_child(&row)?;

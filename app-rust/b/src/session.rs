@@ -16,10 +16,10 @@ use crate::traffic::Traffic;
 pub struct Data {
     pub connections: crate::connections::Connections,
     pub logs: Logs,
-    pub groups: Vec<wire::Group>,
+    pub proxies: crate::proxies::State,
     pub samples: VecDeque<Traffic>,
     pub traffic_available: bool,
-    pub revisions: [u64; 4],
+    pub revisions: [u64; 5],
 }
 
 fn decode<T: Message + Default>(bytes: &[u8]) -> Result<T, JsValue> {
@@ -37,7 +37,8 @@ impl Data {
                 let batch: wire::ConnectionEvents = decode(bytes)?;
                 self.connections.apply(batch, reconnect);
             }
-            Stream::Groups => self.groups = decode::<wire::Groups>(bytes)?.groups,
+            Stream::Groups => self.proxies.groups(decode::<wire::Groups>(bytes)?.groups, crate::browser::monotonic_ms()),
+            Stream::Outbounds => self.proxies.outbounds(decode::<wire::Outbounds>(bytes)?.items, crate::browser::monotonic_ms()),
             Stream::Status => {
                 let status: wire::Status = decode(bytes)?;
                 self.traffic_available = status.traffic_available;
@@ -54,13 +55,13 @@ impl Data {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Stream { Groups, Status, Connections, Logs }
+enum Stream { Groups, Status, Connections, Logs, Outbounds }
 
 impl Stream {
     const ALL: [Self; 4] = [Self::Groups, Self::Status, Self::Connections, Self::Logs];
     fn method(self) -> &'static str {
         match self {
-            Self::Groups => "SubscribeGroups", Self::Status => "SubscribeStatus",
+            Self::Outbounds => "SubscribeOutbounds", Self::Groups => "SubscribeGroups", Self::Status => "SubscribeStatus",
             Self::Connections => "SubscribeConnections", Self::Logs => "SubscribeLog",
         }
     }
@@ -86,6 +87,8 @@ pub struct Session {
     closing: Vec<WebSocket>,
     probe: Option<AbortController>,
     pub(crate) generation: u64,
+    outbound_retry: f64,
+    outbound_delay: f64,
     retry_at: f64,
     startup: Startup,
     delay: f64,
@@ -99,7 +102,7 @@ impl Default for Session {
         Self {
             phase: Phase::Idle, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
-            foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
+            outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
     }
 }
@@ -143,6 +146,10 @@ impl Session {
     }
 
     fn close_streams(&mut self) {
+        self.outbound_retry = 0.;
+        self.outbound_delay = 1000.;
+        self.data.proxies = Default::default();
+        self.data.revisions[0] += 1;
         self.data.connections.disconnected();
         self.data.revisions[Stream::Connections as usize] += 1;
         for active in self.streams.drain(..) {
@@ -218,6 +225,23 @@ impl Session {
         if !state.wanted || !state.closing.is_empty() { return; }
 
         if !state.streams.is_empty() {
+            if state.data.proxies.publish(now) { state.data.revisions[0] += 1; }
+            // Outbounds are optional. Never tear down the other streams on a missing service.
+            if let Some(i) = state.streams.iter().position(|a| a.stream == Stream::Outbounds) {
+                let a = &state.streams[i];
+                if a.seen { state.outbound_delay = 1000.; }
+                let a = &state.streams[i];
+                if a.bad || a.transport.terminal.is_some() || a.transport.socket.ready_state() >= WebSocket::CLOSING {
+                    let _ = state.streams.remove(i).transport.socket.close();
+                    state.outbound_retry = now + state.outbound_delay;
+                    state.outbound_delay = (state.outbound_delay * 2.).min(15000.);
+                }
+            } else if now >= state.outbound_retry {
+                match open_stream(handle, state.profile.as_ref().unwrap(), Stream::Outbounds, state.generation) {
+                    Ok(a) => state.streams.push(a),
+                    Err(_) => state.outbound_retry = now + state.outbound_delay,
+                }
+            }
             if let Some(index) = state.streams.iter().position(|s| s.stream == Stream::Logs) {
                 let log = &state.streams[index];
                 if log.bad || log.transport.terminal.is_some() || log.transport.socket.ready_state() >= WebSocket::CLOSING {
@@ -244,7 +268,7 @@ impl Session {
             } else if failed {
                 state.retry(now);
             } else if state.streams.iter().all(|stream| {
-                stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
+                stream.stream == Stream::Outbounds || stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
             }) {
                 state.phase = Phase::Online;
                 state.delay = 500.0;

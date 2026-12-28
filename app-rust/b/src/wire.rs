@@ -38,26 +38,34 @@ pub fn status(data: &[u8]) -> Option<u16> {
     })
 }
 
-#[derive(Message)]
+#[derive(Clone, Message)]
 pub struct Groups {
     #[prost(message, repeated, tag = "1")]
     pub groups: Vec<Group>,
 }
 
-#[derive(Message)]
+#[derive(Clone, Message)]
 pub struct Group {
     #[prost(string, tag = "1")]
     pub tag: String,
+    #[prost(string, tag = "2")]
+    pub kind: String,
+    #[prost(bool, tag = "3")]
+    pub selectable: bool,
     #[prost(string, tag = "4")]
     pub selected: String,
     #[prost(message, repeated, tag = "6")]
     pub items: Vec<GroupItem>,
 }
 
-#[derive(Message)]
+#[derive(Clone, Message)]
 pub struct GroupItem {
     #[prost(string, tag = "1")]
     pub tag: String,
+    #[prost(string, tag = "2")]
+    pub kind: String,
+    #[prost(int64, tag = "3")]
+    pub time: i64,
     #[prost(int32, tag = "4")]
     pub delay: i32,
 }
@@ -166,4 +174,10 @@ pub struct ProcessInfo {
 pub struct CloseConnectionRequest {
     #[prost(string, tag = "1")]
     pub id: String,
+}
+
+#[derive(Message)]
+pub struct Outbounds {
+    #[prost(message, repeated, tag = "1")]
+    pub items: Vec<GroupItem>,
 }
