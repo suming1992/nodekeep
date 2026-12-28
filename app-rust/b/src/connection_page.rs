@@ -6,6 +6,7 @@ type Result<T=()> = std::result::Result<T,JsValue>;
 const KEY:&str="nodekeep-rust-b/connections-v1";
 #[derive(Default)]
 struct State {
+ items:Vec<Item>,offsets:Vec<i32>,targets:Vec<String>,columns:Vec<String>,
  cfg:Options, all:bool, search:String, sources:Option<BTreeSet<String>>,
  revision:Option<(u64,u64,bool)>,card:bool, rows:Vec<(Rc<Row>,bool)>,backend:String,
 }
@@ -134,10 +135,174 @@ impl Page{
  let label=if c.paused(){t("Resume","恢复")}else{t("Pause","暂停")};pause.set_attribute("title",label)?;pause.set_attribute("aria-label",label)?;
  s.rows=rows;self.render(&mut s)
  }
- fn layout_settings(&self,_:&State)->String{String::new()}
- fn change_layout(&self,_:&mut State,_:&str,_:&str,_:bool){}
- fn action(self:&Rc<Self>,_:&str,_:Element,_:Event)->Result{Ok(())}
- fn render(&self,s:&mut State)->Result{
- self.find("#cn-list")?.set_text_content(Some(&s.rows.iter().take(100).map(|(r,_)|r.domain.as_str()).collect::<Vec<_>>().join(" ")));Ok(())
+ fn layout_settings(&self,s:&State)->String{
+ let t=|a,b|self.lang.text(a,b);
+ let c=&s.cfg;
+ let mut h=String::new();
+ for (key,v,label) in [("manual",c.manual,t("Manual width","手动列宽")),("small",c.small,t("Compact","小号"))]{
+ h+=&format!(r#"<label><input type="checkbox" data-field="{key}"{}>{label}</label>"#,checked(v));
  }
+ h+=&format!("<details><summary>{}</summary>",t("Columns · width · pin · group","列顺序 · 宽度 · 固定 · 分组"));
+ for k in c.columns.iter().map(String::as_str).chain(KEYS.into_iter().filter(|k|!c.columns.iter().any(|x|x==k))){
+ if !KEYS.contains(&k){continue}
+ let pin=c.pinned.get(k).map(String::as_str).unwrap_or("");
+ h+=&format!(r#"<div class="cn-column"><label><input type="checkbox" data-field="show:{k}"{}>{}</label>
+ <button data-op="up" data-key="{k}">↑</button><button data-op="down" data-key="{k}">↓</button>
+ <input type="number" min="40" max="1400" data-field="width:{k}" value="{}">
+ <select data-field="pin:{k}">{}{}{}</select>"#,checked(c.columns.iter().any(|v|v==k)),title(k,self.lang),width(c,k),option("","–",pin==""),option("left",t("Left","左"),pin=="left"),option("right",t("Right","右"),pin=="right"));
+ if groupable(k){h+=&format!(r#"<label><input type="checkbox" data-field="group:{k}"{}>{}</label>"#,checked(c.groups.iter().any(|v|v==k)),t("Group","分组"))}
+ h+="</div>";
+ }
+ h+="</details>";h
+ }
+ fn change_layout(&self,s:&mut State,key:&str,value:&str,on:bool){
+ let c=&mut s.cfg;let (field,k)=key.split_once(':').unwrap_or((key,""));
+ match field{
+ "small"=>c.small=on,"manual"=>c.manual=on,
+ "show"=>{if on&&!c.columns.iter().any(|x|x==k){c.columns.push(k.into())}else if !on&&c.columns.len()>1{c.columns.retain(|x|x!=k)}},
+ "width"=>if let Ok(n)=value.parse::<i32>(){c.widths.insert(k.into(),n.clamp(40,1400));c.manual=true},
+ "pin"=>{c.pinned.insert(k.into(),value.into());c.manual=true},
+ "group"=>{c.groups.retain(|x|x!=k);if on&&groupable(k){c.groups.push(k.into())}c.collapsed.clear()},
+ _=>{}
+ }
+ }
+ fn action(self:&Rc<Self>,op:&str,node:Element,e:Event)->Result{
+ let mut s=self.state.borrow_mut();
+ let key=node.get_attribute("data-key").unwrap_or_default();
+ match op{
+ "sort" if key!="close"=>crate::sorting::toggle(&mut s.cfg.sorts,&key,e.unchecked_ref::<web_sys::MouseEvent>().shift_key(),numeric(&key)),
+ "up"|"down"=>if let Some(i)=s.cfg.columns.iter().position(|v|v==&key){
+ let j=if op=="up"{i.saturating_sub(1)}else{(i+1).min(s.cfg.columns.len()-1)};s.cfg.columns.swap(i,j);
+ self.find("#cn-settings")?.set_attribute("hidden","")?;
+ },
+ "group"=>{if !s.cfg.collapsed.remove(&key){s.cfg.collapsed.insert(key);}},
+ _=>return Ok(())
+ }
+ s.revision=None;self.save(&s);drop(s);self.refresh()?;
+ if matches!(op,"up"|"down"){self.panel("settings")?}Ok(())
+ }
+ fn render(&self,s:&mut State)->Result{
+ let c=&s.cfg;
+ let d=Display{cfg:c,card:s.card,backend:&s.backend,lang:self.lang};
+ let sort=if s.card{&c.sort}else{"host"};
+ let locales=js_sys::Array::new();let opts=js_sys::Object::new();
+ let cmp=|x:&str,y:&str|js_sys::JsString::from(x).locale_compare(y,&locales,&opts).cmp(&0);
+ let compare=|a:&(Rc<Row>,bool),b:&(Rc<Row>,bool),k:&str|{
+ let num=|x:&(Rc<Row>,bool)|match k{"dl"|"ul"=>x.0.speed(k=="dl",x.1),"download"=>x.0.downlink_total,"upload"=>x.0.uplink_total,_=>start(&x.0)};
+ if numeric(k)||k=="time"{num(a).cmp(&num(b))}else{cmp(&d.value(&a.0,a.1,k),&d.value(&b.0,b.1,k))}
+ };
+ s.rows.sort_by(|a,b|{
+ let ord=compare(a,b,sort).then_with(||cmp(&a.0.id,&b.0.id));
+ if s.card&&c.desc{ord.reverse()}else{ord}
+ });
+ // Batch requests follow the base order, independent of header sorting and folds.
+ s.targets=s.rows.iter().filter(|(_,closed)|!*closed).map(|(r,_)|r.id.clone()).collect();
+ if !s.card&&!c.sorts.is_empty(){s.rows.sort_by(|a,b|{
+ for key in &c.sorts{
+ if !KEYS[1..].contains(&key.id.as_str()){continue}
+ let o=compare(a,b,&key.id);if !o.is_eq(){return if key.desc{o.reverse()}else{o}}
+ }std::cmp::Ordering::Equal
+ });}
+ s.columns=c.columns.iter().filter(|v|KEYS.contains(&v.as_str())).cloned().collect();
+ if s.columns.is_empty(){s.columns.push("host".into())}
+ s.columns.sort_by_key(|k|match c.pinned.get(k).map(String::as_str){Some("left")=>0,Some("right")=>2,_=>1});
+ let groups=if s.card{if groupable(&c.card_group){vec![c.card_group.clone()]}else{vec![]}}else{c.groups.iter().filter(|k|groupable(k)).take(KEYS.len()).cloned().collect()};
+ s.items.clear();
+ group(&mut s.items,&s.rows,&d,(0..s.rows.len()).collect(),&groups,"");
+ let mut y=0;s.offsets.clear();
+ for item in &s.items{s.offsets.push(y);y+=if matches!(item,Item::Group(..)){52}else if s.card{16+24*c.lines.len() as i32-4}else if c.small{36}else{40};}
+ s.offsets.push(y);
+ self.paint(s)
+ }
+ fn paint(&self,s:&State)->Result{
+ let d=Display{cfg:&s.cfg,card:s.card,backend:&s.backend,lang:self.lang};
+ let marks=words(&s.search,"ig");let mut h=String::new();
+ let list=self.find("#cn-list")?;
+ if s.items.is_empty(){list.set_inner_html(&format!(r#"<div class="cn-empty">{}{}</div>"#,icons::CIRCLE_STACK,self.lang.text("No data","暂无数据")));return Ok(())}
+ h+=if s.cfg.manual{r#"<table class="manual">"#}else{"<table>"};
+ h+="<thead><tr>";
+ for k in &s.columns{
+ let arrow=s.cfg.sorts.iter().find(|v|&v.id==k).map_or("",|v|if v.desc{"<i>↓</i>"}else{"<i>↑</i>"});
+ h+=&format!(r#"<th {} data-op="sort" data-key="{k}"><div>{}{arrow}</div></th>"#,attrs(s,k),title(k,self.lang));
+ }
+ h+="</tr></thead><tbody>";
+ for (i,item) in s.items.iter().enumerate(){
+ match item{
+ Item::Group(key,name,count)=>h+=&format!(r#"<tr class="cn-group" data-op="group" data-key="{}" aria-expanded="{}"><td colspan="{}">{} · {count}</td></tr>"#,escape(key),!s.cfg.collapsed.contains(key),s.columns.len(),escape(name)),
+ Item::Row(index)=>{
+ let (r,closed)=&s.rows[*index];
+ let class=if *closed&&s.all&&!s.cfg.closed_only{"dim"}else{""};
+ h+=&format!(r#"<tr class="{class}" data-op="detail" data-id="{}" style="height:{}px">"#,escape(&r.id),s.offsets[i+1]-s.offsets[i]);
+ for k in &s.columns{
+ let val=d.value(r,*closed,k);
+ h+=&format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#,attrs(s,k),escape(&val),field(k,&val,*closed,&marks,self.lang)?);
+ }
+ h+="</tr>";
+ }}
+ }
+ h+="</tbody></table>";list.set_inner_html(&h);Ok(())
+ }
+}
+enum Item{Group(String,String,usize),Row(usize)}
+fn groupable(k:&str)->bool{KEYS[1..].contains(&k)&&!numeric(k)&&k!="time"}
+fn group(out:&mut Vec<Item>,rows:&[(Rc<Row>,bool)],d:&Display,indices:Vec<usize>,groups:&[String],path:&str){
+ let Some((k,rest))=groups.split_first() else{out.extend(indices.into_iter().map(Item::Row));return};
+ let mut buckets=Vec::<(String,Vec<usize>)>::new();let mut lookup=std::collections::BTreeMap::new();
+ for i in indices{
+ let (r,closed)=&rows[i];let v=d.value(r,*closed,k);let v=v.trim();let v=if v.is_empty(){d.lang.text("Unknown","未知")}else{v};
+ let at=*lookup.entry(v.to_string()).or_insert_with(||{buckets.push((v.into(),vec![]));buckets.len()-1});
+ buckets[at].1.push(i);
+ }
+ for (name,children) in buckets{
+ let key=format!("{path}/{k}:{}:{name}",name.len());
+ out.push(Item::Group(key.clone(),format!("{} · {name}",title(k,d.lang)),children.len()));
+ if !d.cfg.collapsed.contains(&key){group(out,rows,d,children,rest,&key)}
+ }
+}
+fn width(c:&Options,k:&str)->i32{
+ c.widths.get(k).copied().unwrap_or_else(||match k{"close"=>50,"host"|"chains"=>320,"rule"|"sniff"|"geo"=>200,"time"|"port"=>100,"ul"|"dl"|"upload"|"download"|"outbound"=>80,_=>150}).clamp(40,1400)
+}
+fn attrs(s:&State,k:&str)->String{
+ let mut style=String::new();
+ if s.cfg.manual{
+ let w=width(&s.cfg,k);style=format!("width:{w}px;min-width:{w}px;max-width:{w}px;");
+ if let Some(side)=s.cfg.pinned.get(k).filter(|v|matches!(v.as_str(),"left"|"right")){
+ let offset:i32=s.columns.iter().filter(|v|s.cfg.pinned.get(*v)==Some(side)).enumerate().filter_map(|(i,v)|{
+ let at=s.columns.iter().filter(|v|s.cfg.pinned.get(*v)==Some(side)).position(|v|v==k)?;
+ ((i<at)==(side=="left")&&v!=k).then(||width(&s.cfg,v))
+ }).sum();
+ style+=&format!("position:sticky;{side}:{offset}px;z-index:1;background:var(--panel);");
+ }}
+ format!(r#"class="{}" style="{style}""#,if numeric(k){"num-col"}else{""})
+}
+fn field(k:&str,v:&str,closed:bool,marks:&[js_sys::RegExp],lang:Language)->Result<String>{
+ if k=="close"{return Ok(if closed{String::new()}else{button("close",title(k,lang),icons::X_MARK)})}
+ let speed=matches!(k,"dl"|"ul");let class=if speed&&v=="0 B/s"{"speed is-zero"}else if speed{"speed"}else{""};
+ let split=if numeric(k){v.rfind(' ').map(|i|i+1)}else{None};
+ let mut spans=vec![];
+ if !marks.is_empty(){
+ let value=js_sys::JsString::from(v);
+ for re in marks{
+ re.set_last_index(0);
+ for found in value.match_all(re){
+ let m=found?;let start=js_sys::Reflect::get(&m,&"index".into())?.as_f64().unwrap_or_default() as usize;
+ let n=js_sys::Reflect::get_u32(&m,0)?.unchecked_into::<js_sys::JsString>().length() as usize;
+ if n>0{spans.push((start,start+n))}
+ }}
+ }
+ let mut h=format!(r#"<span class="num {class}">"#);
+ if spans.is_empty(){
+ if let Some(i)=split{h+=&escape(&v[..i]);h+="<span class=\"unit\">";h+=&escape(&v[i..]);h+="</span>"}else{h+=&escape(v)}
+ }else{
+ let mut marked=false;let mut pos=0;
+ for (i,ch) in v.char_indices(){
+ let hit=spans.iter().any(|&(a,b)|pos>=a&&pos<b);
+ if marked&&(!hit||Some(i)==split){h+="</mark>";marked=false}
+ if Some(i)==split{h+="<span class=\"unit\">"}
+ if hit&&!marked{h+="<mark>";marked=true}
+ h+=&escape(&ch.to_string());pos+=ch.len_utf16();
+ }
+ if marked{h+="</mark>"}if split.is_some(){h+="</span>"}
+ }
+ h+="</span>";Ok(h)
 }
