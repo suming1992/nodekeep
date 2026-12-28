@@ -102,6 +102,12 @@ impl Page{
         let side=self.find("#px-side")?;
         let dialog=self.find("#px-manager")?.unchecked_into::<HtmlDialogElement>();
         let bar=self.find("#px-folders")?;
+        // Capture the caret before closing the old surface. Closing a modal
+        // moves focus to its opener synchronously.
+        let caret=self.root.owner_document().and_then(|d|d.active_element())
+            .filter(|el|el.has_attribute("data-rename"))
+            .filter(|el|el.closest("#px-manager").ok().flatten().is_some()!=small())
+            .map(|el|(input(&el).selection_start().ok().flatten(),input(&el).selection_end().ok().flatten()));
         bar.toggle_attribute_with_force("hidden",!on)?;
         side.toggle_attribute_with_force("hidden",!on||!state.open||small())?;
         let mobile=on&&state.open&&small();
@@ -162,6 +168,11 @@ impl Page{
             let find=|s:&str|host.query_selector(s).map(|v|v.unwrap());
             for (i,r) in f.rules.iter().enumerate(){
                 if r.kind!="auto"{find(&format!("[data-rule='{i}'] input"))?.toggle_attribute_with_force("aria-invalid",!r.pattern.is_empty()&&crate::logs::regex(&r.pattern,"").is_none())?;}
+            }
+            if let Some((start,end))=caret{
+                let name=find("[data-rename]")?;
+                input(&name).focus()?;
+                if let (Some(a),Some(b))=(start,end){input(&name).set_selection_range(a,b)?;}
             }
             if count==0{matched+=t("No matches","没有匹配的代理组");}
             ui::patch(&find(".pf-auto")?,&format!("{} ({count})",t("Automatic matches","自动匹配的代理组")))?;
