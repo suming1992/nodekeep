@@ -14,7 +14,7 @@
 #px-tools>button:hover{background:light-dark(#dfdfe0,#000)!important}
 #px-search{position:relative;flex:1;margin-right:auto;max-width:320px}
 #px-search input{height:32px;min-height:0;width:100%;border-radius:10px;padding:0 28px;font-size:14px}
-#px-search button{position:absolute;top:6px;width:20px;height:20px;left:5px;color:var(--text)!important}
+#px-search button{position:absolute;z-index:2;top:6px;width:20px;height:20px;left:5px;color:var(--text)!important}
 #px-search button:last-child{left:auto;right:5px}#px-search button:last-child svg{width:12px;height:12px}#px-search svg{width:14px;height:14px}
 #px-list{display:flex;padding:12px 4px 12px 12px;gap:12px}
 .px-column{display:flex;flex-direction:column;flex:1;min-width:0;gap:12px}
