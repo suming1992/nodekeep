@@ -167,7 +167,12 @@ impl Page{
             }
             let find=|s:&str|host.query_selector(s).map(|v|v.unwrap());
             for (i,r) in f.rules.iter().enumerate(){
-                if r.kind!="auto"{find(&format!("[data-rule='{i}'] input"))?.toggle_attribute_with_force("aria-invalid",!r.pattern.is_empty()&&crate::logs::regex(&r.pattern,"").is_none())?;}
+                if r.kind!="auto"{
+                    let field=find(&format!("[data-rule='{i}'] input"))?;
+                    if !r.pattern.is_empty()&&crate::logs::regex(&r.pattern,"").is_none(){
+                        field.set_attribute("aria-invalid","true")?;
+                    }else{field.remove_attribute("aria-invalid")?;}
+                }
             }
             if let Some((start,end))=caret{
                 let name=find("[data-rename]")?;
