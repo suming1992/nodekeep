@@ -143,6 +143,8 @@ impl Session {
     }
 
     fn close_streams(&mut self) {
+        self.data.connections.disconnected();
+        self.data.revisions[Stream::Connections as usize] += 1;
         for active in self.streams.drain(..) {
             let socket = active.transport.socket.clone();
             drop(active);
@@ -322,7 +324,8 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                     if active.bad { return; }
                     let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
-                            data.accept(stream, payload, *subscribed && !active.seen)?;
+                            let reset = !active.seen && (stream == Stream::Connections || *subscribed);
+                            data.accept(stream, payload, reset)?;
                             if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
                             Ok(())

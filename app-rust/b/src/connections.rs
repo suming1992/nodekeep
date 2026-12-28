@@ -21,6 +21,15 @@ impl Connections {
         if self.frozen.take().is_none() { self.frozen = Some(self.live.clone()); }
     }
 
+    pub fn disconnected(&mut self) {
+        // The frozen view belongs to the user. Resume into the zeroed live data.
+        for row in self.live.active.values_mut() {
+            let row = Rc::make_mut(row);
+            row.downlink = 0;
+            row.uplink = 0;
+        }
+    }
+
     pub fn apply(&mut self, batch: ConnectionEvents, reconnect: bool) {
         let s = &mut self.live;
         let reset = batch.reset || reconnect;
@@ -88,6 +97,17 @@ mod tests {
         Event { connection: Some(Row { id:id.into(), downlink_total:40, ..Row::default() }), ..Event::default() }
     }
     fn send(c: &mut Connections, events: Vec<Event>) { c.apply(ConnectionEvents { events, reset:false }, false); }
+    #[test]
+    fn disconnect_clears_rates_without_losing_totals() {
+        let mut c = Connections::default();
+        send(&mut c, vec![add("a"), Event { id:"a".into(), kind:1, downlink_delta:10, uplink_delta:9, ..Event::default() }]);
+        c.disconnected();
+        let row = &c.published().active["a"];
+        assert_eq!((row.downlink, row.uplink, row.downlink_total, row.uplink_total), (0, 0, 50, 9));
+        c.apply(ConnectionEvents { events:vec![add("b")], reset:false }, true);
+        assert!(!c.published().active.contains_key("a"));
+    }
+
     #[test]
     fn paused_delta_close_and_resume() {
         let mut c=Connections::default();
