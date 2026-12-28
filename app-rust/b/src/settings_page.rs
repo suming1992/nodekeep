@@ -13,8 +13,8 @@ include!("settings_catalog.rs");
 const ICON:[&str;5]=[icons::SERVER,icons::HOME,icons::SQUARES2_X2,icons::GLOBE_ALT,icons::ARROWS_RIGHT_LEFT];
 const ORDER:&str="settings-menu-order";
 const HIDDEN:&str="hidden-settings-items";
-fn local(l:Language,s:&'static str)->&'static str{
-    s.split_once('|').map_or(s,|(a,b)|l.text(a,b))
+fn local(l:Language,s:&str)->&str{
+    s.split_once('|').map_or(s,|(a,b)|if l==Language::Chinese{b}else{a})
 }
 fn checked(v:bool)->&'static str{if v{"checked"}else{""}}
 fn data(s:&Storage)->Map{

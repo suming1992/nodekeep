@@ -139,7 +139,7 @@ impl App{
             "st-upload"=>element(&self.document,"st-picture")?.unchecked_ref::<HtmlInputElement>().click(),
             "custom-css"=>{
                 let text=migration::read(s,&migration::slot("custom-css")).unwrap_or_default();
-                js_sys::Reflect::set(&element(&self.document,"st-code")?,&"value".into(),&text.into())?;
+                js_sys::Reflect::set(&element(&self.document,"st-code")?.into(),&"value".into(),&text.into())?;
                 return Ok(false)
             }
             "st-css-reset"|"st-css-save"=>{
