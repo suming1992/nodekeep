@@ -12,8 +12,29 @@ pub type Map=BTreeMap<String,String>;
 thread_local!{ static CURRENT:RefCell<Option<Map>>=const{RefCell::new(None)}; }
 
 thread_local! {
+    static SKIPPED:Cell<usize>=const{Cell::new(0)};
     static UNSAFE:Cell<bool>=const{Cell::new(true)};
     static MEMORY_ONLY:Cell<bool>=const{Cell::new(false)};
+}
+pub fn skipped()->usize{SKIPPED.with(Cell::get)}
+fn skip(){SKIPPED.with(|n|n.set(n.get()+1))}
+fn clean_list(k:&str,v:&mut V){
+    let Some(items)=v.as_array_mut()else{return};
+    if k=="connection-card-lines"{
+        for row in items.iter_mut(){clean_list("connection-table-columns",row)}
+        items.retain(|r|{if !r.is_array(){skip()}r.as_array().is_some_and(|a|!a.is_empty())});
+        return
+    }
+    items.retain(|item|{
+        let valid=match k{
+            "source-ip-label-list"=>item["key"].as_str().is_some_and(|v|!v.is_empty())
+                &&item["label"].as_str().is_some_and(|v|!v.is_empty())
+                &&(item["scope"].is_null()||item["scope"].as_array().is_some_and(|a|!a.is_empty()&&a.iter().all(|id|id.as_str().is_some_and(|s|!s.is_empty())))),
+            "connection-table-columns"|"table-grouping"=>field(item).is_some(),
+            _=>true
+        };
+        if !valid{skip()}valid
+    })
 }
 pub fn unsafe_storage()->bool{UNSAFE.with(Cell::get)}
 fn quarantine(m:&mut Map){
@@ -32,7 +53,7 @@ fn isolate(m:&mut Map)->bool{
             _=>object(m,k).is_ok()
         };
         if !valid{
-            m.remove(k);
+            skip();m.remove(k);
             if k==P{m.insert(P.into(),json!({"backends_imported":true,"backends":[]}).to_string());}
             bad=true;
         }
@@ -166,6 +187,10 @@ pub fn decode(k:&str,v:&str)->Option<V>{
 pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
     let mut c=object(m,C)?;let mut l=object(m,L)?;let mut p=object(m,P)?;
     if initial {
+        if c["source_labels"].as_array().is_some_and(Vec::is_empty)&&l["labels"].as_array().is_some_and(|v|!v.is_empty()){
+            c["source_labels"]=l["labels"].clone();
+        }
+        if l["density"]=="small"{c["small"]=json!(true)}
         if c["source_labels"].is_null() {
             if c["labels"].as_object().is_some_and(|o|!o.is_empty()){
                 let mut old:connection_fields::Options=serde_json::from_value(c.clone()).map_err(|_|())?;
@@ -175,7 +200,7 @@ pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
         if c["small"].is_null()&&l["density"].is_string(){c["small"]=json!(l["density"]=="small")}
     }
     for (k,v) in changes{
-        let Some(value)=decode(k,v) else{if initial{continue}else{return Err(())}};
+        let Some(value)=decode(k,v) else{if initial{skip();continue}else{return Err(())}};
         if let Some((_,field))=CN.iter().find(|x|x.0==k){
             if !initial||c[*field].is_null(){c[*field]=value}
         }else if let Some((_,field))=LOG.iter().find(|x|x.0==k){
@@ -208,6 +233,7 @@ fn seed(s:&Storage)->Result<(),()>{
     UNSAFE.with(|v|v.set(false));
     if read(KEY)?.is_some(){
         let m=snapshot(s)?;
+        if let Some(n)=m.get("skipped").and_then(|s|s.parse::<usize>().ok()){SKIPPED.with(|v|v.set(v.get()+n))}
         CURRENT.with(|v|v.replace(Some(m)));
         return Ok(())
     }
@@ -227,6 +253,11 @@ fn seed(s:&Storage)->Result<(),()>{
           "ip-check-secondary-api"=>old("config/geoip-info-api")?.filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")),
           _=>None}}
         if let Some(mut v)=val{
+            if matches!(k,"connection-table-columns"|"connection-card-lines"|"source-ip-label-list"|"table-grouping")
+                &&let Ok(mut items)=serde_json::from_str::<V>(&v){
+                    clean_list(k,&mut items);v=items.to_string()
+                }
+            if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v.parse::<bool>().is_err(){skip()}
             if matches!(k,"automatic-disconnection"|"auto-disconnect-idle-udp"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
             if k=="geoip-info-api"&&v=="ipip.net"{v="ip.sb".into()}
             if matches!(k,"default-theme"|"dark-theme"){v=match v.as_str(){"dark-apple"=>"dark","lofi"|"wireframe"=>"light","black"|"business"=>"dark-neutral",_=>&v}.into()}
@@ -243,24 +274,48 @@ fn seed(s:&Storage)->Result<(),()>{
         }
     }
     let mut p=object(&m,P)?;
-    if p["backends_imported"]!=true&&let Some(raw)=old("setup/api-list")?&&let Ok(list)=serde_json::from_str::<Vec<V>>(&raw){
+    if p["backends"].as_array().is_none_or(Vec::is_empty)&&let Some(raw)=p["endpoint"].as_str(){
+        let b=json!({"id":"b-legacy","endpoint":raw,"password":"","label":null});
+        p["backends"]=json!([b]);p["active_id"]=json!("b-legacy");
+        p.as_object_mut().unwrap().remove("endpoint");
+    }
+    if p["backends_imported"]!=true&&let Some(raw)=old("setup/api-list")?{
+        let list=serde_json::from_str::<Vec<V>>(&raw).unwrap_or_else(|_|{skip();vec![]});
         let active=old("setup/active-uuid")?;
         if p["backends"].is_null(){p["backends"]=json!([])}
         for entry in &list{
-            let Some(b)=settings::import_backend(entry)else{continue};
-            if list.iter().filter(|v|v["uuid"]==b.id).count()!=1||p["backends"].as_array().ok_or(())?.iter().any(|v|v["id"]==b.id){continue}
-            if p.get("active_id").is_none()&&active.as_ref()==Some(&b.id){p["active_id"]=json!(b.id)}
+            let Some(b)=settings::import_backend(entry)else{skip();continue};
+            if list.iter().filter(|v|v["uuid"]==b.id).count()!=1{skip();continue}
+            if p["active_id"].is_null()&&active.as_ref()==Some(&b.id){p["active_id"]=json!(b.id)}
+            if p["backends"].as_array().ok_or(())?.iter().any(|v|v["id"]==b.id){continue}
             p["backends"].as_array_mut().ok_or(())?.push(json!(b));
         }
     }
     if p["language"].is_null()&&!changes.contains_key("language")&&web_sys::window().and_then(|w|w.navigator().language()).is_some_and(|l|l.starts_with("zh")){p["language"]=json!("Chinese")}
     p["imported"]=json!(true);p["backends_imported"]=json!(true);m.insert(P.into(),p.to_string());
     project(&mut m,&changes,true)?;
+    if skipped()>0{m.insert("skipped".into(),skipped().to_string());}
     if unsafe_storage(){quarantine(&mut m)}
     if commit(s,m.clone()).is_err(){
         quarantine(&mut m);
         MEMORY_ONLY.with(|v|v.set(true));
         CURRENT.with(|v|v.replace(Some(m)));
     }
+    Ok(())
+}
+
+
+// The only exception to read-only inheritance: explicitly erased secrets
+// must not survive in a pre-v2 Rust profile. Never touch Vue credentials.
+pub fn erase_legacy_password(s:&Storage,id:&str)->Result<(),()>{
+    let Some(raw)=s.get_item(P).map_err(|_|())?else{return Ok(())};
+    let mut data:V=serde_json::from_str(&raw).map_err(|_|())?;
+    let mut changed=false;
+    for profile in data["backends"].as_array_mut().into_iter().flatten(){
+        if profile["id"]==id&&profile["password"].as_str().is_some_and(|p|!p.is_empty()){
+            profile["password"]=json!("");changed=true;
+        }
+    }
+    if changed{s.set_item(P,&data.to_string()).map_err(|_|())?}
     Ok(())
 }

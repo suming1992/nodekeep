@@ -441,7 +441,9 @@ impl App {
             }
             "import" => {
                 if self.storage.as_ref().is_some_and(|s|crate::migration::init(s).is_ok()){
-                    self.import_notice("Settings already imported", "已经导入过设置");
+                    let n=crate::migration::skipped();
+                    if n>0{set_text(&self.document,"feedback",&format!("已跳过无效设置 / Invalid settings skipped: {n}"))}
+                    else{self.import_notice("Settings already imported", "已经导入过设置");}
                 }else{self.feedback("Settings could not be imported","设置导入失败")}
             }
             "clear-password" | "delete-backend" => {
@@ -450,7 +452,7 @@ impl App {
                 if let Some(backend) = next.backends.iter_mut().find(|item| item.id == id) {
                     if action == "clear-password" { backend.password = String::new(); }
                     else { next.remove_backend(&id); }
-                    if next.save(self.storage.as_ref()).is_err() {
+                    if self.storage.as_ref().is_none_or(|s|crate::migration::erase_legacy_password(s,&id).is_err())||next.save(self.storage.as_ref()).is_err() {
                         self.feedback("Settings could not be saved", "设置保存失败");
                         return Ok(());
                     }
@@ -621,6 +623,7 @@ pub fn start() -> Result<(), JsValue> {
     let show = Listener::new(&window, "pageshow", move |event| {
         if event.unchecked_into::<PageTransitionEvent>().persisted() && let Some(app) = weak.upgrade() {
             guarded(&app, |app| {
+                if let Some(s)=&app.storage{crate::migration::reload(s);}
                 app.reload_preferences(false)?;
                 // Reload may already have started a changed backend.
                 if app.session.borrow().phase == Phase::Idle {
@@ -653,6 +656,8 @@ pub fn start() -> Result<(), JsValue> {
         app.change_connection(backend);
         app.apply_preferences();
         app.navigate(true)?;
+        let count=crate::migration::skipped();
+        if count>0{set_text(&doc,"feedback",&format!("已跳过无效设置 / Invalid settings skipped: {count}"));}
     }
     if let Some(s)=&app.borrow().storage{
         let _=crate::transfer::apply(&window,s);
