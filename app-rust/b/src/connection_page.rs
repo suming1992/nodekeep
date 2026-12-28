@@ -38,10 +38,12 @@ pub struct Filters {
 
 #[derive(Default)]
 struct State {
+    geo:crate::geo::Geo,
+    blocked:bool,
     available: Vec<String>,
     active_count: usize,
     pressed: Option<crate::ui::Press>,
-    batch_press: Option<(usize,Vec<String>)>,
+    batch_press: Option<(usize,Vec<(String,i64)>,u64)>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
     cfg: Options, all: bool, search: String, source: SourceFilter,
@@ -65,6 +67,12 @@ fn option(k: &str, v: &str, c: bool) -> String {format!(r#"<option value="{}"{}>
 
 fn button(id: &str, name: &str, icon: &str) -> String {format!(r#"<button type="button" data-op="{id}" aria-label="{name}" title="{name}">{icon}</button>"#)}
 
+impl State {
+    fn close_snapshot(&self)->(usize,Vec<(String,i64)>,u64){
+        (self.active_count,self.rows.iter().filter(|(_,closed)|!*closed)
+            .map(|(r,_)|(r.id.clone(),r.created_at)).collect(),self.geo.revision)
+    }
+}
 impl Page {
 
     pub fn mount(doc: &Document, backends: &[crate::settings::Backend], session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
@@ -79,7 +87,7 @@ impl Page {
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
  <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
  <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
- <div id="cn-settings"></div><div id="cn-notice" class="ui-notice" role="status"></div><div id="cn-message" role="status"></div>
+ <button id="cn-geo-retry" hidden data-op="geo-retry">重试归属查询 / Retry GeoIP</button><div id="cn-settings"></div><div id="cn-notice" class="ui-notice" role="status"></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
@@ -183,9 +191,14 @@ impl Page {
             let mut s=self.state.borrow_mut();
             let press=s.pressed.take();
             let batch=s.batch_press.take();
+            if batch.is_some(){
+                drop(s);
+                self.refresh()?;
+                s=self.state.borrow_mut();
+            }
             if press.is_some() || target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some(){
                 if !crate::ui::Press::accepts(press.as_ref(),&target,&e,&self.session.borrow())?
-                    || batch.is_some_and(|(active,ids)|active!=s.active_count || ids!=s.targets){
+                    || batch.is_some_and(|old|old!=s.close_snapshot()){
                     e.prevent_default();
                     return Ok(())
                 }
@@ -210,7 +223,7 @@ impl Page {
                 && pointer.is_primary() && pointer.button() == 0 && !pointer.ctrl_key()
                 && target.closest(".cn-row,[data-op=batch],.cn-group")?.is_some() {
                 s.pressed=Some(crate::ui::Press::start(&target,pointer,&self.session.borrow())?);
-                s.batch_press=target.closest("[data-op=batch]")?.map(|_|(s.active_count,s.targets.clone()));
+                s.batch_press=target.closest("[data-op=batch],[data-op=close]")?.map(|_|s.close_snapshot());
             }
             // Keep focus in the input so clearing cannot commit a history entry.
             if target.closest("[data-op=clear]")?.is_some() {e.prevent_default()}
@@ -247,7 +260,7 @@ impl Page {
                     s.cfg.desc = numeric(&value) || value=="time";
                     s.cfg.sort = value;
                 }
-                "cardGroup" if value!="geo" => {
+                "cardGroup" => {
                     s.cfg.card_group = value;
                     s.card_open.clear();
                 }
@@ -278,6 +291,7 @@ impl Page {
                 "direction" => s.cfg.desc = !s.cfg.desc,
                 "active" => s.all = false,
                 "all" => s.all = true,
+                "geo-retry"=>s.geo=Default::default(),
                 "pause" => self.session.borrow_mut().data.connections.toggle(),
                 "quick" => s.cfg.quick = !s.cfg.quick,
                 "more" => {
@@ -350,9 +364,17 @@ impl Page {
             else if self.find("#cn-proxies:not([hidden])").is_ok() && let Some(p)=self.proxy.borrow().as_ref(){p.refresh(false)?;}
         }
         let batch = self.find("[data-op=batch]")?;
-        if s.busy.contains("") || session.phase != crate::session::Phase::Online || s.all && s.cfg.closed_only {batch.set_attribute("disabled", "")?} else {batch.remove_attribute("disabled")?}
+        if s.blocked || s.busy.contains("") || session.phase != crate::session::Phase::Online || s.all && s.cfg.closed_only {batch.set_attribute("disabled", "")?} else {batch.remove_attribute("disabled")?}
         if s.pressed.is_some() && s.revision.is_some_and(|r|r.0 == session.generation) {return Ok(())}
-        if s.revision == Some(rev) {return Ok(())}
+        if s.revision==Some(rev)&&(c.paused()||!s.geo.dirty()){return Ok(())}
+        let enabled=if card{s.cfg.lines.iter().flatten().any(|k|k=="geo")}else{s.cfg.columns.iter().any(|k|k=="geo")};
+        s.geo.sync(enabled,session.generation,self.lang,c.published(),c.paused());
+        s.blocked=s.geo.loading&&(!s.search.trim().is_empty()||s.cfg.quick&&!s.cfg.exclude.trim().is_empty());
+        let label=if s.blocked{self.lang.text("Loading GeoIP information","归属信息加载中")}else{self.lang.text("Close connections","断开连接")};
+        batch.set_attribute("title",label)?;
+        batch.set_attribute("aria-label",label)?;
+        batch.toggle_attribute_with_force("disabled",s.blocked||s.busy.contains("")||session.phase!=crate::session::Phase::Online||s.all&&s.cfg.closed_only)?;
+        self.find("#cn-geo-retry")?.toggle_attribute_with_force("hidden",!s.geo.failed)?;
         let backend = session.profile.as_ref().map(|b|b.id.as_str()).unwrap_or("");
         if s.backend != backend {
             s.card_open.clear();
@@ -364,7 +386,7 @@ impl Page {
         let data = c.published();
         s.active_count = data.active.len();
         let cfg = &s.cfg;
-        let display = Display {cfg, card, backend, lang: self.lang};
+        let display = Display {geo:&s.geo,cfg, card, backend, lang: self.lang};
         let source = self.source_choices(&s, data)?;
         let search = words(&s.search, "i");
         let exclude = if cfg.quick {words(&cfg.exclude, "i")} else {vec![]};
@@ -380,7 +402,7 @@ impl Page {
         for (closed, items) in [(false, data.active.values().collect::<Vec<_>>()), (true, data.closed.iter().collect())]{
             for r in items {
                 if matches!(s.source, SourceFilter::Invalid) || source.as_ref().is_some_and(|label|*label != cfg.label(address(&r.source).0, backend)) {continue}
-                let matches = |words: &[js_sys::RegExp], all: bool|words.iter().all(|re|KEYS[1..].iter().filter(|k|**k != "geo").any(|k|(all || visible.iter().any(|x|x.as_str() == *k)) && re.test(&display.value(r, closed, k))));
+                let matches = |words: &[js_sys::RegExp], all: bool|words.iter().all(|re|KEYS[1..].iter().filter(|k|**k!="geo"||enabled).any(|k|(all || visible.iter().any(|x|x.as_str() == *k)) && re.test(&display.value(r, closed, k))));
                 if !exclude.is_empty() && matches(&exclude, true) || !matches(&search, cfg.hidden) {continue}
                 counts[closed as usize] += 1;
                 if if closed {s.all} else {!s.all || !cfg.closed_only}{rows.push((r.clone(), closed))}
@@ -442,6 +464,7 @@ impl Page {
     }
 
     fn disconnect(self: &Rc<Self>, node: &Element, batch: bool) -> Result {
+        if batch{self.refresh()?}
         let session = self.session.borrow();
         if !session.wanted || session.phase != crate::session::Phase::Online {return Ok(())}
         let Some(backend) = session.profile.as_ref()else {return Ok(())};
@@ -449,8 +472,11 @@ impl Page {
         let generation = session.generation;
         if s.revision.map(|r|r.0) != Some(generation) || s.backend != backend.id {return Ok(())}
         let targets = if batch {
-            if s.all && s.cfg.closed_only || s.targets.is_empty() {return Ok(())}
-            if s.targets.len() == s.active_count {vec![None]} else {s.targets.iter().cloned().map(Some).collect()}
+            if s.blocked || s.all && s.cfg.closed_only || s.targets.is_empty() {return Ok(())}
+            if s.targets.len()==s.active_count{
+                if session.data.connections.live.active.len()!=s.active_count||s.rows.iter().any(|(r,closed)|!*closed&&session.data.connections.live.active.get(&r.id).is_none_or(|v|v.created_at!=r.created_at)){return Ok(())}
+                vec![None]
+            } else {s.targets.iter().cloned().map(Some).collect()}
         } else {
             let Some(id) = node.closest("[data-id]")?.and_then(|el|el.get_attribute("data-id"))else {return Ok(())};
             if id.is_empty() || !s.targets.contains(&id) {return Ok(())}
@@ -496,7 +522,7 @@ impl Page {
                 let Some((row, closed)) = s.rows.iter().find(|(r, _)|r.id == id)else {return Ok(())};
                 let session = self.session.borrow();
                 if s.revision.map(|r|r.0) != Some(session.generation) {return Ok(())}
-                let display = Display {cfg: &s.cfg, backend: &s.backend, lang: self.lang, card: false};
+                let display = Display {geo:&s.geo,cfg: &s.cfg, backend: &s.backend, lang: self.lang, card: false};
                 let panel = self.find("#cn-detail")?;
                 let _ = node.set_attribute("tabindex", "-1");
                 let _ = node.unchecked_ref::<web_sys::HtmlElement>().focus();
@@ -545,8 +571,8 @@ impl Page {
 
     fn render(&self, s: &mut State) -> Result {
         let c = &s.cfg;
-        let d = Display {cfg: c, card: s.card, backend: &s.backend, lang: self.lang};
-        let sort = if s.card && c.sort != "geo" {&c.sort} else {"host"};
+        let d = Display {geo:&s.geo,cfg: c, card: s.card, backend: &s.backend, lang: self.lang};
+        let sort = if s.card {&c.sort} else {"host"};
         let locales = js_sys::Array::new();
         let opts = js_sys::Object::new();
         let collator = js_sys::Intl::Collator::new(&locales, &opts).compare();
@@ -583,12 +609,12 @@ impl Page {
         s.targets = s.rows.iter().filter(|(_, closed)|!*closed).map(|(r, _)|r.id.clone()).collect();
         if !s.card && !c.sorts.is_empty() {s.rows.sort_by(|a, b|{
                 for key in &c.sorts {
-                    if key.id == "geo" || !KEYS[1..].contains(&key.id.as_str()) {continue}
+                    if !KEYS[1..].contains(&key.id.as_str()) {continue}
                     let o = compare(a, b, &key.id);
                     if !o.is_eq() {return if key.desc != (key.id == "time") {o.reverse()} else {o}}
                 }std::cmp::Ordering::Equal
             });}
-        s.columns = c.columns.iter().filter(|v|v.as_str() != "geo" && !(s.all && c.closed_only && v.as_str()=="close") && KEYS.contains(&v.as_str())).cloned().collect();
+        s.columns = c.columns.iter().filter(|v|!(s.all && c.closed_only && v.as_str()=="close") && KEYS.contains(&v.as_str())).cloned().collect();
         if s.columns.is_empty() {s.columns.push("host".into())}
         s.columns.sort_by_key(|k|match c.pinned.get(k).map(String::as_str) {Some("left") => 0, Some("right") => 2, _ => 1});
         let groups = if s.card {if groupable(&c.card_group) {vec![c.card_group.clone()]} else {vec![]}} else {c.groups.iter().filter(|k|groupable(k)).take(KEYS.len()).cloned().collect()};
@@ -600,7 +626,7 @@ impl Page {
         let mut y = 0;
         s.offsets.clear();
         for item in &s.items {s.offsets.push(y);
-            y += if s.card && matches!(item, Item::Group(..)) {60} else if s.card {20+24*c.lines.iter().filter(|line|line.iter().any(|k|k != "geo")).count().max(1) as i32} else if c.small {36} else {40};}
+            y += if s.card && matches!(item, Item::Group(..)) {60} else if s.card {20+24*c.lines.iter().filter(|line|!line.is_empty()).count().max(1) as i32} else if c.small {36} else {40};}
         s.offsets.push(y);
         s.range = None;
         self.paint(s)
@@ -651,7 +677,7 @@ impl Page {
             s.nodes.clear()}
         let body = self.find("#cn-body")?;
         let doc = web_sys::window().unwrap().document().unwrap();
-        let display = Display {cfg: &s.cfg, card: s.card, backend: &s.backend, lang: self.lang};
+        let display = Display {geo:&s.geo,cfg: &s.cfg, card: s.card, backend: &s.backend, lang: self.lang};
         let marks = words(&s.search, "ig");
         // Move retained rows in place. Rebuild cells only if the displayed values changed.
         let mut old = std::mem::take(&mut s.nodes);
@@ -673,10 +699,10 @@ impl Page {
                     let (r, closed) = &s.rows[*index];
                     let mut html = String::new();
                     if s.card {
-                        for line in s.cfg.lines.iter().filter(|line|line.iter().any(|k|k != "geo")) {
+                        for line in s.cfg.lines.iter().filter(|line|!line.is_empty()) {
                             html += "<div class=cn-line>";
                             for k in line {
-                                if k == "geo" || !KEYS.contains(&k.as_str()) || (*closed && k == "close") {continue}
+                                if !KEYS.contains(&k.as_str()) || (*closed && k == "close") {continue}
                                 let val = display.value(r, *closed, k);
                                 let arrow = match k.as_str() {"dl" => icons::ARROW_DOWN, "ul" => icons::ARROW_UP,
                                     "download" => icons::ARROW_DOWN_TRAY, "upload" => icons::ARROW_UP_TRAY, _ => ""};
@@ -728,7 +754,7 @@ impl Page {
 
 enum Item {Group(String, String, usize), Row(usize)}
 
-fn groupable(k: &str) -> bool {k != "geo" && KEYS[1..].contains(&k) && !numeric(k) && k != "time"}
+fn groupable(k: &str) -> bool {KEYS[1..].contains(&k) && !numeric(k) && k != "time"}
 
 fn group(out: &mut Vec<Item>, rows: &[(Rc<Row>, bool)], d: &Display, expanded: &BTreeSet<String>, indices: Vec<usize>, groups: &[String], path: &str) {
     let Some((k, rest)) = groups.split_first() else {out.extend(indices.into_iter().map(Item::Row));
@@ -772,6 +798,7 @@ fn attrs(s: &State, k: &str) -> String {
 }
 
 fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Language, table:bool) -> Result<String> {
+    if k=="geo"&&v.is_empty(){return Ok("-".into())}
     if k == "close" {return Ok(if closed {String::new()} else {button("close", title(k, lang), icons::X_MARK)})}
     let speed = matches!(k, "dl"|"ul");
     let class = if speed && v == "0 B/s" {"speed is-zero"} else if speed {"speed"} else {""};

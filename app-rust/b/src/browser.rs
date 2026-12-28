@@ -511,7 +511,7 @@ pub fn start() -> Result<(), JsValue> {
                 if has(crate::migration::P){return a.reload_preferences(true)}
                 if let Some(page)=&a.page{
                     if has(crate::migration::L)&&let Some(logs)=&page.logs{logs.sync_settings()?}
-                    if has(crate::migration::C)&&let Some(c)=&page.connections{c.sync_settings()?}
+                    if (has(crate::migration::C)||changed.iter().any(|k|k.ends_with("-database-url")))&&let Some(c)=&page.connections{c.sync_settings()?}
                     if changed.iter().any(|k|k.contains("/proxies-v1/"))&&let Some(p)=&page.proxies{p.sync_settings()?}
                 }
                 if let Some(route)=a.route&&changed.iter().any(|k|k.contains("/config/")){a.navigation(route)?}

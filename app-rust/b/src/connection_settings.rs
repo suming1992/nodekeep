@@ -4,9 +4,7 @@ const PICKER: &str = "type process host sniff rule chains outbound source port d
 const AVAILABLE: &str = "close host type process rule chains outbound dl ul download upload time source port sniff destination addressType geo remote user";
 
 fn choices(lang:Language, keys:&str, value:&str) -> String {
-    keys.split_whitespace().map(|k|if k=="geo" {
-        format!(r#"<option value="geo" disabled{}>{}</option>"#,selected(k==value),title(k,lang))
-    } else {option(k,title(k,lang),k==value)}).collect()
+    keys.split_whitespace().map(|k|option(k,title(k,lang),k==value)).collect()
 }
 
 fn section(id:&str, name:&str, close:&str)->String {
@@ -101,7 +99,7 @@ impl Page {
                 if !KEYS.contains(&k.as_str()) {continue}
                 let name=title(k,self.lang);
                 let free=id=="available";
-                let disabled=if k=="geo" {" disabled"} else {""};
+                let disabled="";
                 let op=if free {"add-field"} else {"remove-field"};
                 let handle=if free {""} else {icons::BARS2};
                 let icon=if free {icons::PLUS} else {icons::X_MARK};
@@ -132,7 +130,6 @@ impl Page {
 
     pub(super) fn edit_fields(&self,s:&mut State,op:&str,node:&Element)->Result {
         let k=node.get_attribute("data-key").unwrap_or_default();
-        if k=="geo" {return Ok(())}
         match op {
             "add-field"|"remove-field"=>{
                 let Some(list)=node.closest("[data-sort-list]")?.and_then(|v|v.get_attribute("data-sort-list")) else {return Ok(())};
@@ -143,24 +140,13 @@ impl Page {
             "add-line"=>s.cfg.lines.push(vec![]),
             "remove-line" if s.cfg.lines.len()>1=>{
                 if let Ok(i)=k.parse::<usize>() && i<s.cfg.lines.len() {
-                    let mut line=s.cfg.lines.remove(i);
-                    if line.contains(&"geo".to_string()) {
-                        line.retain(|k|k!="geo");
-                        s.cfg.lines.insert(i,vec!["geo".into()]);
-                    }
+                    let line=s.cfg.lines.remove(i);
                     s.available.extend(line);
                 }
             }
             "preset"=>{
                 let mut lines=Options::default().lines;
                 if k=="simple" {lines.remove(1);}
-                for (i,line) in s.cfg.lines.iter().enumerate() {
-                    for (j,k) in line.iter().enumerate().filter(|(_,k)|*k=="geo") {
-                        if i>=lines.len(){lines.resize(i+1,vec![])}
-                        let pos=j.min(lines[i].len());
-                        lines[i].insert(pos,k.clone());
-                    }
-                }
                 s.cfg.lines=lines;
                 s.reset_available();
             }
@@ -194,7 +180,7 @@ impl State {
     pub(super) fn move_field(&mut self,from:&str,i:usize,to:&str,j:usize) {
         if self.field_list(to).is_none(){return}
         let Some(src)=self.field_list(from) else {return};
-        if i>=src.len() || src[i]=="geo" {return}
+        if i>=src.len() {return}
         let key=src.remove(i);
         if let Some(dest)=self.field_list(to) {dest.insert(j.min(dest.len()),key)}
     }

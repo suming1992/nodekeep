@@ -106,7 +106,7 @@ fn age(t: i64, l: Language) -> String {
     if l == Language::Chinese {format!("{n} {z}前")} else if n == 1 {format!("{} {u} ago", if u == "hour" {"an"} else {"a"})} else {format!("{n} {u}s ago")}
 }
 
-pub struct Display<'a> {pub cfg: &'a Options, pub card: bool, pub backend: &'a str, pub lang: Language}
+pub struct Display<'a> {pub geo:&'a crate::geo::Geo, pub cfg: &'a Options, pub card: bool, pub backend: &'a str, pub lang: Language}
 
 impl Display<'_> {
 
@@ -127,6 +127,7 @@ impl Display<'_> {
             "outbound" => chain.clone(), "process" => r.process_info.as_ref().and_then(|p|p.package_names.first().map(String::as_str).or_else( || p.process_path.rsplit(['/', '\\']).next())).filter(|v|!v.is_empty()).unwrap_or("-").into(),
             "source" => self.cfg.label(ip, self.backend), "port" => src_port.into(), "sniff" => fallback(&r.domain, "-"), "destination" => fallback(dest, &r.domain),
             "addressType" => match dest.parse::<IpAddr>() {Ok(IpAddr::V4(_)) => "IPv4", Ok(_) => "IPv6", _ => "FQDN"}.into(),
+            "geo"=>self.geo.value(dest),
             "remote" => fallback(&r.destination, "-"), "user" => fallback(&r.user, &fallback(&r.inbound, "-")), _ => String::new()
         }
     }

@@ -1,3 +1,92 @@
+// Browser stream / IndexedDB adapter. The WASM reader validates a staged
+// generation before it becomes visible to subsequent page loads.
+let opening
+const chunkSize = 256 * 1024
+function database() {
+  return opening ??= new Promise((resolve, reject) => {
+    const r = indexedDB.open('nodekeep-rust-b/geoip', 1)
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('files')
+      r.result.createObjectStore('chunks')
+    }
+    r.onerror = () => reject(r.error)
+    r.onsuccess = () => {
+      r.result.onversionchange = () => { r.result.close(); opening = null }
+      resolve(r.result)
+    }
+  }).catch(e => { opening = null; throw e })
+}
+function transaction(db, name, action, mode = 'readonly') {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(name, mode)
+    const request = action(tx.objectStore(name))
+    tx.oncomplete = () => resolve(request?.result)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+const discard = (db, id) => transaction(db, 'chunks', store =>
+  store.delete(IDBKeyRange.bound([id,0],[id,Number.MAX_SAFE_INTEGER])), 'readwrite')
+window.nkGeoSource = async (url, refresh) => {
+  const db = await database()
+  const previous = await transaction(db,'files',store => store.get(url))
+  if (!refresh) return previous || null
+  const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), 120000)
+  try {
+    const r = await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
+    if (!r.ok || !r.body) throw Error()
+    const stream = r.body.getReader()
+    let size = 0, index = 0, used = 0, bytes = new Uint8Array(chunkSize), batch = []
+    const flush = async () => {
+      await transaction(db,'chunks',store => {
+        for (const block of batch) store.put(block,[id,index++])
+      },'readwrite')
+      batch = []
+    }
+    for (;;) {
+      const {value,done} = await stream.read()
+      if (done) break
+      size += value.length
+      if (size > 512*1024*1024) throw Error()
+      for (let pos=0;pos<value.length;) {
+        const count=Math.min(chunkSize-used,value.length-pos)
+        bytes.set(value.subarray(pos,pos+count),used)
+        used+=count
+        pos+=count
+        if (used===chunkSize) {
+          batch.push(bytes)
+          bytes=new Uint8Array(chunkSize)
+          used=0
+          if (batch.length===8) await flush()
+        }
+      }
+    }
+    if (used) batch.push(bytes.slice(0,used))
+    if (batch.length) await flush()
+    return {id,size,updated:Date.now(),prior:previous?.id}
+  } catch (e) {
+    abort.abort()
+    await discard(db,id)
+    throw e
+  } finally { clearTimeout(timer) }
+}
+window.nkGeoCommit = async (url,file,valid) => {
+  const db=await database()
+  if (!valid) return discard(db,file.id)
+  let old
+  await transaction(db,'files',store => {
+    const req=store.get(url)
+    req.onsuccess=()=>{
+      old=req.result
+      if (old?.id===file.prior) store.put(file,url)
+    }
+  },'readwrite')
+  if (old?.id!==file.prior) return discard(db,file.id)
+  if (old?.prior) await discard(db,old.prior)
+}
+window.nkGeoRead = async (id,n) => transaction(await database(),'chunks',store=>store.get([id,n]))
+
 // Remove login material before loading any dashboard modules. Never persist it.
 const query = new URLSearchParams(location.search)
 const fragment = new URLSearchParams(location.hash.split('?')[1])

@@ -12,7 +12,7 @@ impl Page {
         for (name, keys) in [
             (t("Basic", "基本"), "host type rule chains time"),
             (t("Traffic", "流量"), "dl ul download upload"),
-            (t("Source and destination", "来源与目的"), "source user"),
+            (t("Source and destination", "来源与目的"), "source user geo"),
         ] {
             html += &format!(r#"<optgroup label="{name}">"#);
             for k in keys.split_whitespace() {html += &option(k, title(k,self.lang),false)}

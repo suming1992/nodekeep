@@ -51,3 +51,6 @@ mod ui;
 mod migration;
 #[cfg(target_arch="wasm32")]
 mod transfer;
+
+#[cfg(target_arch="wasm32")]
+mod geo;
