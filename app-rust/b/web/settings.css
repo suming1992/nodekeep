@@ -197,8 +197,8 @@
 #st-config .st-field input{min-width:0;flex:1}
 #st-config [data-tip]{display:inline-flex;vertical-align:middle;margin-left:4px}
 #st-config [hidden],#settings [hidden]{display:none!important}
-#settings input[type=number]{appearance:textfield}
-#settings input::-webkit-inner-spin-button,#settings input::-webkit-outer-spin-button{appearance:none}
+:is(#settings,#proxies,#logs) input[type=number]{appearance:textfield}
+:is(#settings,#proxies,#logs) input::-webkit-inner-spin-button,:is(#settings,#proxies,#logs) input::-webkit-outer-spin-button{appearance:none}
 #settings .st-field input[type=range]{appearance:none;width:min(192px,36vw);height:24px;min-height:0;background:linear-gradient(var(--color-base-300),var(--color-base-300)) center/100% 5px no-repeat}
 #settings input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;background:var(--color-primary);border:3px solid var(--panel);box-shadow:0 0 2px var(--text)}
 #settings .st-field:has(:is(#custom-background-image,#default-theme)){gap:0;position:relative}
@@ -222,6 +222,3 @@
 #settings .st-field input[type=range]{background:linear-gradient(to right,var(--color-primary) var(--fill),var(--background) var(--fill)) center/100% 18px no-repeat;border-radius:12px}
 #settings input[type=range]::-webkit-slider-thumb{width:16px;height:16px;border:2px solid var(--color-primary);background:var(--panel)}
 #shared-confirm[data-import] label{justify-content:flex-start;padding-inline:0;gap:6px}
-
-#settings input[type=number]{appearance:textfield;-moz-appearance:textfield}
-#settings input[type=number]::-webkit-inner-spin-button,#settings input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
