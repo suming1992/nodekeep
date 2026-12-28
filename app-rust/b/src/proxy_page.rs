@@ -87,7 +87,7 @@ impl Page {
         input(&page.find("#px-q")?).set_value(&page.query.borrow());
         page.settings()?;
         page.folder_setup()?;
-        page.listeners.borrow_mut().push(Listener::new(&page.find("#px-mobile")?,"cancel",|event|{
+        page.listeners.borrow_mut().push(Listener::new(page.find("#px-mobile")?.as_ref(),"cancel",|event|{
             event.prevent_default();
             if let Some(target)=event.current_target(){ui::dismiss_panel(target.unchecked_ref());}
         })?);
