@@ -48,6 +48,10 @@ pub(super) fn name(b:&Backend)->String{
         let f=Fields::new(Some(b));format!("{}:{}",f.host,f.port)
     })
 }
+fn switch_notice(b:&Backend,status:&str,kind:&str){
+    let address=b.label.as_deref().filter(|v|!v.is_empty()).map(|_|b.endpoint.as_str());
+    ui::switch_notice(&name(b),address,status,kind)
+}
 fn field(doc:&Document,id:&str)->Res<HtmlInputElement>{
     element(doc,id)?.dyn_into().map_err(Into::into)
 }
@@ -90,11 +94,6 @@ impl App{
         self.reload_preferences(false)?;
         self.fill(&f)?;
         self.schedule()
-    }
-    fn switch_label(&self,b:&Backend)->String{
-        let label=name(b);
-        if self.window.inner_width().ok().and_then(|v|v.as_f64()).unwrap_or_default()<=768.||b.label.as_deref().unwrap_or_default().is_empty(){label}
-        else{format!("{label} · {}",b.endpoint)}
     }
     fn values(&self,report:bool)->Res<Option<Backend>>{
         let doc=&self.document;
@@ -291,7 +290,6 @@ impl App{
     fn switch_to(&mut self,id:&str)->Res{
         if self.prefs.backend(id).is_none(){return Ok(())}
         let mut next=self.prefs.clone();next.active_id=Some(id.into());
-        let endpoint=self.switch_label(next.backend(id).unwrap());
         if self.store_backends(next)?{
             self.manager.race+=1;
             self.dialog("be-manager")?.close();
@@ -299,7 +297,7 @@ impl App{
             if self.route==Some(Route::Setup){self.window.location().set_hash("/proxies")?}
             self.manager.switching=true;
             self.phase=None;
-            ui::notice("switch",&format!("{} · {endpoint}",self.prefs.language.text("Connecting","正在连接")),"info");
+            if let Some(target)=self.prefs.active_backend(){switch_notice(target,self.prefs.language.text("Connecting","正在连接"),"info")}
         }
         Ok(())
     }
@@ -447,7 +445,7 @@ impl App{
             self.manager.switching=false;
             let l=self.prefs.language;
             let (msg,kind)=if phase==Phase::Online{(format!("{} · {:.0} ms",l.text("Connected","连接正常"),self.session.borrow().data.probe_ms),"ok")}else{(l.text("Unavailable","无法连接").into(),"failure")};
-            ui::notice("switch",&format!("{} · {msg}",self.switch_label(b)),kind);
+            switch_notice(b,&msg,kind);
         }
         if let Some(b)=self.prefs.active_backend(){
             set_text(&self.document,"be-current",&name(b));

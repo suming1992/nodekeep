@@ -46,12 +46,18 @@ fn children(parent:&Element, stage:&Node)->Result {
     Ok(())
 }
 pub fn notice(id:&str,text:&str,kind:&str){
+    render_notice(id,text,kind,None)
+}
+pub fn switch_notice(name:&str,address:Option<&str>,status:&str,kind:&str){
+    render_notice("switch",status,kind,Some((name,address)))
+}
+fn render_notice(id:&str,text:&str,kind:&str,switch:Option<(&str,Option<&str>)>){
     let Some(doc)=web_sys::window().and_then(|w|w.document()) else{return};
     let Some(host)=doc.get_element_by_id("ui-messages") else{return};
     let mut current=host.first_element_child();
     while let Some(el)=current {
         if el.get_attribute("data-key").as_deref()==Some(id){
-            if !text.is_empty() && el.class_name()==kind && kind=="info" {
+            if switch.is_none() && !text.is_empty() && el.class_name()==kind && kind=="info" {
                 if let Ok(Some(label))=el.query_selector("span"){label.set_text_content(Some(text));}
                 return
             }
@@ -65,7 +71,20 @@ pub fn notice(id:&str,text:&str,kind:&str){
     let _=el.set_attribute("data-key",id);
     let _=el.set_attribute("role",if kind=="failure"{"alert"}else{"status"});
     let icon=match kind{"ok"=>icons::CHECK,"info"=>icons::INFORMATION_CIRCLE,_=>icons::EXCLAMATION_TRIANGLE};
-    el.set_inner_html(&format!(r#"<i>{icon}</i><span>{}</span><button aria-label="关闭 / Close">{}</button>"#,escape(text),icons::X_MARK));
+    el.set_inner_html(&format!(r#"<i>{icon}</i><span></span><button aria-label="关闭 / Close">{}</button>"#,icons::X_MARK));
+    let Ok(Some(label))=el.query_selector("span") else{return};
+    if let Some((name,address))=switch{
+        let part=|class:&str,value:&str|{
+            if let Ok(node)=doc.create_element("span"){
+                node.set_class_name(class);
+                node.set_text_content(Some(value));
+                let _=label.append_child(&node);
+            }
+        };
+        part("switch-name",name);
+        if let Some(url)=address{part("switch-address",&format!(" · {url}"))}
+        part("switch-state",&format!(" · {text}"));
+    }else{label.set_text_content(Some(text))}
     let _=host.insert_before(&el,host.first_child().as_ref());
     if kind!="info" && reduced_motion() && let Some(w)=web_sys::window(){
         let done=wasm_bindgen::closure::Closure::once_into_js(move ||el.remove());

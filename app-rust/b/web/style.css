@@ -631,7 +631,6 @@ canvas {
 #be-state svg{width:16px;height:16px;vertical-align:middle;margin-right:4px}
 #be-state b{background:var(--background);border-radius:6px;display:inline-block;margin-right:6px;padding:2px 5px;font-weight:inherit}
 #be-setup .dialog-head{padding-inline:0}
-@media(max-width:768px){#ui-messages [data-key=switch] span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 #be-manager .dialog-head{display:flex;justify-content:space-between;border-bottom:1px solid var(--edge)}
 #be-manager [data-sort-handle]{opacity:.3}
 #be-manager :is([data-action^=be-edit],[data-action^=be-delete]){opacity:.4}
@@ -660,9 +659,11 @@ canvas {
 .be-card .be-address{grid-template-columns:minmax(72px,25%) minmax(0,1fr) minmax(52px,21%)}
 .be-card .be-address .ui-select{font-size:12px;padding-inline:4px}
 #app:has(.st-backend) #backend-menu{max-height:min(60dvh,calc(100dvh - 64px))}
-/* The final switch message ends in the connection state and latency. */
+#ui-messages .switch-name{display:inline-block;vertical-align:bottom;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ui-messages .switch-state{flex:none;white-space:pre}
 @media(max-width:768px){
-  #ui-messages [data-key=switch]:not(.info) span{direction:rtl;text-align:left}
+  #ui-messages [data-key=switch]>span{display:flex}
+  #ui-messages .switch-address{display:none}
   #be-start .be-address .ui-select{padding-right:18px}
   #be-start .be-address .ui-select::after{right:6px}
 }
