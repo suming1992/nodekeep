@@ -199,14 +199,16 @@ pub async fn ask(message:&str)->bool{
         let html=confirmation("shared-confirm",message,if zh{"取消"}else{"Cancel"},if zh{"确定"}else{"Confirm"});
         body.insert_adjacent_html("beforeend",&html)?;
         let dialog=doc.get_element_by_id("shared-confirm").unwrap().unchecked_into::<web_sys::HtmlDialogElement>();
+        let close=js_sys::Promise::new(&mut |resolve,_|{dialog.set_onclose(Some(&resolve));});
         let d=dialog.clone();
         let _click=crate::browser::Listener::new(&dialog,"click",move|e|{
             if let Some(el)=e.target().and_then(|t|t.dyn_into::<Element>().ok()){
                 if el.has_attribute("data-confirm"){d.close_with_return_value("ok")}
                 else if el.has_attribute("data-close-dialog")||el.id()=="shared-confirm"{d.close()}
+                // Background tabs can defer the native close event until visible.
+                if !d.open()&&let Some(resolve)=d.onclose(){let _=resolve.call0(&JsValue::NULL);}
             }
         })?;
-        let close=js_sys::Promise::new(&mut |resolve,_|{dialog.set_onclose(Some(&resolve));});
         if dialog.show_modal().is_err(){dialog.remove();return Ok(false)}
         let _=wasm_bindgen_futures::JsFuture::from(close).await;
         dialog.remove();

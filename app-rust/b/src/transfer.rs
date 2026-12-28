@@ -48,7 +48,7 @@ fn encode(field:&str,v:&V)->String{
         "columns"|"groups"=>json!(convert(v)).to_string(),
         "lines"=>json!(v.as_array().into_iter().flatten().map(convert).collect::<Vec<_>>()).to_string(),
         "card_group"=>if v==""{"null".into()}else{key(v)},
-        "sort"=>match v.as_str(){Some("dl")=>"downloadSpeed".into(),Some("ul")=>"uploadSpeed".into(),Some("download"|"upload")=>v.as_str().unwrap().into(),_=>key(v)},
+        "sort"=>match v.as_str(){Some("geo"|"geoip")=>"host".into(),Some("dl")=>"downloadSpeed".into(),Some("ul")=>"uploadSpeed".into(),Some("download"|"upload")=>v.as_str().unwrap().into(),_=>key(v)},
         "sorts"=>{let mut a=v.clone();for item in a.as_array_mut().into_iter().flatten(){item["id"]=json!(key(&item["id"]))}a.to_string()},
         "pinned"|"widths"=>{
             let mut o=if field=="pinned"{json!({"left":[],"right":[]})}else{json!({})};

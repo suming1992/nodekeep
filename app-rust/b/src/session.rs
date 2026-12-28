@@ -114,13 +114,17 @@ impl Session {
     // A request belongs to this session and connection incarnation. Every
     // caller awaits the same result. The all-connections RPC is independent.
     pub fn disconnect(&self,w:&Window,id:Option<&str>,live:bool)->Result<js_sys::Promise,JsValue>{
+        let Some(id)=id else{return self.close_row(w,None)};
+        let connections=&self.data.connections;
+        let row=if live{&connections.live}else{connections.published()}.active.get(id).ok_or(JsValue::NULL)?;
+        self.close_row(w,Some((id,row.created_at)))
+    }
+    pub fn close_row(&self,w:&Window,target:Option<(&str,i64)>)->Result<js_sys::Promise,JsValue>{
         let b=self.profile.as_ref().ok_or(JsValue::NULL)?;
         if !self.wanted||self.phase!=Phase::Online{return Err(JsValue::NULL)}
-        let Some(id)=id else{return transport::disconnect(w,b,None)};
-        let connections=&self.data.connections;
-        let row=connections.live.active.get(id).ok_or(JsValue::NULL)?;
-        if !live&&connections.published().active.get(id).is_none_or(|v|v.created_at!=row.created_at){return Err(JsValue::NULL)}
-        let key=(id.to_owned(),row.created_at);
+        let Some((id,start))=target else{return transport::disconnect(w,b,None)};
+        if self.data.connections.live.active.get(id).is_some_and(|v|v.created_at!=start){return Err(JsValue::NULL)}
+        let key=(id.to_owned(),start);
         if let Some(call)=self.in_flight.borrow().get(&key){return Ok(call.clone())}
         let rpc=transport::disconnect(w,b,Some(id))?;
         let pending=self.in_flight.clone();
@@ -399,16 +403,20 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
                     if active.bad { return; }
+                    let mut due=Vec::new();
                     let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
                             let reset = !active.seen && (stream == Stream::Connections || *subscribed);
                             data.accept(stream, payload, reset)?;
+                            // Each gRPC message has its own decisions, even in one WebSocket frame.
+                            if stream==Stream::Connections{due.append(&mut data.connections.due)}
                             if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
                             Ok(())
                         }),
                         Err(_) => Err(Failure::Invalid),
                     };
+                    if stream==Stream::Connections{data.connections.due=due}
                     if let Err(failure) = result {
                         active.bad = true;
                         let _ = active.transport.socket.close();

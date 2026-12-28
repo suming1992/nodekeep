@@ -56,6 +56,10 @@ fn feed(reader: &mut Reader, bytes: &Uint8Array, deliver: impl FnMut(bool, &[u8]
 }
 
 pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: AbortController) -> Result<wire::Version, String> {
+    check_version(window,endpoint,Some(password),controller).await
+}
+
+pub async fn check_version(window:&Window,endpoint:&str,password:Option<&str>,controller:AbortController)->Result<wire::Version,String>{
     let canceller = controller.clone();
     let abort = Closure::once(move || canceller.abort());
     let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -69,7 +73,7 @@ pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: 
 async fn probe_inner(
     window: &Window,
     endpoint: &str,
-    password: &str,
+    password: Option<&str>,
     controller: &AbortController,
 ) -> Result<wire::Version, String> {
     let endpoint = settings::endpoint(endpoint).ok_or("Invalid backend URL")?;
@@ -77,7 +81,8 @@ async fn probe_inner(
     let body = Uint8Array::from(&wire::EMPTY_REQUEST[..]);
     let init = RequestInit::new();
     init.set_method("POST");
-    init.set_credentials(web_sys::RequestCredentials::Omit);
+    if password.is_none(){init.set_credentials(web_sys::RequestCredentials::Omit)}
+    let password=password.unwrap_or_default();
     init.set_body(&body);
     init.set_signal(Some(&controller.signal()));
     init.set_redirect(web_sys::RequestRedirect::Error);

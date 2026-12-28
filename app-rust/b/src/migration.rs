@@ -157,7 +157,7 @@ pub fn decode(k:&str,v:&str)->Option<V>{
       "table-width-mode"=>json!(match v{"manual"=>true,"auto"=>false,_=>return None}),
       "proxy-chain-direction"=>json!(match v{"reverse"=>true,"normal"=>false,_=>return None}),
       "connection-sort-direction"=>json!(match v{"desc"=>true,"asc"=>false,_=>return None}),
-      "connection-sort-type"=>json!(match v{"download"=>"download","upload"=>"upload","downloadSpeed"=>"dl","uploadSpeed"=>"ul",_=>id(v,false)}),
+      "connection-sort-type"=>json!(match v{"geo"|"geoip"=>"host","download"=>"download","upload"=>"upload","downloadSpeed"=>"dl","uploadSpeed"=>"ul",_=>id(v,false)}),
       "connection-card-group-key"=>if v=="null"||v.is_empty(){json!("")}else{field(&json!(v.trim_matches('"')))?},
       "connection-table-columns"|"table-grouping"=>fields(&parse()?)?,
       "connection-card-lines"=>V::Array(parse()?.as_array()?.iter().map(fields).collect::<Option<_>>()?),

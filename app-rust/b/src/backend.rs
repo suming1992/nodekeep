@@ -8,6 +8,7 @@ type Res<T=()> = Result<T,JsValue>;
 pub(super) struct Manager {
     serial:u64,
     pending:Option<AbortController>,
+    checks:Vec<AbortController>,
     edit:Option<Backend>,
     drag:Option<SortDrag>,
     pub(super) connected:bool,
@@ -54,10 +55,15 @@ enum Check { Preview,Retry,Save,Login(bool) }
 impl App{
     fn dialog(&self,id:&str)->Res<HtmlDialogElement>{Ok(element(&self.document,id)?.dyn_into()?)}
     fn cancel_probe(&mut self){
+        for check in self.manager.checks.drain(..){check.abort()}
         self.manager.serial+=1;
         if let Some(c)=self.manager.pending.take(){c.abort()}
     }
     pub(super) fn reset_manager(&mut self){
+        if let Some(menu)=self.document.get_element_by_id("backend-menu"){
+            if menu.matches(":popover-open").unwrap_or(false){let _=menu.unchecked_ref::<HtmlElement>().hide_popover();}
+            menu.set_text_content(None);
+        }
         self.cancel_probe();
         self.manager.edit=None;
         self.manager.race+=1;
@@ -160,8 +166,8 @@ impl App{
         element(&self.document,"be-save")?.toggle_attribute_with_force("disabled",mode!=Check::Preview)?;
         let start=monotonic_ms();
         spawn_local(async move{
-            let password=if mode==Check::Preview{""}else{&b.password};
-            let result=transport::probe(&w,&b.endpoint,password,ctrl).await;
+            let password=(mode!=Check::Preview).then_some(b.password.as_str());
+            let result=transport::check_version(&w,&b.endpoint,password,ctrl).await;
             run(move|a|{
                 if a.manager.serial!=serial{return Ok(())}
                 a.manager.pending=None;
@@ -197,8 +203,16 @@ impl App{
         });
         Ok(())
     }
+    fn save_failed(&self)->bool{
+        let message=self.prefs.language.text("Save failed","保存失败");
+        if let Some(state)=self.document.get_element_by_id("be-state"){
+            let _=state.set_attribute("data-phase","failed");
+            state.set_text_content(Some(message));
+        }else{ui::notice("backend",message,"failure")}
+        false
+    }
     fn store_backends(&mut self,mut next:Preferences)->Res<bool>{
-        let Some(s)=self.storage.as_ref()else{return Ok(false)};
+        let Some(s)=self.storage.as_ref()else{return Ok(self.save_failed())};
         let current=Preferences::load(&self.window,Some(s));
         if current.backends!=self.prefs.backends||current.active_id!=self.prefs.active_id{
             self.reload_preferences(false)?;
@@ -208,10 +222,10 @@ impl App{
         next.theme=current.theme;
         for old in &current.backends{
             if next.backend(&old.id).is_none_or(|b|b.password!=old.password)&&crate::migration::erase_legacy_password(s,&old.id).is_err(){
-                self.feedback("Save failed","保存失败");return Ok(false)
+                return Ok(self.save_failed())
             }
         }
-        if next.save(Some(s)).is_err(){self.feedback("Save failed","保存失败");return Ok(false)}
+        if next.save(Some(s)).is_err(){return Ok(self.save_failed())}
         let changed=next.active_backend()!=self.prefs.active_backend();
         self.adopt_preferences(next);
         if changed{
@@ -233,6 +247,7 @@ impl App{
             next.active_id=Some(id)
         }
         if self.store_backends(next)?{
+            if setup&&self.session.borrow().profile.is_none(){self.change_connection(self.prefs.active_backend().cloned())}
             if edited{self.list(true)?}
             else{
                 self.dialog("be-manager")?.close();
@@ -284,15 +299,16 @@ impl App{
             html=format!("<header class=dialog-head>{}<button data-action=be-close aria-label='{}'>{}</button></header><div class=dialog-body data-sort-list=backends data-sort-axis=y>",t("Backends","后端"),t("Close","关闭"),icons::X_MARK);
         }
         for (i,b) in self.prefs.backends.iter().enumerate(){
+            let key=escape(&b.id);
             let current=self.prefs.active_id.as_ref()==Some(&b.id);
             let f=Fields::new(Some(b));
             let address=if manage&&b.label.is_some(){format!("<small>{}:{}</small>",escape(&f.host),f.port)}else{String::new()};
             html.push_str(&format!("<section class=be-row data-sort-item='{i}' aria-current='{current}'>"));
             if manage{html.push_str(&format!("<button data-sort-handle aria-label='{}'>{}</button>",t("Drag","拖动"),icons::CHEVRON_UP_DOWN))}
-            html.push_str(&format!("<button data-action='be-switch-{i}'><i class=be-dot></i><span>{} <em>sing-box gRPC</em>{address}</span><small></small></button>",escape(&name(b))));
+            html.push_str(&format!("<button data-backend='{key}' data-action='be-switch-{i}'><i class=be-dot></i><span>{} <em>sing-box gRPC</em>{address}</span><small></small></button>",escape(&name(b))));
             if manage{
                 for (op,title,icon) in [("edit",t("Edit","修改"),icons::PENCIL_SQUARE),("delete",t("Delete","删除"),icons::TRASH)]{
-                    html.push_str(&format!("<button data-action='be-{op}-{i}' aria-label='{title}'>{icon}</button>"))
+                    html.push_str(&format!("<button data-backend='{key}' data-action='be-{op}-{i}' aria-label='{title}'>{icon}</button>"))
                 }
             }
             html.push_str("</section>");
@@ -315,9 +331,10 @@ impl App{
                 row.set_attribute("data-phase",if self.session.borrow().phase==Phase::Online{"online"}else{"failed"})?;
             }else{
                 let b=b.clone();let w=self.window.clone();
+                let c=AbortController::new()?;
+                self.manager.checks.push(c.clone());
                 spawn_local(async move{
                     let start=monotonic_ms();
-                    let Ok(c)=AbortController::new()else{return};
                     let ok=transport::probe(&w,&b.endpoint,&b.password,c).await.is_ok();
                     let _=row.set_attribute("data-phase",if ok{"online"}else{"failed"});
                     if ok&&let Ok(Some(ms))=row.query_selector("button>small"){ms.set_text_content(Some(&format!("{:.0} ms",monotonic_ms()-start)))}
@@ -359,8 +376,8 @@ impl App{
             "be-try"=>{self.change_connection(self.prefs.active_backend().cloned());self.refresh()},
             "be-race"=>{self.race();Ok(())},
             _=>{
-                let Some((op,i))=action.rsplit_once('-')else{return Ok(())};
-                let Some(i)=i.parse::<usize>().ok()else{return Ok(())};
+                let Some((op,id))=action.split_once(':')else{return Ok(())};
+                let Some(i)=self.prefs.backends.iter().position(|b|b.id==id)else{return Ok(())};
                 let Some(b)=self.prefs.backends.get(i).cloned()else{return Ok(())};
                 match op{
                     "be-edit"=>{
@@ -395,14 +412,15 @@ impl App{
         let Some(b)=self.prefs.active_backend()else{return Ok(())};
         let t=|e,c|self.prefs.language.text(e,c);
         let i=self.prefs.backends.iter().position(|v|v==b).unwrap();
-        let mut html=format!("<header>{} {}</header><div>{}</div><small>{}</small><p>{}</p><footer><button data-action=be-try>{}</button><button data-action=be-edit-{i}>{}</button></footer>",
+        let key=escape(&b.id);
+        let mut html=format!("<header>{} {}</header><div>{}</div><small>{}</small><p>{}</p><footer><button data-action=be-try>{}</button><button data-backend='{key}' data-action=be-edit-{i}>{}</button></footer>",
             icons::EXCLAMATION_TRIANGLE,t("Connection failed","连接失败"),escape(&name(b)),escape(&b.endpoint),
             if phase==Phase::Rejected{t("Authentication failed","认证失败")}else{t("Cannot connect. Check settings.","后端连接失败，请检查配置信息")},
             if phase==Phase::Connecting{t("Connecting…","正在连接...")}else{t("Retry","重试")},t("Edit backend","修改后端配置"));
         if self.prefs.backends.len()>1{
             html.push_str(t("Switch backend","切换到其他后端"));
             for (j,other) in self.prefs.backends.iter().enumerate(){
-                if i!=j{html.push_str(&format!("<button data-action=be-switch-{j}>{}</button>",escape(&name(other))))}
+                if i!=j{html.push_str(&format!("<button data-backend='{}' data-action=be-switch-{j}>{}</button>",escape(&other.id),escape(&name(other))))}
             }
             html.push_str(&format!("<button data-action=be-race>{}</button>",t("First available backend","切换到第一个可用的后端")))
         }

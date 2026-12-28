@@ -30,7 +30,7 @@ impl Reader{
             let cached=self.blocks.borrow().iter().find(|(n,_)|*n==index).map(|(_,v)|v.clone());
             let bytes=if let Some(v)=cached{v}else{
                 let val=chunk(&self.id,index).await?;
-                if !val.is_instance_of::<js_sys::Uint8Array>(){return Err(JsValue::NULL)}
+                if !val.is_instance_of::<js_sys::Uint8Array>(){return Err(JsValue::UNDEFINED)}
                 let bytes=Rc::new(js_sys::Uint8Array::new(&val).to_vec());
                 let mut cache=self.blocks.borrow_mut();
                 if cache.len()>=8{cache.pop_front();}
@@ -113,7 +113,8 @@ impl Reader{
         let latest=async{
             let file=source(url,true).await?;
             let result=Self::open(&file).await;
-            commit(url,&file,result.is_ok()).await?;
+            let winner=commit(url,&file,result.is_ok()).await?;
+            if winner.is_object(){return Self::open(&winner).await}
             result
         }.await;
         latest.or_else(|e|old.ok_or(e))
@@ -135,16 +136,25 @@ impl Reader{
             }else{let len=self.width/2;number(&v[side*len..(side+1)*len])}
         }
         if node<=self.count{return Ok(V::Null)}
-        let at=(node-self.count).checked_add(self.base-16).filter(|n|*n>=self.base).ok_or(JsValue::NULL)?;
+        let Some(at)=(node-self.count).checked_add(self.base-16).filter(|n|*n>=self.base)else{return Ok(V::Null)};
         if let Some(record)=self.records.borrow().get(&at){return Ok(record.clone())}
-        let v=self.decode(at,0,&mut 8192).await?.0;
+        let v=match self.decode(at,0,&mut 8192).await{
+            Ok((v,_))=>v,
+            Err(e) if e.is_null()=>V::Null,
+            Err(e)=>return Err(e)
+        };
         let mut cache=self.records.borrow_mut();
         if cache.len()>=512{cache.pop_first();}
         cache.insert(at,v.clone());Ok(v)
     }
 }
 
-type Pair=(Reader,Reader);
+struct Pair(Reader,Reader);
+impl Pair{
+    async fn lookup(&self,ip:IpAddr)->Result<(V,V)>{
+        Ok((self.0.lookup(ip).await?,self.1.lookup(ip).await?))
+    }
+}
 type Answers=BTreeMap<IpAddr,String>;
 #[derive(Default)]
 struct Pending{
@@ -173,18 +183,20 @@ impl Geo{
         let p=self.pending.borrow();
         p.revision!=self.revision||p.failed&&monotonic_ms()>=p.due
     }
+    pub fn resolved(&self,s:&str)->bool{
+        self.failed||s.parse::<IpAddr>().ok().is_none_or(|ip|self.values.contains_key(&ip))
+    }
     pub fn value(&self,s:&str)->String{
         if self.key.is_none(){return String::new()}
         s.parse::<IpAddr>().ok().and_then(|ip|self.values.get(&ip).cloned()).unwrap_or_default()
     }
-    pub fn sync(&mut self,enabled:bool,generation:u64,lang:Language,data:&crate::connections::Snapshot,paused:bool){
+    pub fn sync(&mut self,enabled:bool,generation:u64,lang:Language,data:&crate::connections::Snapshot){
         let key=enabled.then(||(generation,url("geoip-country-database-url","Country"),url("geoip-asn-database-url","ASN")));
         if key!=self.key{
             *self=Self::default();self.key=key;
             crate::ui::notice("geo","","info");
         }
         let Some((_,country,asn))=self.key.clone()else{return};
-        if paused{if self.revision==0&&self.values.is_empty(){self.loading=true}return}
         let mut p=self.pending.borrow_mut();
         self.revision=p.revision;
         self.failed=p.failed;
@@ -209,7 +221,7 @@ impl Geo{
         let weak=Rc::downgrade(&self.pending);
         wasm_bindgen_futures::spawn_local(async move{
             let result:Result<()>=async{
-                let pair=if let Some(readers)=readers{readers}else{
+                let mut pair=if let Some(readers)=readers{readers}else{
                     use std::{future::Future,task::Poll};
                     let mut first=std::pin::pin!(Reader::load(&country));
                     let mut second=std::pin::pin!(Reader::load(&asn));
@@ -221,15 +233,21 @@ impl Geo{
                     }).await;
                     let (a,b)=(a.unwrap()?,b.unwrap()?);
                     let Some(p)=weak.upgrade()else{return Ok(())};
-                    let pair=Rc::new((a,b));
+                    let pair=Rc::new(Pair(a,b));
                     p.borrow_mut().readers=Some(pair.clone());
                     crate::ui::notice("geo","","info");
                     pair
                 };
                 for ip in ips{
                     if weak.strong_count()==0{return Ok(())}
-                    let a=pair.0.lookup(ip).await?;
-                    let b=pair.1.lookup(ip).await?;
+                    let mut records=pair.lookup(ip).await;
+                    if records.as_ref().err().is_some_and(|e|e.is_undefined()){
+                        // A chunk was evicted since open. Revalidate both manifests once.
+                        pair=Rc::new(Pair(Reader::load(&country).await?,Reader::load(&asn).await?));
+                        if let Some(p)=weak.upgrade(){p.borrow_mut().readers=Some(pair.clone())}
+                        records=pair.lookup(ip).await;
+                    }
+                    let (a,b)=records?;
                     let names=&a["country"]["names"];
                     let country=names[lang.code()].as_str().or_else(||names["en"].as_str())
                         .filter(|v|!v.is_empty()).or_else(||a["country"]["iso_code"].as_str()).unwrap_or("");
@@ -249,6 +267,8 @@ impl Geo{
                     p.backoff=(p.backoff*2.).clamp(60000.,1800000.);
                     p.due=monotonic_ms()+p.backoff;
                 }else{p.failed=false;p.backoff=0.}
+                drop(p);
+                crate::browser::publish_geo();
             }
         });
     }

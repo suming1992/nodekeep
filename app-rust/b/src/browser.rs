@@ -87,6 +87,14 @@ impl Drop for App {
     }
 }
 
+pub fn publish_geo(){
+    APP.with(|slot|{
+        if let Some(app)=slot.borrow().as_ref()
+            &&let Some(page)=app.borrow().page.as_ref().and_then(|p|p.connections.clone()){
+            let _=page.refresh();
+        }
+    })
+}
 pub fn publish_logs(tail: bool) {
     APP.with(|slot| {
         let slot = slot.borrow();
@@ -194,6 +202,9 @@ impl App {
         if self.route!=Some(route){element(&self.document,"skip-notice")?.set_attribute("hidden","")?;}
         if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
             self.feedback("", "");
+        }
+        if self.route==Some(Route::Setup)&&route!=Route::Setup&&self.session.borrow().profile.is_none(){
+            self.change_connection(self.prefs.active_backend().cloned());
         }
         self.reset_manager();
         self.page.take();
@@ -480,7 +491,12 @@ pub fn start() -> Result<(), JsValue> {
         }
         let action = event.target().and_then(|target| target.dyn_into::<Element>().ok())
             .and_then(|target| target.closest("[data-action]").ok().flatten())
-            .and_then(|target| target.get_attribute("data-action"));
+            .and_then(|target| {
+                let op=target.get_attribute("data-action")?;
+                if let Some(id)=target.get_attribute("data-backend"){
+                    Some(format!("{}:{id}",op.rsplit_once('-')?.0))
+                }else{Some(op)}
+            });
         if let (Some(action), Some(app)) = (action, weak.upgrade()) { guarded(&app, |state| state.action(&action)); }
     })?;
     let weak = Rc::downgrade(&app);
