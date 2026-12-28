@@ -65,7 +65,7 @@ pub fn notice(id:&str,text:&str,kind:&str){
     let _=host.unchecked_ref::<web_sys::HtmlElement>().show_popover();
 }
 pub fn confirmation(id:&str,title:&str,cancel:&str,ok:&str)->String{
-    format!(r#"<dialog id="{id}" class="ui-dialog ui-confirm"><div class="dialog-body"><p>{}</p><button autofocus data-close-dialog>{cancel}</button><button data-confirm>{ok}</button></div></dialog>"#,escape(title))
+    format!(r#"<dialog id="{id}" class="ui-dialog ui-confirm"><div class="dialog-body"><p>{}</p><div class="ui-confirm-actions"><button autofocus data-close-dialog>{cancel}</button><button data-confirm>{ok}</button></div></div></dialog>"#,escape(title))
 }
 
 // Keep layout work outside the animation. The browser interpolates the visual
