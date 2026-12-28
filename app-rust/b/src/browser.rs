@@ -279,12 +279,12 @@ impl App {
             Route::Connections => {
                 let list = element(&self.document, "connections")?;
                 list.set_text_content(None);
-                set_text(&self.document, "connection-count", &format!("{} · {}", lang.text("Active connections", "活动连接"), data.connections.len()));
-                for connection in data.connections.values().take(100) {
+                set_text(&self.document, "connection-count", &format!("{} · {}", lang.text("Active connections", "活动连接"), data.connections.published().active.len()));
+                for connection in data.connections.published().active.values().take(100) {
                     let row = self.document.create_element("tr")?;
                     row.set_attribute("data-id", &connection.id)?;
                     let host = if connection.domain.is_empty() { &connection.destination } else { &connection.domain };
-                    for value in [host.to_owned(), connection.upload.to_string(), connection.download.to_string()] {
+                    for value in [host.to_owned(), connection.uplink_total.to_string(), connection.downlink_total.to_string()] {
                         let cell = self.document.create_element("td")?;
                         cell.set_text_content(Some(&value));
                         row.append_child(&cell)?;

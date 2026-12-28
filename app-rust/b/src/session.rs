@@ -2,7 +2,7 @@ use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport:
 use crate::envelope::{Failure, Retry, Startup};
 use js_sys::ArrayBuffer;
 use prost::Message;
-use std::{cell::RefCell, collections::{BTreeMap, VecDeque}, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
@@ -14,7 +14,7 @@ use crate::traffic::Traffic;
 
 #[derive(Default)]
 pub struct Data {
-    pub connections: BTreeMap<String, wire::ConnectionRow>,
+    pub connections: crate::connections::Connections,
     pub logs: Logs,
     pub groups: Vec<wire::Group>,
     pub samples: VecDeque<Traffic>,
@@ -35,25 +35,7 @@ impl Data {
             }
             Stream::Connections => {
                 let batch: wire::ConnectionEvents = decode(bytes)?;
-                if batch.reset { self.connections.clear(); }
-                for event in batch.events {
-                    match event.kind {
-                        0 => {
-                            if let Some(mut connection) = event.connection {
-                                connection.id = event.id;
-                                self.connections.insert(connection.id.clone(), connection);
-                            }
-                        }
-                        1 => {
-                            if let Some(row) = self.connections.get_mut(&event.id) {
-                                row.upload = row.upload.saturating_add(event.upload);
-                                row.download = row.download.saturating_add(event.download);
-                            }
-                        }
-                        2 => { self.connections.remove(&event.id); }
-                        _ => {}
-                    }
-                }
+                self.connections.apply(batch, reconnect);
             }
             Stream::Groups => self.groups = decode::<wire::Groups>(bytes)?.groups,
             Stream::Status => {

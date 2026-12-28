@@ -70,7 +70,8 @@ pub struct ConnectionEvents {
     pub reset: bool,
 }
 
-#[derive(Message)]
+#[derive(Clone, Message, serde::Serialize)]
+#[serde(rename_all="camelCase")]
 pub struct ConnectionEvent {
     #[prost(int32, tag = "1")]
     pub kind: i32,
@@ -78,22 +79,81 @@ pub struct ConnectionEvent {
     pub id: String,
     #[prost(message, optional, tag = "3")]
     pub connection: Option<ConnectionRow>,
-    #[prost(uint64, tag = "4")]
-    pub upload: u64,
-    #[prost(uint64, tag = "5")]
-    pub download: u64,
+    #[prost(int64, tag = "4")]
+    pub uplink_delta: i64,
+    #[prost(int64, tag = "5")]
+    pub downlink_delta: i64,
+    #[prost(int64, tag = "6")]
+    pub closed_at: i64,
 }
 
-#[derive(Message)]
+#[derive(Clone, Message, serde::Serialize)]
+#[serde(rename_all="camelCase")]
 pub struct ConnectionRow {
     #[prost(string, tag = "1")]
     pub id: String,
+    #[prost(string, tag = "2")]
+    pub inbound: String,
+    #[prost(string, tag = "3")]
+    pub inbound_type: String,
+    #[prost(int32, tag = "4")]
+    pub ip_version: i32,
+    #[prost(string, tag = "5")]
+    pub network: String,
+    #[prost(string, tag = "6")]
+    pub source: String,
     #[prost(string, tag = "7")]
     pub destination: String,
     #[prost(string, tag = "8")]
     pub domain: String,
-    #[prost(uint64, tag = "16")]
-    pub upload: u64,
-    #[prost(uint64, tag = "17")]
-    pub download: u64,
+    #[prost(string, tag = "9")]
+    pub protocol: String,
+    #[prost(string, tag = "10")]
+    pub user: String,
+    #[prost(string, tag = "11")]
+    pub from_outbound: String,
+    #[prost(int64, tag = "12")]
+    pub created_at: i64,
+    #[prost(int64, tag = "13")]
+    pub closed_at: i64,
+    #[prost(int64, tag = "14")]
+    pub uplink: i64,
+    #[prost(int64, tag = "15")]
+    pub downlink: i64,
+    #[prost(int64, tag = "16")]
+    pub uplink_total: i64,
+    #[prost(int64, tag = "17")]
+    pub downlink_total: i64,
+    #[prost(string, tag = "18")]
+    pub rule: String,
+    #[prost(string, tag = "19")]
+    pub outbound: String,
+    #[prost(string, tag = "20")]
+    pub outbound_type: String,
+    #[prost(string, repeated, tag = "21")]
+    pub chain_list: Vec<String>,
+    #[prost(message, optional, tag = "22")]
+    pub process_info: Option<ProcessInfo>,
+}
+
+#[derive(Clone, Message, serde::Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct ProcessInfo {
+    #[prost(uint32, tag = "1")]
+    pub process_id: u32,
+    #[prost(int32, tag = "2")]
+    pub user_id: i32,
+    #[prost(string, tag = "3")]
+    pub user_name: String,
+    #[prost(string, tag = "4")]
+    pub process_path: String,
+    #[prost(string, repeated, tag = "5")]
+    pub package_names: Vec<String>,
+}
+
+#[derive(Clone, Message, serde::Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct CloseConnectionRequest {
+    #[prost(string, tag = "1")]
+    pub id: String,
 }

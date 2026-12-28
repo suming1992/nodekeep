@@ -29,5 +29,7 @@ mod settings;
 mod transport;
 #[cfg(target_arch = "wasm32")]
 mod view;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 mod wire;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod connections;
