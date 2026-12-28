@@ -64,6 +64,8 @@ pub fn shell() -> impl IntoView {
         <div id="workspace">
             <div id="notices">
                 <div id="connection-status" role="status"></div>
+                <div id="storage-warning" hidden>"设置存储异常，自动断开已禁用。请先备份、允许存储或释放空间，再用可读设置恢复。 Storage error. Back up, free space and restore readable settings."
+                    <button data-action="recover-storage">"恢复并保存 / Restore"</button></div>
                 <p id="feedback" role="status"></p>
                 <div id="log-warning" hidden>
                     <span role="alert" id="log-error"></span>

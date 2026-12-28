@@ -328,6 +328,14 @@ impl Page {
         Ok(el)
     }
 
+    pub fn sync_settings(&self)->Result {
+        if let Some(raw)=self.storage.as_ref().and_then(|s|crate::migration::read(s,KEY))
+            &&let Ok(mut cfg)=serde_json::from_str::<Options>(&raw){
+            cfg.migrate_labels();
+            let mut s=self.state.borrow_mut();s.cfg=cfg;s.revision=None;
+        }
+        self.refresh()
+    }
     pub fn refresh(&self) -> Result {
         let session = self.session.borrow();
         let c = &session.data.connections;

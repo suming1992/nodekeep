@@ -3,7 +3,7 @@
 use crate::{settings,log_settings,connection_fields};
 use serde_json::{Value as V,json};
 use web_sys::Storage;
-use std::{collections::BTreeMap,cell::RefCell};
+use std::{collections::BTreeMap,cell::{Cell,RefCell}};
 pub const KEY:&str="nodekeep-rust-b/settings-v2";
 pub const C:&str="nodekeep-rust-b/connections-v1";
 pub const L:&str=log_settings::KEY;
@@ -11,20 +11,76 @@ pub const P:&str=settings::KEY;
 pub type Map=BTreeMap<String,String>;
 thread_local!{ static CURRENT:RefCell<Option<Map>>=const{RefCell::new(None)}; }
 
-pub fn load(s:&Storage)->Result<Map,()>{
+thread_local! {
+    static UNSAFE:Cell<bool>=const{Cell::new(true)};
+    static MEMORY_ONLY:Cell<bool>=const{Cell::new(false)};
+}
+pub fn unsafe_storage()->bool{UNSAFE.with(Cell::get)}
+fn quarantine(m:&mut Map){
+    UNSAFE.with(|v|v.set(true));
+    for k in ["automatic-disconnection","auto-disconnect-idle-udp","disconnect-on-rule-disable"]{
+        m.insert(slot(k),"false".into());
+    }
+}
+fn isolate(m:&mut Map)->bool{
+    let mut bad=false;
+    for k in [P,L,C] {
+        let Some(raw)=m.get(k)else{continue};
+        let valid=match k{
+            P=>serde_json::from_str::<settings::Preferences>(raw).is_ok(),
+            C=>serde_json::from_str::<connection_fields::Options>(raw).is_ok(),
+            _=>object(m,k).is_ok()
+        };
+        if !valid{
+            m.remove(k);
+            if k==P{m.insert(P.into(),json!({"backends_imported":true,"backends":[]}).to_string());}
+            bad=true;
+        }
+    }
+    if bad{quarantine(m)}
+    bad
+}
+fn snapshot(s:&Storage)->Result<Map,()>{
     let raw=s.get_item(KEY).map_err(|_|())?.ok_or(())?;
-    serde_json::from_str(&raw).map_err(|_|())
+    let mut m=serde_json::from_str::<Map>(&raw).map_err(|_|())?;
+    if !m.contains_key(P){return Err(())}
+    isolate(&mut m);
+    Ok(m)
+}
+pub fn load(s:&Storage)->Result<Map,()>{
+    if MEMORY_ONLY.with(Cell::get)&&s.get_item(KEY).map_err(|_|())?.is_none(){
+        return CURRENT.with(|v|v.borrow().clone()).ok_or(())
+    }
+    snapshot(s)
 }
 pub fn commit(s:&Storage,m:Map)->Result<(),()>{
     s.set_item(KEY,&serde_json::to_string(&m).map_err(|_|())?).map_err(|_|())?;
+    MEMORY_ONLY.with(|v|v.set(false));
     CURRENT.with(|v|v.replace(Some(m)));
     Ok(())
 }
-pub fn reload(s:&Storage){CURRENT.with(|v|v.replace(load(s).ok()));}
-pub fn read(s:&Storage,k:&str)->Option<String>{
-    CURRENT.with(|v| match v.borrow().as_ref(){
-        Some(m)=>m.get(k).cloned(),None=>s.get_item(k).ok().flatten()
+pub fn recover(s:&Storage)->Result<(),()>{
+    let mut m=load(s).or_else(|_|CURRENT.with(|v|v.borrow().clone()).ok_or(()))?;
+    quarantine(&mut m);
+    commit(s,m)?;
+    UNSAFE.with(|v|v.set(false));
+    Ok(())
+}
+pub fn reload(s:&Storage)->Vec<String>{
+    let mut next=snapshot(s).unwrap_or_else(|_|{
+        let mut m=CURRENT.with(|v|v.borrow().clone()).unwrap_or_default();
+        quarantine(&mut m);m
+    });
+    if unsafe_storage(){quarantine(&mut next)}
+    CURRENT.with(|v|{
+        let mut current=v.borrow_mut();
+        let old=current.get_or_insert_with(Map::new);
+        let diff=old.keys().chain(next.keys()).filter(|k|old.get(*k)!=next.get(*k)).cloned().collect();
+        *old=next;diff
     })
+}
+pub fn read(_s:&Storage,k:&str)->Option<String>{
+    CURRENT.with(|v|v.borrow().as_ref()?.get(k).cloned())
 }
 pub fn write(s:&Storage,k:&str,val:&str)->Result<(),()>{
     let mut m=load(s)?;
@@ -140,13 +196,27 @@ pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
     m.insert(C.into(),c.to_string());m.insert(L.into(),l.to_string());m.insert(P.into(),p.to_string());Ok(())
 }
 pub fn init(s:&Storage)->Result<(),()>{
+    seed(s).inspect_err(|_|{
+        let mut m=Map::new();
+        m.insert(P.into(),json!({"backends_imported":true}).to_string());
+        quarantine(&mut m);
+        CURRENT.with(|v|v.replace(Some(m)));
+    })
+}
+fn seed(s:&Storage)->Result<(),()>{
     let read=|k:&str|s.get_item(k).map_err(|_|());
-    if read(KEY)?.is_some(){let m=load(s)?;CURRENT.with(|v|v.replace(Some(m)));return Ok(())}
+    UNSAFE.with(|v|v.set(false));
+    if read(KEY)?.is_some(){
+        let m=snapshot(s)?;
+        CURRENT.with(|v|v.replace(Some(m)));
+        return Ok(())
+    }
     let stable=read("nodekeep-beta/reset")?.is_none();
     let old=|k:&str|->Result<Option<String>,()>{let own=read(&format!("nodekeep-beta/{k}"))?;
         if own.is_none()&&stable&&!k.starts_with("cache/"){read(k)}else{Ok(own)}};
     let mut m=Map::new();let mut changes=Map::new();
     for k in [C,L,P]{if let Some(v)=read(k)?{m.insert(k.into(),v);}}
+    isolate(&mut m);
     for k in keys(){
         let mut val=read(&slot(k))?.or(old(&format!("config/{k}"))?);
         if val.is_none(){val=match k{
@@ -173,7 +243,7 @@ pub fn init(s:&Storage)->Result<(),()>{
         }
     }
     let mut p=object(&m,P)?;
-    if let Some(raw)=old("setup/api-list")?&&let Ok(list)=serde_json::from_str::<Vec<V>>(&raw){
+    if p["backends_imported"]!=true&&let Some(raw)=old("setup/api-list")?&&let Ok(list)=serde_json::from_str::<Vec<V>>(&raw){
         let active=old("setup/active-uuid")?;
         if p["backends"].is_null(){p["backends"]=json!([])}
         for entry in &list{
@@ -186,5 +256,11 @@ pub fn init(s:&Storage)->Result<(),()>{
     if p["language"].is_null()&&!changes.contains_key("language")&&web_sys::window().and_then(|w|w.navigator().language()).is_some_and(|l|l.starts_with("zh")){p["language"]=json!("Chinese")}
     p["imported"]=json!(true);p["backends_imported"]=json!(true);m.insert(P.into(),p.to_string());
     project(&mut m,&changes,true)?;
-    commit(s,m)
+    if unsafe_storage(){quarantine(&mut m)}
+    if commit(s,m.clone()).is_err(){
+        quarantine(&mut m);
+        MEMORY_ONLY.with(|v|v.set(true));
+        CURRENT.with(|v|v.replace(Some(m)));
+    }
+    Ok(())
 }

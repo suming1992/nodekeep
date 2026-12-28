@@ -1,4 +1,4 @@
-use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Import, Language, Preferences, Theme}, view::{self, Route}};
+use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences, Theme}, view::{self, Route}};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
@@ -402,19 +402,18 @@ impl App {
         self.feedback_lifetime.set(FeedbackLifetime::Page);
     }
 
-    fn report_skipped(&self, applied: bool, skipped: u32) {
-        let message = match (self.prefs.language, applied) {
-            (Language::English, true) => format!("Imported supported settings. Invalid values skipped: {skipped}."),
-            (Language::English, false) => format!("No supported settings found. Invalid values skipped: {skipped}."),
-            (Language::Chinese, true) => format!("已导入支持的设置，跳过 {skipped} 个无效值。"),
-            (Language::Chinese, false) => format!("未找到可导入的设置，跳过 {skipped} 个无效值。"),
-        };
-        self.feedback_lifetime.set(FeedbackLifetime::Page);
-        set_text(&self.document, "feedback", &message);
+    fn storage_warning(&self)->Result<(),JsValue>{
+        let warn=element(&self.document,"storage-warning")?;
+        warn.toggle_attribute_with_force("hidden",!crate::migration::unsafe_storage())?;
+        Ok(())
     }
-
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            "recover-storage"=>{
+                if self.storage.as_ref().is_some_and(|s|crate::migration::recover(s).is_ok()){
+                    self.storage_warning()?;self.reload_preferences(false)?;
+                }else{self.feedback("Enable storage or free space first","请允许本地存储或清理空间后重试")}
+            }
             "import-file"|"export-settings"|"import-url"|"reset-settings"|"save-import"=>{
                 if self.storage.as_ref().is_none_or(|s|crate::transfer::action(&self.window,s,action).is_err()){self.feedback("Settings operation failed","设置操作失败")}
             }
@@ -589,22 +588,22 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let storage = Listener::new(&window, "storage", move |event| {
         let event: StorageEvent = event.unchecked_into();
-        if event.key().is_none_or(|k|k==crate::migration::KEY) && let Some(app)=weak.upgrade(){
-            if let Some(s)=&app.borrow().storage {crate::migration::reload(s);}
-            guarded(&app,|a|{a.reload_logs();a.reload_preferences(false)});
-        }
-        if event.key().is_some_and(|key| key.ends_with("config/is-sidebar-collapsed") || key.ends_with("config/split-overview-page"))
-            && let Some(app) = weak.upgrade() {
-            let app = app.borrow();
-            if let Some(route) = app.route { let _ = app.navigation(route); }
-        }
-        if event.key().is_none_or(|key| key == crate::log_settings::KEY) && let Some(app) = weak.upgrade() {
-            let app = app.borrow();
-            app.reload_logs();
-            if let Some(page) = app.page.as_ref().and_then(|p| p.logs.as_ref()) { let _ = page.sync_settings(); }
-        }
-        if event.key().is_none_or(|key| key == settings::KEY) && let Some(app) = weak.upgrade() {
-            guarded(&app, |app| app.reload_preferences(true));
+        if event.key().is_none_or(|k|k==crate::migration::KEY)&&let Some(app)=weak.upgrade(){
+            guarded(&app,|a|{
+                let Some(storage)=&a.storage else{return Ok(())};
+                let changed=crate::migration::reload(storage);
+                let has=|k:&str|changed.iter().any(|v|v==k);
+                a.storage_warning()?;
+                if has(crate::migration::L){a.reload_logs();}
+                if has(crate::migration::P){return a.reload_preferences(true)}
+                if let Some(page)=&a.page{
+                    if has(crate::migration::L)&&let Some(logs)=&page.logs{logs.sync_settings()?}
+                    if has(crate::migration::C)&&let Some(c)=&page.connections{c.sync_settings()?}
+                    if changed.iter().any(|k|k.contains("/proxies-v1/"))&&let Some(p)=&page.proxies{p.sync_settings()?}
+                }
+                if let Some(route)=a.route&&changed.iter().any(|k|k.contains("/config/")){a.navigation(route)?}
+                Ok(())
+            });
         }
     })?;
     let weak = Rc::downgrade(&app);
@@ -649,6 +648,7 @@ pub fn start() -> Result<(), JsValue> {
         app.timer = Some((timer, tick));
         let backend = app.prefs.active_backend().cloned();
         app.remember_passwords(&app.prefs);
+        app.storage_warning()?;
         app.reload_logs();
         app.change_connection(backend);
         app.apply_preferences();

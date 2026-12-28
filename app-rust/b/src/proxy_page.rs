@@ -143,6 +143,10 @@ impl Page {
         }
         Ok(page)
     }
+    pub fn sync_settings(&self)->Result{
+        self.cfg.replace(Options::load());
+        self.refresh(true)
+    }
     pub fn path(&self,start:String){self.chain.replace((start.clone(),start));self.seen.set(None);}
     fn save_anchor(&self,root:&Element)->Result{
         let Some(store)=web_sys::window().unwrap().session_storage()? else{return Ok(())};

@@ -506,6 +506,7 @@ pub fn set_automatic(enabled:bool){
 
 #[cfg(target_arch="wasm32")]
 pub fn automatic()->bool{
+    if crate::migration::unsafe_storage(){return false}
     UNSAVED_AUTO.with(|v|v.get()).unwrap_or_else(||
         matches!(setting("automatic-disconnection").as_deref(),None|Some("true")))
 }
