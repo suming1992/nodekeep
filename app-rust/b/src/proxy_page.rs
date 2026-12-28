@@ -5,7 +5,13 @@ use wasm_bindgen::{JsCast,JsValue};
 use wasm_bindgen_futures::spawn_local;
 type Result<T=()>=std::result::Result<T,JsValue>;
 type Map<T>=HashMap<String,T>;
-thread_local!{static SEARCH:RefCell<String>=RefCell::default();}
+// The origin must survive a page remount between pointerdown and click.
+// Only scalar identity is retained, never a Page, session or DOM node.
+type Press=(i32,u64,u64,f64);
+thread_local!{
+    static SEARCH:RefCell<String>=RefCell::default();
+    static ORIGIN:Cell<Option<Press>>=const { Cell::new(None) };
+}
 fn read(k:&str,d:&str)->String{setting(k).unwrap_or_else(||d.into())}
 fn flag(k:&str,d:bool)->bool{setting(k).map_or(d,|s|s=="true")}
 fn save(k:&str,v:&str){
@@ -64,7 +70,7 @@ impl Options {
 pub struct Page{
     folders:RefCell<folders::Folders>,drag:RefCell<Option<controls::SortDrag>>,
     root:Element,session:Rc<RefCell<Session>>,lang:Language,controls:RefCell<Controls>,cfg:RefCell<Options>,
-    listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<bool>,painting:Cell<bool>,
+    listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<Option<Press>>,painting:Cell<bool>,
     query:RefCell<String>,shown:RefCell<Vec<String>>,chain:RefCell<(String,String)>,mobile:RefCell<String>,
     panel:bool,scroll:RefCell<Map<i32>>,restore:Cell<bool>,
 }
@@ -91,7 +97,7 @@ impl Page {
         Ok(page)
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
-        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),painting:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
+        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(None),painting:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
         for event in ["wheel","click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
@@ -106,7 +112,15 @@ impl Page {
                         save("manage-hidden-group-mode",if p.cfg.borrow().manage{"false"}else{"true"});
                         p.cfg.replace(Options::load());let _=p.settings();let _=p.refresh(true);
                     }
-                }else{p.held.set(false);let _=p.dragging(&e);if event=="resize"{let _=p.refresh(true);}}
+                }else if event=="pointerup"{
+                    let _=p.dragging(&e);
+                    p.release(&e);
+                }else if event=="resize"{
+                    let _=p.refresh(true);
+                }else{
+                    p.cancel_press();
+                    let _=p.dragging(&e);
+                }
             })?);
         }
         if !panel{
@@ -159,6 +173,24 @@ impl Page {
         }
         Ok(())
     }
+    fn cancel_press(&self){
+        ORIGIN.with(|o|o.set(None));
+        self.held.set(None);
+    }
+    fn release(self:&Rc<Self>,event:&Event){
+        let Some(origin)=ORIGIN.with(Cell::get) else{return};
+        if event.unchecked_ref::<web_sys::PointerEvent>().pointer_id()!=origin.0{return}
+        let weak=Rc::downgrade(self);
+        // A click is dispatched after pointerup. Leave the pressed row untouched
+        // until the click has chosen its target, or until the next task if canceled.
+        let done=wasm_bindgen::closure::Closure::once_into_js(move ||{
+            if ORIGIN.with(Cell::get)==Some(origin) && let Some(page)=weak.upgrade(){
+                page.cancel_press();
+                let _=page.refresh(false);
+            }
+        });
+        let _=web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(),0);
+    }
     fn event(self:&Rc<Self>,e:Event)->Result{
         let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()) else{return Ok(())};
         let kind=e.type_();
@@ -176,7 +208,25 @@ impl Page {
             }
             return Ok(())
         }
-        if kind=="pointerdown"{self.held.set(true);}
+        if kind=="pointerdown"{
+            let pointer=e.unchecked_ref::<web_sys::PointerEvent>();
+            if pointer.is_primary() && pointer.button()==0{
+                let session=self.session.borrow();
+                let origin=Some((pointer.pointer_id(),session.generation,session.proxy_epoch,e.time_stamp()));
+                self.held.set(origin);
+                ORIGIN.with(|o|o.set(origin));
+            }
+        }
+        if matches!(kind.as_str(),"click"|"contextmenu"){
+            let press=ORIGIN.with(Cell::get);
+            self.cancel_press();
+            let s=self.session.borrow();
+            if self.seen.get().is_some_and(|r|r.0!=s.generation) ||
+                press.is_some_and(|(_,g,epoch,_)|g!=s.generation||epoch!=s.proxy_epoch){
+                e.prevent_default();
+                return Ok(())
+            }
+        }
         if kind=="mouseover" && el.closest(".px-name,.px-pill")?.is_some(){
             if let Some(label)=el.closest(".px-name")? && label.scroll_width()<=label.client_width(){return Ok(())}
             if web_sys::window().unwrap().match_media("(hover:none)")?.is_some_and(|m|m.matches()){return Ok(())}
