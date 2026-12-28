@@ -44,6 +44,7 @@ struct State {
     active_count: usize,
     pressed: Option<crate::ui::Press>,
     batch_press: Option<(usize,Vec<String>)>,
+    geo_failed_on_screen: bool,
     geo_guard: Vec<(Rc<Row>,bool)> ,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
@@ -87,7 +88,10 @@ impl State {
         let exclude=if self.cfg.quick{words(&self.cfg.exclude,"i")}else{vec![]};
         self.geo_guard.iter().any(|(row,hit)|{
             let Some(now)=data.active.get(&row.id)else{return false};
-            if now.created_at!=row.created_at||now.destination==row.destination{return false}
+            if now.created_at!=row.created_at{return false}
+            // A failed lookup displayed an empty value. A retry can replace
+            // it while the pointer is down, even for an unchanged address.
+            if now.destination==row.destination&&!self.geo_failed_on_screen{return false}
             let ip=address(&now.destination).0;
             if !self.geo.resolved(ip){return true}
             let geo=self.geo.value(ip);
@@ -401,7 +405,7 @@ impl Page {
             }
             return Ok(())
         }
-        if s.revision==Some(rev)&&!s.geo.dirty(){return Ok(())}
+        if s.revision==Some(rev)&&!s.geo.dirty()&&s.geo_failed_on_screen==s.geo.failed{return Ok(())}
         let enabled=s.geo_enabled(card);
         s.geo.sync(enabled,session.generation,self.lang,c.published());
         s.blocked=s.geo.loading&&s.filtered();
@@ -489,6 +493,7 @@ impl Page {
         let label = if c.paused() {t("Resume", "恢复")} else {t("Pause", "暂停")};
         pause.set_attribute("title", label)?;
         pause.set_attribute("aria-label", label)?;
+        s.geo_failed_on_screen=s.geo.failed;
         s.geo_guard=guard;
         s.rows = rows;
         self.controls.borrow().reposition()?;
