@@ -28,6 +28,14 @@ pub fn read(s:&Storage,k:&str)->Option<String>{
 }
 pub fn write(s:&Storage,k:&str,val:&str)->Result<(),()>{
     let mut m=load(s)?;
+    if k==P {
+        let old=object(&m,P)?;
+        let next:V=serde_json::from_str(val).map_err(|_|())?;
+        if old["theme"]!=next["theme"]&&let Some(t)=next["theme"].as_str(){
+            m.insert(slot("auto-theme"),(t=="System").to_string());
+            if t!="System"{m.insert(slot("default-theme"),t.to_lowercase());}
+        }
+    }
     if k==C {
         let c:V=serde_json::from_str(val).map_err(|_|())?;
         let mut l=object(&m,L)?;
@@ -175,6 +183,7 @@ pub fn init(s:&Storage)->Result<(),()>{
             p["backends"].as_array_mut().ok_or(())?.push(json!(b));
         }
     }
+    if p["language"].is_null()&&!changes.contains_key("language")&&web_sys::window().and_then(|w|w.navigator().language()).is_some_and(|l|l.starts_with("zh")){p["language"]=json!("Chinese")}
     p["imported"]=json!(true);p["backends_imported"]=json!(true);m.insert(P.into(),p.to_string());
     project(&mut m,&changes,true)?;
     commit(s,m)

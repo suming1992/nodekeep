@@ -59,7 +59,7 @@ fn valid_url(w:&Window,s:&str)->Result<Url,JsValue>{
     Ok(url)
 }
 fn input(w:&Window,k:&str)->Result<HtmlInputElement,JsValue>{
-    w.document().and_then(|d|d.get_element_by_id(k)).ok_or(JsValue::NULL)?.dyn_into()
+    Ok(w.document().and_then(|d|d.get_element_by_id(k)).ok_or(JsValue::NULL)?.dyn_into()?)
 }
 pub fn mount(w:&Window,s:&Storage){
     if let Ok(el)=input(w,URL){el.set_value(&read(s,&slot(URL)).unwrap_or(DEFAULT.into()))}
