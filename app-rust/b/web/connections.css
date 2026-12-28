@@ -1,19 +1,16 @@
 #page:has(#connections){display:flex;flex-direction:column;overflow:hidden;padding:0;border:none;background:var(--background)}
 #page:has(#connections) h1{display:none}
-#connections{display:flex;flex-direction:column;min-height:0;flex:1;container-type:inline-size;font-size:14px;--muted:light-dark(#737374,#9f9fa1);--num:light-dark(#6e6e70,#9f9fa1);--soft:light-dark(#737374,#89898b)}
+#connections{display:flex;flex-direction:column;min-height:0;flex:1;container-type:inline-size;font-size:14px;--muted:light-dark(color-mix(in oklab,var(--text) 62%,transparent),color-mix(in oklab,var(--text) 60%,transparent));--num:light-dark(color-mix(in oklab,var(--text) 64%,transparent),var(--muted));--soft:light-dark(var(--muted),color-mix(in oklab,var(--text) 50%,transparent))}
 #connections :is(button,select,input,textarea){font:inherit;color:inherit;background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:4px 10px;min-width:0;height:32px}
 #connections :is(input[type=checkbox],input[type=radio]){height:16px;width:16px}
 #connections textarea{height:76px;border-radius:8px}
 #connections button{cursor:pointer;white-space:nowrap}
 #connections button:hover{background:var(--selection)}
-#connections button[aria-pressed=true]{background:var(--color-primary);color:var(--panel)}
 #connections button:disabled{opacity:.4;cursor:default}
 #connections svg{display:block;width:16px;height:16px;pointer-events:none}
 .cn-tools,.cn-actions,.cn-tabs{display:flex;align-items:center;gap:6px}
 .cn-tools{padding:8px;flex-wrap:wrap;gap:8px}
 #connections .cn-tabs{gap:0}
-#connections .cn-tabs button:first-child{border-radius:18px 0 0 18px}
-#connections .cn-tabs button:last-child{border-radius:0 18px 18px 0}
 #connections .cn-actions button{padding:7px;width:32px}
 #cn-search-box{flex:1;max-width:320px}
 .cn-actions{margin-left:auto}
@@ -23,9 +20,8 @@
 #connections .cn-tools :is(input,select,button){border-radius:10px;font-weight:500}
 #connections .cn-actions{gap:8px}
 #connections .cn-actions button,#connections [data-op=close]{border-radius:50%;background:var(--background);border:0;padding:8px}
-#connections .cn-actions button[aria-pressed=true]{background:var(--color-primary)}
-#connections .cn-tabs{background:var(--selection);border-radius:10px;padding:2px}
-#connections .cn-tabs button{height:28px;border:0;padding:2px 10px}
+#connections .cn-tabs{background:var(--selection);border-radius:10px;padding:3px}
+#connections .cn-tabs button{height:26px;border:0;padding:2px 10px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:transparent;position:relative}
 #connections .cn-tabs button[aria-pressed=false]{background:transparent;opacity:.6}
 #connections [data-op=close]{width:24px;height:24px;padding:4px}
 #cn-scroll{margin-top:12px;border-radius:12px}
@@ -35,18 +31,16 @@
 #cn-list thead{position:sticky;top:0;background:var(--panel);color:color-mix(in oklab,var(--text) 60%,transparent);z-index:3}
 #cn-list th{height:40px;font-weight:600;cursor:pointer}
 #cn-list th>div{display:flex;align-items:center;gap:4px}
-#cn-list th i{width:16px;font-style:normal}
 #cn-list td.num-col{text-align:right}
 #cn-list th.num-col>div{justify-content:flex-end}
 #cn-list tr[data-op]{cursor:pointer}
-#cn-list tbody tr[data-stripe]{background:color-mix(in srgb,var(--text) 3%,var(--panel))}
-#cn-list tbody tr:hover{background:var(--edge)}
+#cn-list tbody tr[data-stripe]{--row-bg:color-mix(in srgb,var(--text) 3%,var(--panel));background:var(--row-bg)}
+#cn-list tbody tr[data-op]:hover{--row-bg:color-mix(in srgb,var(--text) 10%,var(--panel));background:var(--row-bg)}
 #cn-list .unit{font-size:12px;line-height:0}
 #cn-list :not(.dim)>td :is(.unit,.is-zero){color:var(--num)}
-#cn-list .dim{opacity:.6}
-#cn-list .cn-group{height:52px;font-weight:500}
-#cn-list .cn-group[aria-expanded=false]{color:var(--link)}
-#cn-list mark{color:inherit;background:light-dark(#ffe995,#805d1e)}
+#cn-list tr.dim,#cn-list .dim .cn-line{opacity:.6}
+#cn-list .cn-group{font-weight:500}
+#cn-list mark{color:#000;background:#ffdf20;border-radius:2px}
 .cn-empty{height:360px;display:grid;place-content:center;justify-items:center;color:var(--soft);font-size:16px;gap:12px}
 #connections .cn-empty svg{width:40px;height:40px;opacity:.6}
 #connections #cn-source-trigger{width:160px;text-align:left;overflow:hidden;text-overflow:ellipsis}
@@ -56,7 +50,6 @@
 #connections[data-layout=card] #cn-list{padding-bottom:calc(100px + var(--dock))}
 #connections[data-layout=card] #cn-body{display:flex;flex-direction:column;gap:8px}
 #connections[data-layout=card] .cn-row,#connections[data-layout=card] .cn-group{border-radius:12px;background:var(--panel);box-sizing:border-box;padding:8px 12px;box-shadow:0 1px 2px var(--edge);cursor:pointer;overflow:hidden}
-#connections[data-layout=card] .cn-group{margin-bottom:-8px}
 #connections[data-layout=card] .cn-group small{color:var(--soft);font-size:12px}
 .cn-line{display:flex;align-items:center;gap:4px;height:20px;line-height:20px;color:color-mix(in oklab,var(--text) 65%,transparent)}
 .cn-line+.cn-line{margin-top:4px}
@@ -86,9 +79,9 @@
 }
 #connections :is(button,select,input){min-height:0}
 #cn-order button{flex:none}
-#cn-scroll{scrollbar-width:thin}
-#cn-list table:not(.manual) td:is([data-col=host],[data-col=rule],[data-col=chains])>.num{display:block;max-width:576px;overflow:hidden;text-overflow:ellipsis}
-#cn-list table:not(.manual) td[data-col=host]>.num{max-width:320px}
+#cn-scroll{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--text) 35%,transparent) transparent}
+#cn-list table:not(.manual) td:is([data-col=host],[data-col=rule],[data-col=chains]){max-width:576px}
+#cn-list table:not(.manual) td[data-col=host]{max-width:320px}
 #cn-list tr.cn-space{background:transparent;pointer-events:none}
 #cn-list .cn-space td{padding:0;border:0;height:0}
 @container(max-width:860px){
@@ -104,7 +97,7 @@
 #cn-list th{position:relative}
 #connections #cn-list th button{background:transparent;border:0;color:var(--text);padding:0;width:20px;height:24px;font:16px/1 system-ui}
 #connections #cn-list th button:hover{background:var(--selection)}
-#cn-list [data-resize]{position:absolute;inset:0 0 0 auto;width:5px;cursor:ew-resize;touch-action:none;background:var(--edge)}
+#cn-list [data-resize]{position:absolute;inset:0 0 0 auto;width:4px;cursor:ew-resize;touch-action:none;background:var(--text);opacity:0}
 #cn-list .cn-line [data-col=time]{flex-shrink:0}
 #cn-list .cn-line .speed{white-space:nowrap}
 #cn-list .cn-line [data-col=close]{flex:none}
@@ -120,13 +113,13 @@
 #connections [data-op=scope][aria-pressed=true] svg{color:var(--color-primary);fill:currentColor;fill-opacity:.4}
 #connections [data-op=clear]{right:4px;width:20px;height:20px}
 #connections [data-op=clear] svg,#connections [data-op=all] svg{width:12px;height:12px}
-#connections [data-op=all] svg{display:inline-block;vertical-align:middle;margin-inline-start:4px}
+#connections [data-op=all] svg{opacity:.7}
 #connections #cn-list th button{display:grid;place-items:center;flex:none}
-#connections .cn-group svg,#connections #cn-detail svg{display:inline-block;vertical-align:middle}
+#connections .cn-group svg,#connections #cn-detail svg{display:block}
 #connections[data-layout=card] .cn-group[aria-expanded=true] svg{transform:rotate(90deg)}
 #connections .cn-line i svg{width:14px;height:14px}
 #connections .cn-line :is([data-col=dl],[data-col=ul]) i svg{width:12px;height:12px;stroke-width:2}
-.cn-separator{display:inline-block;font-size:0;line-height:0;vertical-align:middle}
+.cn-separator{display:inline-flex;align-items:center;font-size:0;line-height:0;vertical-align:middle;transform:translateY(-1.3px)}
 #connections #cn-order{flex:1 1 184px;max-width:344px}
 #connections #cn-sort-trigger{flex:1;width:auto;border-radius:10px 0 0 10px}
 #connections #cn-direction{width:40px;height:32px;display:grid;place-items:center;border-radius:0 10px 10px 0;margin-left:-1px}
@@ -201,3 +194,38 @@
 #cn-geo>div{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 #cn-geo>div+div{margin-top:4px}
 #cn-notice button{margin-left:8px;color:inherit;border-color:currentColor}
+
+#connections .cn-tools .cn-tabs{position:relative;isolation:isolate}
+.cn-tools .cn-tabs::before{content:"";position:absolute;inset:3px auto 3px 0;transform:translateX(var(--tab-left));width:var(--tab-width);background:var(--color-primary);border-radius:8px;z-index:-1}
+#connections .cn-tabs button[aria-pressed=true]{color:var(--panel)}
+.cn-tabs button span{opacity:.7}
+#connections [data-op=close]{color:var(--text)}
+#cn-list th:hover [data-resize],#cn-list [data-resize]:active{opacity:.6}
+#cn-list tr.cn-group td>div{display:flex;align-items:center;gap:4px}
+#connections[data-layout=card] .cn-group{display:flex;align-items:center;gap:8px;color:var(--text)}
+.cn-group>div{min-width:0;flex:1}
+.cn-group>div>div{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:20px}
+.cn-group>div small{display:block;line-height:16px}
+.cn-group>span{background:var(--background);border-radius:8px;padding:0 9px;font-size:12px;line-height:20px}
+#connections[data-layout=card] .cn-empty{display:block;height:auto;background:var(--panel);border-radius:12px;padding:12px;font-size:14px;color:var(--text)}
+@media(prefers-reduced-motion:no-preference){
+ .cn-tools .cn-tabs::before{transition:transform .24s,width .24s}
+ .cn-group svg{transition:transform 150ms}
+}
+@media(hover:hover){
+ #connections :is(.cn-actions button,[data-op=close],#cn-search-box button,#cn-list th button):enabled:hover{background:light-dark(#dfdfe0,#000)}
+}
+#connections :is(.cn-actions button,[data-op=close],#cn-search-box button,#cn-list th button):enabled:active{background:light-dark(#e5e5e7,#000);translate:0 .5px}
+@media(max-width:768px){#connections .cn-tools{background:var(--panel)}}
+@container(max-width:720px){
+ #connections[data-layout=table] #cn-source-trigger{order:1;width:160px;border-radius:10px 0 0 10px}
+ #connections[data-layout=table] #cn-search-box{order:2;flex:1 1 calc(100% - 176px);margin-left:-9px}
+ #connections[data-layout=table] #cn-search{border-radius:0 10px 10px 0}
+}
+#connections .ui-dialog:focus{outline:none}
+#connections .cn-tabs button[aria-selected=false]{opacity:.6}
+#connections .ui-menu [role=option][aria-selected=true]{font-weight:600}
+#connections [data-op=toggle-groups] svg{margin:auto}
+#connections .cn-chips [data-no-drag] svg{width:14px;height:14px}
+#connections .cn-columns .cn-chips{padding-inline:8px}
+#connections #cn-notice svg{width:14px;height:14px}

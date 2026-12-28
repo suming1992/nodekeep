@@ -258,6 +258,14 @@ impl Page {
         self.refresh()
     }
 
+    fn place_slider(&self) -> Result {
+        let Some(active)=self.root.query_selector(".cn-tools [aria-pressed=true][data-op=active],.cn-tools [aria-pressed=true][data-op=all]")? else {return Ok(())};
+        let tabs=self.find(".cn-tools .cn-tabs")?;
+        let active=active.unchecked_ref::<web_sys::HtmlElement>();
+        let (left,width)=(active.offset_left(),active.offset_width());
+        tabs.set_attribute("style",&format!("--tab-left:{left}px;--tab-width:{width}px"))
+    }
+
     fn icon_button(&self, op: &str, label: &str, svg: &str) -> Result<Element> {
         let el = self.find(&format!("[data-op={op}]"))?;
         el.set_attribute("data-tip", label)?;
@@ -319,12 +327,13 @@ impl Page {
         let count = |n: usize, total: usize|if n == total {n.to_string()} else {format!("{n} / {total}")};
         for (key, label, n, active) in [("active", t("Active", "活跃"), count(counts[0], data.active.len()), !s.all), ("all", if cfg.closed_only {t("Closed", "已关闭")} else {t("All", "全部")}, if cfg.closed_only {count(counts[1], data.closed.len())} else {count(counts[0]+counts[1], data.active.len()+data.closed.len())}, s.all)]{
             let el = self.find(&format!("[data-op={key}]"))?;
-            let text = if active {format!("{label} {n}{}", if key == "all" {icons::CHEVRON_DOWN} else {""})} else {label.into()};
+            let text = if active {format!("{label}<span>{n}</span>{}", if key == "all" {icons::CHEVRON_DOWN} else {""})} else {label.into()};
             el.set_inner_html(&text);
             el.set_attribute("aria-pressed", if active {"true"} else {"false"})?;
         }
         self.root.set_attribute("data-layout", if card {"card"} else {"table"})?;
         let tab = self.find("#cn-tab-all")?;
+        self.place_slider()?;
         if s.all {tab.set_attribute("data-select", "cn-closed")?} else {tab.remove_attribute("data-select")?}
         self.select("cn-closed")?.set_value(if cfg.closed_only {"closed"} else {"all"});
         self.find("#cn-groups")?.toggle_attribute_with_force("hidden", !card || !groupable(&cfg.card_group))?;
@@ -454,7 +463,7 @@ impl Page {
                 return Ok(())
             }
             "group-column" => {if s.cfg.groups.contains(&key) {s.cfg.groups.retain(|v|v != &key)} else {s.cfg.groups.push(key)}s.cfg.expanded.clear();},
-            "pin-column" => {if s.cfg.pinned.get(&key).is_some_and(|v|v == "left") {s.cfg.pinned.remove(&key);} else {s.cfg.pinned.insert(key, "left".into());}},
+            "pin-column" => {if s.cfg.pinned.get(&key).is_some_and(|v|v == "left") {s.cfg.pinned.remove(&key);} else {s.cfg.pinned.retain(|_,side|side!="left");s.cfg.pinned.insert(key, "left".into());}},
             "sort" if key != "close" => crate::sorting::toggle(&mut s.cfg.sorts, &key, e.unchecked_ref::<web_sys::MouseEvent>().shift_key(), numeric(&key)),
             "group" => {let open = if s.card {&mut s.card_open} else {&mut s.cfg.expanded};
                 if !open.remove(&key) {open.insert(key);}},
@@ -512,16 +521,19 @@ impl Page {
                     if !o.is_eq() {return if key.desc != (key.id == "time") {o.reverse()} else {o}}
                 }std::cmp::Ordering::Equal
             });}
-        s.columns = c.columns.iter().filter(|v|v.as_str() != "geo" && KEYS.contains(&v.as_str())).cloned().collect();
+        s.columns = c.columns.iter().filter(|v|v.as_str() != "geo" && !(s.all && c.closed_only && v.as_str()=="close") && KEYS.contains(&v.as_str())).cloned().collect();
         if s.columns.is_empty() {s.columns.push("host".into())}
         s.columns.sort_by_key(|k|match c.pinned.get(k).map(String::as_str) {Some("left") => 0, Some("right") => 2, _ => 1});
         let groups = if s.card {if groupable(&c.card_group) {vec![c.card_group.clone()]} else {vec![]}} else {c.groups.iter().filter(|k|groupable(k)).take(KEYS.len()).cloned().collect()};
+        if !s.card {
+            s.columns.sort_by_key(|k|groups.iter().position(|group|group==k).unwrap_or(usize::MAX));
+        }
         s.items.clear();
         group(&mut s.items, &s.rows, &d, if s.card {&s.card_open} else {&s.cfg.expanded}, (0..s.rows.len()).collect(), &groups, "");
         let mut y = 0;
         s.offsets.clear();
         for item in &s.items {s.offsets.push(y);
-            y += if matches!(item, Item::Group(..)) {52} else if s.card {20+24*c.lines.iter().filter(|line|line.iter().any(|k|k != "geo")).count().max(1) as i32} else if c.small {36} else {40};}
+            y += if s.card && matches!(item, Item::Group(..)) {60} else if s.card {20+24*c.lines.iter().filter(|line|line.iter().any(|k|k != "geo")).count().max(1) as i32} else if c.small {36} else {40};}
         s.offsets.push(y);
         s.range = None;
         self.paint(s)
@@ -537,10 +549,10 @@ impl Page {
         if s.range == Some((first, end)) {return Ok(())}
         s.range = Some((first, end));
         let list = self.find("#cn-list")?;
-        if s.items.is_empty() {list.remove_attribute("style")?;
+        if s.card && s.items.is_empty() {list.remove_attribute("style")?;
             s.nodes.clear();
             s.header.clear();
-            list.set_inner_html(&format!(r#"<div class="cn-empty">{}{}</div>"#, icons::CIRCLE_STACK, self.lang.text("No data", "暂无数据")));
+            list.set_inner_html(&format!(r#"<div class="cn-empty">{}</div>"#, self.lang.text("No data", "暂无数据")));
             return Ok(())}
         let mut header = String::from("<div id=cn-body></div>");
         if !s.card {
@@ -564,6 +576,9 @@ impl Page {
             }
             header += "</tr></thead><tbody class=cn-space-top><tr class=cn-space><td></td></tr></tbody><tbody id=cn-body></tbody><tbody class=cn-space-bottom><tr class=cn-space><td></td></tr></tbody></table>";
         }
+        if !s.card && s.items.is_empty() {
+            header+=&format!(r#"<div class="cn-empty">{}{}</div>"#,icons::CIRCLE_STACK,self.lang.text("No data","暂无数据"));
+        }
         if header != s.header {list.set_inner_html(&header);
             s.header = header;
             s.nodes.clear()}
@@ -578,9 +593,13 @@ impl Page {
             let (id, op, key, dim, html) = match &s.items[i]{
                 Item::Group(key, name, count) => {
                     let open = if s.card {s.card_open.contains(key)} else {s.cfg.expanded.contains(key)};
-                    let text = if s.card {format!("{} · {count} {}", escape(name), icons::CHEVRON_RIGHT)}
-                        else {format!("{} {} · {count}", if open {icons::MAGNIFYING_GLASS_MINUS} else {icons::MAGNIFYING_GLASS_PLUS}, escape(name))};
-                    let html = if s.card {format!("<small>{}</small><div>{text}</div>", title(&s.cfg.card_group, self.lang))} else {format!("<td colspan={}>{text}</td>", s.columns.len())};
+                    let html = if s.card {
+                        format!(r#"<div><small>{}</small><div>{}</div></div><span>{count}</span>{}"#,
+                            title(&s.cfg.card_group,self.lang), escape(name), icons::CHEVRON_RIGHT)
+                    } else {
+                        let icon=if open {icons::MAGNIFYING_GLASS_MINUS} else {icons::MAGNIFYING_GLASS_PLUS};
+                        format!("<td colspan={}><div>{icon} {} ({count})</div></td>",s.columns.len(),escape(name))
+                    };
                     (format!("g{key}"), "group", key, false, html)
                 },
                 Item::Row(index) => {
@@ -600,6 +619,10 @@ impl Page {
                         }
                     } else {
                         for k in &s.columns {
+                            if s.cfg.groups.contains(k) && groupable(k) {
+                                html+=&format!(r#"<td {} data-col="{k}"></td>"#,attrs(s,k));
+                                continue
+                            }
                             let val = display.value(r, *closed, k);
                             html += &format!(r#"<td {} data-col="{k}" title="{}">{}</td>"#, attrs(s, k), escape(&val), field(k, &val, *closed, &marks, self.lang)?);
                         }}
@@ -612,7 +635,7 @@ impl Page {
             node.set_attribute("class", if op == "group" {"cn-group"} else if dim {"cn-row dim"} else {"cn-row"})?;
             if op == "group" {node.set_attribute("data-key", key)?;
                 node.set_attribute("aria-expanded", if (if s.card {&s.card_open} else {&s.cfg.expanded}).contains(key) {"true"} else {"false"})?} else {node.set_attribute("data-id", key)?}
-            let height = s.offsets[i+1]-s.offsets[i]-if s.card && op != "group" {8} else {0};
+            let height = s.offsets[i+1]-s.offsets[i]-if s.card {8} else {0};
             node.set_attribute("style", &format!("height:{height}px"))?;
             if cursor.as_ref() != Some(&node) {body.insert_before(&node, cursor.as_ref().map(|v|v.as_ref()))?;}
             cursor = node.next_element_sibling();
@@ -652,7 +675,7 @@ fn group(out: &mut Vec<Item>, rows: &[(Rc<Row>, bool)], d: &Display, expanded: &
     }
     for (name, children) in buckets {
         let key = format!("{path}/{k}:{}:{name}", name.len());
-        out.push(Item::Group(key.clone(), if d.card {name} else {format!("{} · {name}", title(k, d.lang))}, children.len()));
+        out.push(Item::Group(key.clone(), name, children.len()));
         if expanded.contains(&key) {group(out, rows, d, expanded, children, rest, &key)}
     }
 }
@@ -672,7 +695,7 @@ fn attrs(s: &State, k: &str) -> String {
                 let at = s.columns.iter().filter(|v|s.cfg.pinned.get(*v) == Some(side)).position(|v|v == k)?;
                 ((i<at) == (side == "left") && v != k).then( || width(&s.cfg, v))
             }).sum();
-            style += &format!("position:sticky;{side}:{offset}px;z-index:1;background:var(--panel);");
+            style += &format!("position:sticky;{side}:{offset}px;z-index:1;background:var(--row-bg,var(--panel));");
     }
     format!(r#"class="{}" style="{style}""#, if numeric(k) {"num-col"} else {""})
 }

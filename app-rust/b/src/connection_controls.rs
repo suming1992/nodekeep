@@ -29,7 +29,7 @@ impl Page {
         let weak = Rc::downgrade(self);
         self.listeners.borrow_mut().push(Listener::new(doc,"pointerdown",move |e|{
             if let Some(p) = weak.upgrade() && let Some(el) = e.target().and_then(|v|v.dyn_into::<Element>().ok())
-                && el.closest(".ui-menu,.ui-select,#cn-search,.ui-tip,#cn-tab-all").ok().flatten().is_none() {
+                && el.closest(".ui-menu,.ui-select,#cn-search,.ui-tip,#cn-tab-all,[data-tip]").ok().flatten().is_none() {
                 p.controls.borrow_mut().dismiss();
             }
         })?);
@@ -78,7 +78,15 @@ impl Page {
     pub(super) fn control_event(&self,target:&Element,e:&Event) -> Result<bool> {
         let kind=e.type_();
         if kind=="click" && Controls::activate_trigger(target)? {return Ok(true)}
+        let trigger=if kind=="click" {target.closest("button[data-select]")?} else {None};
+        let target=trigger.as_ref().unwrap_or(target);
         let id=target.id();
+        if kind=="keydown" && e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape" && self.controls.borrow().opened(&id) {
+            e.prevent_default();
+            e.stop_propagation();
+            self.controls.borrow_mut().dismiss();
+            return Ok(true)
+        }
         let search=id=="cn-search";
         if search && kind=="compositionstart" {self.history.composing.set(true)}
         if search && kind=="compositionend" {self.history.composing.set(false)}
