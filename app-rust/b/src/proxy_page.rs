@@ -74,7 +74,7 @@ pub struct Page{
     root:Element,session:Rc<RefCell<Session>>,lang:Language,controls:RefCell<Controls>,cfg:RefCell<Options>,
     listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<Option<Press>>,painting:Cell<bool>,
     query:RefCell<String>,shown:RefCell<Vec<String>>,chain:RefCell<(String,String)>,mobile:RefCell<String>,
-    panel:bool,scroll:RefCell<Map<i32>>,restore:Cell<bool>,
+    wheel:RefCell<Option<(Element,Listener)>>,panel:bool,scroll:RefCell<Map<i32>>,restore:Cell<bool>,
 }
 impl Page {
     fn find(&self,selector:&str)->Result<Element>{self.root.query_selector(selector)?.ok_or_else(||selector.into())}
@@ -99,8 +99,8 @@ impl Page {
         Ok(page)
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
-        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(None),painting:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
-        for event in ["wheel","click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
+        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,wheel:Default::default(),cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(None),painting:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
+        for event in ["click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
         }
@@ -175,6 +175,21 @@ impl Page {
         }
         Ok(())
     }
+    fn bind_wheel(&self,host:&Element)->Result{
+        let Some(path)=host.query_selector(".px-path")? else{return Ok(())};
+        if self.wheel.borrow().as_ref().is_some_and(|(el,_)|el==&path){return Ok(())}
+        let listener=Listener::new(&path,"wheel",|e|{
+            let Some(target)=e.current_target() else{return};
+            let path=target.unchecked_ref::<Element>();
+            let wheel=e.unchecked_ref::<web_sys::WheelEvent>();
+            if path.scroll_width()>path.client_width() && wheel.delta_y().abs()>wheel.delta_x().abs(){
+                path.set_scroll_left(path.scroll_left()+wheel.delta_y() as i32);
+                e.prevent_default();
+            }
+        })?;
+        self.wheel.replace(Some((path,listener)));
+        Ok(())
+    }
     fn cancel_press(&self){
         ORIGIN.with(|o|o.set(None));
         self.held.set(None);
@@ -201,15 +216,6 @@ impl Page {
         // settings or folder mutation while the renderer is borrowing them.
         if self.painting.get() && matches!(kind.as_str(),"focusout"|"change"){return Ok(())}
         let key=e.dyn_ref::<web_sys::KeyboardEvent>().map(|k|k.key()).unwrap_or_default();
-        if kind=="wheel"{
-            if let Some(path)=el.closest(".px-path")? && path.scroll_width()>path.client_width(){
-                let wheel=e.unchecked_ref::<web_sys::WheelEvent>();
-                if wheel.delta_y().abs()>wheel.delta_x().abs(){
-                    path.set_scroll_left(path.scroll_left()+wheel.delta_y() as i32);e.prevent_default();
-                }
-            }
-            return Ok(())
-        }
         if kind=="pointerdown"{
             let pointer=e.unchecked_ref::<web_sys::PointerEvent>();
             if pointer.is_primary() && pointer.button()==0{

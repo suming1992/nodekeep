@@ -181,10 +181,11 @@ impl Page {
             let name=match key{Test::Group(n)=>n,Test::All=>l.text("All","全部"),_=>continue};
             ui::notice(&format!("{key:?}"),&format!("{name}\n{}/{} {}",job.done,job.total,l.text("tested","测试完成")),"info");
         }
-        if self.panel{let (start,selected)=&*self.chain.borrow();return ui::patch(&root,&r.path(start,selected,width))}
+        if self.panel{let (start,selected)=&*self.chain.borrow();ui::patch(&root,&r.path(start,selected,width))?;return self.bind_wheel(&root)}
         if let Ok(path)=self.find("#px-chain[open] .px-path-panel"){
             let (start,selected)=&*self.chain.borrow();
             ui::patch(&path,&r.path(start,selected,path.client_width()))?;
+            self.bind_wheel(&path)?;
         }
         if let Ok(m)=self.find("#px-mobile[open]"){
             if let Some(g)=map.group(&self.mobile.borrow()){ui::patch(&m,&r.card(g,width-40,false,true,0))?;}
