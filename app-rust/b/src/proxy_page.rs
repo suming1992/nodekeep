@@ -188,25 +188,25 @@ impl Page {
         store("cache/proxy-group-filter-map",&c.filters);
     }
     fn select(self:&Rc<Self>,group:String,name:String){
-        let generation=self.session.borrow().generation;
+        let generation=self.session.borrow().proxy_epoch;
         let h=self.session.clone();let lang=self.lang;
         let weak=Rc::downgrade(self);
         spawn_local(async move{
             let result=proxies::select(h.clone(),generation,group.clone(),name.clone()).await;
-            if h.borrow().generation!=generation{return}
+            if h.borrow().proxy_epoch!=generation{return}
             if result.is_err(){ui::notice("selection",&format!("{} {group} → {name}\nSelectOutbound: {}",lang.text("Selection failed:","切换失败："),lang.text("Selection not confirmed","后端未确认切换")),"failure");}
             if let Some(p)=weak.upgrade(){let _=p.refresh(true);}
         });
     }
     fn test(self:&Rc<Self>,key:Test){
-        let generation=self.session.borrow().generation;
+        let generation=self.session.borrow().proxy_epoch;
         let h=self.session.clone();let l=self.lang;
         let weak=Rc::downgrade(self);
         spawn_local(async move{
             let name=match &key{Test::All=>l.text("All","全部"),Test::Group(n)|Test::Node(_,n)=>n};
             let id=format!("{key:?}");
             let result=proxies::measure(h.clone(),generation,key.clone()).await;
-            if h.borrow().generation!=generation{return}
+            if h.borrow().proxy_epoch!=generation{return}
             match result{
                 Err(())=>ui::notice(&id,&format!("{name}\n{}",l.text("Test failed","测试失败")),"failure"),
                 Ok(Some(p)) if !matches!(key,Test::Node(..))=>{

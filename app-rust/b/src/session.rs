@@ -88,6 +88,7 @@ pub struct Session {
     closing: Vec<WebSocket>,
     probe: Option<AbortController>,
     pub(crate) generation: u64,
+    pub proxy_epoch:u64,
     outbound_retry: f64,
     outbound_delay: f64,
     retry_at: f64,
@@ -103,7 +104,7 @@ impl Default for Session {
         Self {
             phase: Phase::Idle, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
             profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
-            outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
+            proxy_epoch:0, outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
     }
 }
@@ -149,7 +150,11 @@ impl Session {
     fn close_streams(&mut self) {
         self.outbound_retry = 0.;
         self.outbound_delay = 1000.;
-        self.data.proxies = Default::default();
+        self.proxy_epoch+=1;
+        self.data.proxies.invalidate();
+        if let Some(host)=web_sys::window().and_then(|w|w.document()).and_then(|d|d.get_element_by_id("ui-messages")){
+            host.set_text_content(None);
+        }
         self.data.revisions[0] += 1;
         self.data.connections.disconnected();
         self.data.revisions[Stream::Connections as usize] += 1;
@@ -176,7 +181,6 @@ impl Session {
     }
 
     fn retry(&mut self, now: f64) {
-        self.generation += 1;
         self.close_streams();
         self.phase = Phase::Retrying;
         self.retry_at = now + self.delay;
@@ -234,8 +238,11 @@ impl Session {
                 if a.seen { state.outbound_delay = 1000.; }
                 let a = &state.streams[i];
                 if a.bad || a.transport.terminal.is_some() || a.transport.socket.ready_state() >= WebSocket::CLOSING {
-                    let _ = state.streams.remove(i).transport.socket.close();
-                    state.outbound_retry = now + state.outbound_delay;
+                    let removed=state.streams.remove(i);
+                    let _ = removed.transport.socket.close();
+                    state.outbound_retry = if matches!(removed.transport.terminal,Some(7|12|16)){
+                        f64::INFINITY
+                    }else{now+state.outbound_delay};
                     state.outbound_delay = (state.outbound_delay * 2.).min(15000.);
                 }
             } else if now >= state.outbound_retry {
@@ -272,6 +279,7 @@ impl Session {
             } else if state.streams.iter().all(|stream| {
                 stream.stream == Stream::Outbounds || stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
             }) {
+                if state.phase!=Phase::Online && state.data.proxies.refresh(){state.data.revisions[0]+=1;}
                 state.phase = Phase::Online;
                 state.delay = 500.0;
             } else if state.phase != Phase::Online && state.startup.expired(now) {

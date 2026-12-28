@@ -21,6 +21,8 @@ impl Snapshot {
         for g in groups {
             if !g.items.is_empty() && g.tag != "GLOBAL" { s.order.push(g.tag.clone()); }
         }
+        // Object.values enumerates index keys first. GLOBAL ranks then take priority.
+        s.order.sort_by_key(|n|n.parse::<u32>().ok().filter(|i|i.to_string()==*n).unwrap_or(u32::MAX));
         s.order.sort_by_key(|name| ranks.get(name).copied().unwrap_or(usize::MAX));
         for item in outbounds.iter().chain(groups.iter().flat_map(|g| &g.items)) {
             if let Some(old) = s.items.get_mut(&item.tag) {
@@ -70,7 +72,11 @@ impl State {
         if !self.due.is_some_and(|t| t <= now) { return false; }
         self.refresh()
     }
-    fn refresh(&mut self) -> bool {
+    pub fn invalidate(&mut self){
+        let visible=std::mem::take(&mut self.visible);
+        *self=Self{visible,..Default::default()};
+    }
+    pub fn refresh(&mut self) -> bool {
         let Some(groups) = &self.groups else { return false };
         self.visible = Snapshot::build(groups, &self.outbounds);
         self.due = None;
@@ -159,7 +165,7 @@ mod actions {
         let _ = JsFuture::from(promise).await;
     }
     pub(super) fn current(s:&Session, generation:u64) -> bool {
-        s.generation == generation && s.wanted && s.phase == Phase::Online
+        s.proxy_epoch == generation && s.wanted && s.phase == Phase::Online
     }
     pub async fn select(handle:Handle, generation:u64, group:String, name:String) -> Result<bool,()> {
         let window = web_sys::window().ok_or(())?;
@@ -195,7 +201,7 @@ mod actions {
                 let proxies=&mut s.data.proxies;
                 if proxies.groups.as_ref().is_some_and(|gs|gs.iter().any(|g|g.tag==group && g.selected==name)) {
                     proxies.refresh();
-                    if setting("automatic-disconnection").as_deref()!=Some("false") {
+                    if automatic() {
                         for id in s.data.connections.published().matching_group(&group) {
                             if let Ok(promise)=transport::disconnect(&window,&backend,Some(&id)) {
                                 spawn_local(async move {let _=JsFuture::from(promise).await;});
@@ -266,7 +272,7 @@ impl Snapshot {
         None
     }
     pub fn delay(&self,name:&str)->i32 {
-        self.terminal(name).and_then(|tag|self.items.get(tag)).filter(|i|i.time>0).map_or(0,|i|i.delay.max(0))
+        self.terminal(name).filter(|tag| self.group(tag).is_none()).and_then(|tag|self.items.get(tag)).filter(|i|i.time>0).map_or(0,|i|i.delay.max(0))
     }
     fn plan(&self,test:&Test,dashboard:bool)->Option<(Vec<String>,bool)> {
         match test {
@@ -421,7 +427,7 @@ mod latency {
                 let mut s=h.borrow_mut();
                 let p=&mut s.data.proxies;
                 p.queue.extend(nodes.into_iter().map(|n|(n,key.clone())));
-                while p.running<5 && p.running<p.queue.len() {
+                for _ in 0..p.queue.len().min(5-p.running) {
                     p.running+=1;
                     spawn_local(worker(h.clone(),generation));
                 }
@@ -482,5 +488,38 @@ mod latency_tests {
         assert_eq!(p.tests[&batch].settle,1600.);
         p.outbounds(vec![item("X","ssh",3),item("D","direct",2)],1601.);
         assert_eq!(p.tests[&batch].latest.len(),1);
+    }
+}
+
+#[cfg(target_arch="wasm32")]
+pub fn automatic()->bool{
+    matches!(setting("automatic-disconnection").as_deref(),None|Some("true"))
+}
+#[cfg(test)]
+mod retry_tests{
+    use super::*;
+    #[test]
+    fn keep_only_display_on_retry(){
+        let mut state=State::default();
+        state.groups(vec![Group{tag:"g".into(),selectable:true,items:vec![GroupItem{tag:"x".into(),..Default::default()}],..Default::default()}],0.);
+        state.refresh();
+        state.begin("g","x",0.).unwrap();
+        state.register("x",false,5000.,1.).unwrap();
+        state.invalidate();
+        assert!(state.visible.group("g").is_some());
+        assert!(state.tests.is_empty()&&state.pending.is_empty());
+        assert!(state.begin("g","x",2.).is_err());
+        assert!(state.register("x",false,5000.,3.).is_none());
+    }
+    #[test]
+    fn index_keys_and_empty_selection(){
+        let mut groups=vec![];
+        for tag in ["a","02","42","0","+1","1","4294967295","4294967294"]{
+            groups.push(Group{tag:tag.into(),items:vec![GroupItem{tag:"a".into(),time:9,delay:17,..Default::default()}],..Default::default()});
+        }
+        let s=Snapshot::build(&groups,&[GroupItem{tag:"x".into(),time:1,delay:9,..Default::default()}]);
+        assert_eq!(s.order,["0","1","42","4294967294","a","02","+1","4294967295"]);
+        assert_eq!(s.delay("a"),0);
+        assert_eq!(s.delay("x"),9);
     }
 }
