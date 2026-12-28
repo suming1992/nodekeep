@@ -663,6 +663,13 @@ pub fn start() -> Result<(), JsValue> {
     {
         let mut app = app.borrow_mut();
         app.listeners.extend([hash, click, change, submit, storage, visible, hide, show]);
+        if let Some(media)=window.match_media("(prefers-color-scheme: dark)")?{
+            app.listeners.push(Listener::new(&media,"change",|event|{
+                if let Some(target)=event.target(){
+                    crate::color_icon::system_theme(target.unchecked_ref::<web_sys::MediaQueryList>().matches());
+                }
+            })?);
+        }
         app.timer = Some((timer, tick));
         let backend = app.prefs.active_backend().cloned();
         app.remember_passwords(&app.prefs);

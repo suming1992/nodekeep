@@ -3,6 +3,7 @@ use crate::{connection_fields::escape,proxies::setting};
 use std::{cell::RefCell,collections::HashMap};
 use web_sys::{DomParser,SupportedType,XmlSerializer};
 use serde::Deserialize;
+use wasm_bindgen::JsCast;
 
 #[derive(Deserialize)]
 struct Entry { name:String, icon:String }
@@ -51,22 +52,52 @@ fn rewrite(icon:&str,fill:&str,color:&str)->Option<String>{
 pub fn failed(url:String){
     CACHE.with(|c|{c.borrow_mut().failed.insert(url);});
 }
-pub fn icon(name:&str,size:u32,margin:u32,mode:u8)->String{
-    CACHE.with(|c|{
-        let mut c=c.borrow_mut();
-        let dark=c.dark;
-        let Cache{icons,rendered,failed,..}=&mut *c;
-        let Some(src)=icons.get(name) else{return String::new()};
-        let url=rendered.entry((name.into(),mode,dark)).or_insert_with(||{
-            let text=if dark{"#f5f5f7"}else{"#1d1d1f"};
-            let active=if dark{"#1d1d1f"}else{"#ffffff"};
-            let fill=match mode{2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
-            rewrite(src,fill,if mode==2{active}else{text})
-        });
-        // Keep the hidden slot to avoid shifting sibling images during a patch.
-        if url.as_ref().is_some_and(|u|failed.contains(u)){
-            return r#"<img alt="" class="ui-color-icon" data-broken>"#.into()
+fn url<'a>(cache:&'a mut Cache,name:&str,mode:u8)->Option<&'a str>{
+    let dark=cache.dark;
+    let src=cache.icons.get(name)?;
+    cache.rendered.entry((name.into(),mode,dark)).or_insert_with(||{
+        let text=if dark{"#f5f5f7"}else{"#1d1d1f"};
+        let active=if dark{"#1d1d1f"}else{"#ffffff"};
+        let fill=match mode{2=>active,1=>text,_ if dark=>text,_=>"#454a51"};
+        rewrite(src,fill,if mode==2{active}else{text})
+    }).as_deref()
+}
+
+pub fn system_theme(dark:bool){
+    let Some(doc)=web_sys::window().and_then(|w|w.document()) else{return};
+    if doc.document_element().and_then(|e|e.get_attribute("data-theme")).as_deref()!=Some("system"){return}
+    CACHE.with(|cell|{
+        let mut c=cell.borrow_mut();
+        if c.dark==dark{return}
+        c.dark=dark;
+        // Detail panels and unchanged connection rows may not repaint on a
+        // media change. Update the existing isolated images in place.
+        let Ok(images)=doc.query_selector_all("img[data-icon-mode]:not([data-broken])") else{return};
+        for i in 0..images.length(){
+            let img=images.item(i).unwrap().unchecked_into::<web_sys::Element>();
+            let Some(name)=img.get_attribute("data-icon-name") else{continue};
+            let mode=img.get_attribute("data-icon-mode").and_then(|v|v.parse().ok()).unwrap_or(0);
+            if let Some(src)=url(&mut c,&name,mode) && img.get_attribute("src").as_deref()!=Some(src){
+                let _=img.set_attribute("src",src);
+            }
         }
-        url.as_ref().map(|u|format!(r#"<img alt="" class="ui-color-icon" width="{size}" height="{size}" style="margin-right:{margin}px" src="{}">"#,escape(u))).unwrap_or_default()
+    });
+}
+
+pub fn icon(name:&str,size:u32,margin:u32,mode:u8)->String{
+    CACHE.with(|cell|{
+        let mut c=cell.borrow_mut();
+        if !c.icons.contains_key(name){return String::new()}
+        if !c.failed.is_empty(){
+            let Some(src)=url(&mut c,name,mode).map(str::to_owned) else{return String::new()};
+            if c.failed.contains(&src){
+                return r#"<img alt="" class="ui-color-icon" data-broken>"#.into()
+            }
+        }
+        let Some(src)=url(&mut c,name,mode) else{return String::new()};
+        let attrs=if src.starts_with("data:image/svg+xml,"){
+            format!(r#"data-icon-name="{}" data-icon-mode="{mode}""#,escape(name))
+        }else{String::new()};
+        format!(r#"<img alt="" class="ui-color-icon" width="{size}" height="{size}" style="margin-right:{margin}px" {attrs} src="{}">"#,escape(src))
     })
 }
