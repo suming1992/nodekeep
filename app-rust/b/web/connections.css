@@ -183,7 +183,7 @@
 .cn-details{height:70dvh;display:flex;flex-direction:column;min-height:0}
 #cn-detail .cn-tabs{margin:8px 8px 0}
 #cn-detail [role=tab]{flex:1}
-#cn-detail [aria-selected=true]{background:var(--color-primary);color:var(--panel)}
+#cn-detail .cn-tabs button[aria-selected=true]{background:var(--color-primary);color:var(--panel)}
 #cn-detail .cn-panel{overflow:auto;flex:1;padding:16px;margin:0;white-space:normal;overflow-wrap:anywhere}
 #cn-detail #cn-raw{white-space:pre-wrap;font-size:13px}
 #cn-detail section,#cn-geo{background:color-mix(in srgb,var(--background) 40%,var(--panel));padding:12px;border:1px solid var(--edge);border-radius:8px;margin-bottom:12px}
