@@ -52,7 +52,7 @@ impl Page {
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
  <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
  <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
- <div id="cn-settings" hidden></div><div id="cn-message" role="status"></div>
+ <div id="cn-settings" hidden></div><div id="cn-notice" role="status"></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
@@ -172,7 +172,7 @@ impl Page {
         }
         if e.type_() == "contextmenu" {
             if let Some(cell) = target.closest("td[data-col]")?{e.prevent_default();
-                crate::connection_detail::copy(cell.get_attribute("title").unwrap_or_default());}
+                crate::connection_detail::copy(cell.get_attribute("title").unwrap_or_default(), self.find("#cn-notice")?, self.lang);}
             return Ok(())
         }
         if e.type_() == "keydown" && e.dyn_ref::<web_sys::KeyboardEvent>().is_some_and(|k|k.key() == "Escape") {
@@ -201,6 +201,7 @@ impl Page {
             let Some(node) = target.closest("[data-op]")? else {return Ok(())};
             let op = node.get_attribute("data-op").unwrap_or_default();
             match op.as_str() {
+                "dismiss-copy" => {self.find("#cn-notice")?.set_text_content(None); return Ok(())},
                 "clear" => {
                     let input = self.find("#cn-search")?.unchecked_into::<HtmlInputElement>();
                     input.set_value("");

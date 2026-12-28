@@ -120,12 +120,28 @@ async fn fetch(url: &str, api: &str, ip: IpAddr) -> Result<String, JsValue> {
     Ok(parts.join(" · "))
 }
 
-pub fn copy(value: String) {
+fn copied(notice: Element, lang: Language) {
+    if !notice.is_connected() {return}
+    let Some(window) = web_sys::window() else {return};
+    let Some(doc) = window.document() else {return};
+    let Ok(button) = doc.create_element("button") else {return};
+    let _ = button.set_attribute("data-op","dismiss-copy");
+    let _ = button.set_attribute("aria-label",lang.text("Close","关闭"));
+    button.set_inner_html(icons::X_MARK);
+    notice.set_text_content(Some(lang.text("Copied successfully","复制成功")));
+    let _ = notice.append_child(&button);
+    let clear = wasm_bindgen::closure::Closure::once_into_js(move || {
+        if notice.contains(Some(&button)) {notice.set_text_content(None)}
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(clear.unchecked_ref(),2000);
+}
+
+pub fn copy(value: String, notice: Element, lang: Language) {
     if value.is_empty() || value == "-" {return}
     wasm_bindgen_futures::spawn_local(async move {
         let Some(w) = web_sys::window()else {return};
         let cb = w.navigator().clipboard();
-        if !cb.is_undefined() && JsFuture::from(cb.write_text(&value)).await.is_ok() {return}
+        if !cb.is_undefined() && JsFuture::from(cb.write_text(&value)).await.is_ok() {return copied(notice,lang)}
         let Some(doc) = w.document()else {return};
         let Some(body) = doc.body()else {return};
         let Ok(el) = doc.create_element("textarea")else {return};
@@ -135,8 +151,11 @@ pub fn copy(value: String) {
         let prev = doc.active_element();
         let _ = body.append_child(&area);
         area.select();
-        if let Ok(f) = js_sys::Reflect::get(&doc, &"execCommand".into()).and_then(|v|v.dyn_into::<js_sys::Function>()) {let _ = f.call1(&doc, &"copy".into());}
+        let ok = js_sys::Reflect::get(&doc, &"execCommand".into())
+            .and_then(|v|v.dyn_into::<js_sys::Function>())
+            .and_then(|f|f.call1(&doc, &"copy".into())).ok().and_then(|v|v.as_bool()) == Some(true);
         area.remove();
+        if ok {copied(notice,lang)}
         if let Some(el) = prev.and_then(|v|v.dyn_into::<web_sys::HtmlElement>().ok()) {let _ = el.focus();}
     })
 }
