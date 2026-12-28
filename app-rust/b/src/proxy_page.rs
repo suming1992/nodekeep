@@ -9,6 +9,7 @@ type Map<T>=HashMap<String,T>;
 // Only scalar identity is retained, never a Page, session or DOM node.
 type Press=(i32,u64,u64,f64);
 thread_local!{
+    static NAMES:js_sys::Function=js_sys::Intl::Collator::new(&js_sys::Array::new(),&js_sys::Object::new()).compare();
     static SEARCH:RefCell<String>=RefCell::default();
     static ORIGIN:Cell<Option<Press>>=const { Cell::new(None) };
 }
@@ -59,7 +60,8 @@ impl Options {
             nodes.sort_by(|a,b|{
                 if group(a)||group(b){return group(b).cmp(&group(a))}
                 let order=if self.sort.starts_with("latency"){latency(a).cmp(&latency(b))}
-                    else{js_sys::JsString::from(*a).locale_compare(b,&js_sys::Array::new(),&js_sys::Object::new()).cmp(&0)};
+                    else{NAMES.with(|compare|compare.call2(&JsValue::UNDEFINED,&(*a).into(),&(*b).into())
+                        .ok().and_then(|v|v.as_f64()).and_then(|v|v.partial_cmp(&0.)).unwrap_or_else(||a.cmp(b)))};
                 if self.sort.ends_with("desc"){order.reverse()}else{order}
             });
         }
