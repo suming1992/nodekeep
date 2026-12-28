@@ -61,7 +61,7 @@ impl App{
             .map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
         self.st_controls.update_choices(input,&ips.into_iter().collect::<Vec<_>>())
     }
-    pub(super) fn refresh_label_choices(&mut self)->Res{
+    pub(crate) fn refresh_label_choices(&mut self)->Res{
         if let Some(input)=self.document.active_element()&&input.has_attribute("data-label-key")&&self.st_controls.opened(&input.id()){
             self.show_label_choices(&input)?
         }
