@@ -127,7 +127,7 @@
 #proxies #px-folders button:hover,.pf-row:hover,.pf-names label:hover{background:var(--background)}
 #proxies #px-folders [aria-pressed=true]{background:color-mix(in srgb,var(--color-primary) 15%,transparent);color:var(--color-primary)}
 #px-folders [aria-pressed=true] small{color:inherit}
-#px-side{width:320px;margin:12px 0 12px 12px;display:flex;flex-direction:column;overflow:hidden}
+#px-side{width:320px;margin:12px;display:flex;flex-direction:column;overflow:hidden}
 #px-side header,.pf-row,#proxies section footer,.pf-editor>div:not(.pf-names){display:flex;gap:8px;align-items:center}
 #px-side header{padding:10px 12px;border-bottom:1px solid var(--border)}
 #px-side strong,.pf-row span,#proxies section input:not([type=checkbox]){flex:1;min-width:0}
