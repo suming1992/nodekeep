@@ -1,9 +1,11 @@
-# NodeKeep Rust application skeleton
+# NodeKeep Rust application
 
 The first-stage application shell uses Leptos 0.8.23 in CSR mode. It serves five
 main pages and `#/setup`. The overview mounts the Rust Canvas traffic chart.
 The app owns its sing-box streams and keeps their data while views are mounted
-and released. The connections preview shows up to 100 entries. Logs use a measured
+and released. Connections use a virtual table or card list with up to 500
+closed entries alongside the active rows. Search, source selection and the
+current tab survive navigation within a session. Logs use a measured
 window with 24 extra rows on each side and retain 1,000 entries by default.
 The logs page supports cards, sortable tables, browser regular expressions,
 source labels, pausing, clearing and full-history UTF-8 downloads. Log settings
@@ -13,15 +15,19 @@ state are session-only.
 
 ## Build
 
-Run from the repository root with Rust 1.100.1, `wasm32-unknown-unknown`, cached
+Run from the repository root with Rust 1.101.0, `wasm32-unknown-unknown`, cached
 dependencies and an existing `wasm-bindgen 0.2.130` executable. Use a new output
-directory for a clean independent build.
+directory for a clean independent build. The build script runs Cargo from
+this directory so that rustup selects the local toolchain. Install the existing
+wasm-bindgen executable on PATH, copy it to
+`app-rust/b/target/tools/wasm-bindgen`, or specify its path with
+`WASM_BINDGEN`. Release builds trim object paths. Packaging rejects local
+user paths before publishing the entry points.
 
 ```sh
 mkdir -p /path/to/site/vue
 cp -R /path/to/beta14-dist/. /path/to/site/vue/
-WASM_BINDGEN=/path/to/wasm-bindgen \
-  NODEKEEP_VUE_PATH=../vue/ sh app-rust/b/build.sh /path/to/site/rust
+sh app-rust/b/build.sh /path/to/site/rust
 python3 -m http.server 8766 --bind 127.0.0.1 --directory /path/to/site
 ```
 

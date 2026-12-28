@@ -12,7 +12,11 @@ check_lock() {
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 out=${1:-"$root/dist"}
 bindgen=${WASM_BINDGEN:-wasm-bindgen}
+if [ -z "${WASM_BINDGEN:-}" ] && [ -x "$root/target/tools/wasm-bindgen" ]; then
+    bindgen="$root/target/tools/wasm-bindgen"
+fi
 target_dir=${CARGO_TARGET_DIR:-"$root/target"}
+case "$target_dir" in /*) ;; *) target_dir="$PWD/$target_dir" ;; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' 0
 check_lock
@@ -21,8 +25,9 @@ if [ "$("$bindgen" --version)" != 'wasm-bindgen 0.2.130' ]; then
     exit 1
 fi
 check_lock
-cargo build --manifest-path "$root/Cargo.toml" --offline --locked --release \
-    --target wasm32-unknown-unknown --target-dir "$target_dir"
+# rustup resolves the pinned toolchain relative to the working directory.
+(cd "$root" && cargo build --offline --locked --release \
+    --target wasm32-unknown-unknown --target-dir "$target_dir")
 check_lock
 "$bindgen" --target web --no-typescript --out-dir "$stage" \
     "$target_dir/wasm32-unknown-unknown/release/dashboard.wasm"

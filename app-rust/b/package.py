@@ -4,6 +4,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -31,6 +32,14 @@ def write_entry(output: Path, name: str, contents: bytes) -> None:
     temp = output / f"{name}.tmp"
     temp.write_bytes(contents)
     temp.replace(output / name)
+
+
+def check_paths(name: Path, data: bytes) -> None:
+    home = os.fsencode(Path.home())
+    if (len(home) > 1 and home + b"/" in data) or re.search(
+        rb"(?:/Users/|/home/|[A-Za-z]:[\\/]Users[\\/])[^/\\\x00]+[/\\]", data
+    ):
+        raise SystemExit(f"Local user path in packaged asset: {name}")
 
 
 def package(bindings: Path, output: Path) -> None:
@@ -73,6 +82,7 @@ def package(bindings: Path, output: Path) -> None:
     for name, data in contents.items():
         if name in entrypoints:
             continue
+        check_paths(name, data)
         target = assets / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
@@ -89,6 +99,8 @@ def package(bindings: Path, output: Path) -> None:
     if worker.count(placeholder) != 1:
         raise SystemExit("Expected one quoted checksum placeholder in sw.js")
     worker = worker.replace(placeholder, json.dumps(checksums, separators=(",", ":")))
+    check_paths(Path("index.html"), index)
+    check_paths(Path("sw.js"), worker.encode())
     write_entry(output, "index.html", index)
     write_entry(output, "sw.js", worker.encode())
     print(f"{release} · {output}")
