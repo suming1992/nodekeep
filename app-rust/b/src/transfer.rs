@@ -90,8 +90,17 @@ pub fn valid_url(w:&Window,s:&str)->Result<Url,JsValue>{
 fn input(w:&Window,k:&str)->Result<HtmlInputElement,JsValue>{
     Ok(w.document().and_then(|d|d.get_element_by_id(k)).ok_or(JsValue::NULL)?.dyn_into()?)
 }
+fn zh(w:&Window)->bool{w.document().and_then(|d|d.document_element()).and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh"))}
+pub fn url_hint(w:&Window){
+    if let Ok(el)=input(w,URL)&&let Some(d)=w.document(){
+        for (id,hide) in [("st-url-reset",el.value()==DEFAULT),("st-url-help",el.value()!=DEFAULT)]{
+            if let Some(v)=d.get_element_by_id(id){let _=v.toggle_attribute_with_force("hidden",hide);}
+        }
+    }
+}
 pub fn mount(w:&Window,s:&Storage){
     if let Ok(el)=input(w,URL){el.set_value(&read(s,&slot(URL)).unwrap_or(DEFAULT.into()))}
+    url_hint(w);
     for k in [AUTO,SKIP]{if let Ok(el)=input(w,k){el.set_checked((k==SKIP)^(read(s,&slot(k)).as_deref()==Some("true")))}}
 }
 pub fn apply(w:&Window,s:&Storage)->Result<(),JsValue>{
@@ -107,10 +116,10 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
     if matches!(name,"export-settings"|"reset-settings"){
         let (w,s,reset)=(w.clone(),s.clone(),name=="reset-settings");
         wasm_bindgen_futures::spawn_local(async move{
-            let msg=if reset{"重置设置并保留后端？ Reset settings and keep backends?"}
-                else{"自定义网址中的令牌也会导出。继续？ Tokens in custom URLs will be included. Continue?"};
+            let msg=if reset{if zh(&w){"重置设置并保留后端？"}else{"Reset settings and keep backends?"}}
+                else{if zh(&w){"自定义网址中的令牌也会导出。继续？"}else{"Tokens in custom URLs will be included. Continue?"}};
             if crate::ui::ask(msg).await&&action(&w,&s,if reset{"reset-approved"}else{"export-approved"}).is_err(){
-                crate::ui::notice("settings","设置操作失败 / Settings operation failed","failure")
+                crate::ui::notice("settings",if zh(&w){"设置操作失败"}else{"Settings operation failed"},"failure")
             }
         });
         return Ok(())
@@ -126,13 +135,23 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             a.set_attribute("href",&url)?;a.set_attribute("download","zashboard-settings.json")?;a.click();Url::revoke_object_url(&url)
         },
         "reset-approved"=>{
+            let picture=m.get(&slot("custom-background-image")).cloned();
             let mut p=object(&m,P).map_err(|_|JsValue::NULL)?;
             p.as_object_mut().unwrap().retain(|k,_|!matches!(k.as_str(),"language"|"theme"));
             m.retain(|k,_|k.contains("/cache/"));
             m.insert(P.into(),p.to_string());
             for pack in [C,L]{let old=object(&load(s).map_err(|_|JsValue::NULL)?,pack).map_err(|_|JsValue::NULL)?;
                 if old["history"].is_array(){m.insert(pack.into(),json!({"history":old["history"]}).to_string());}}
-            commit(s,m).map_err(|_|JsValue::NULL)?;w.location().reload()
+            commit(s,m).map_err(|_|JsValue::NULL)?;
+            if let Some(key)=picture{
+                let w=w.clone();
+                wasm_bindgen_futures::spawn_local(async move{
+                    #[wasm_bindgen::prelude::wasm_bindgen]
+                    extern "C"{#[wasm_bindgen::prelude::wasm_bindgen(js_name=nkDropPicture,catch)] async fn drop_wall(key:&str)->Result<JsValue,JsValue>;}
+                    let _=drop_wall(&key).await;let _=w.location().reload();
+                });
+                Ok(())
+            }else{w.location().reload()}
         },
         "save-import"=>{
             let url=input(w,URL)?.value();valid_url(w,&url)?;
@@ -146,7 +165,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             wasm_bindgen_futures::spawn_local(async move{
                 if let Err(error)=receive(&w,&s,&name,m).await&&let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
                     let key=error.as_string().filter(|k|keys().any(|known|k==known)).unwrap_or_default();
-                    let message=format!("导入失败，设置未更改 / Import failed, settings unchanged {key}");
+                    let message=format!("{} {key}",if zh(&w){"导入失败，设置未更改"}else{"Import failed, settings unchanged"});
                     el.set_text_content(Some(&message));
                     crate::ui::notice("settings",&message,"failure")
                 }
@@ -227,10 +246,16 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         if current.get(k).and_then(|old|comparable(k,old)).as_ref()!=Some(&value){delta.insert(k.into(),v);}
     }
     if skipped>0{notice(w,skipped)}
-    let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"custom-css"|URL|"disconnect-on-rule-disable"));
+    let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"custom-css"|URL|"disconnect-on-rule-disable"|"auto-import-settings"|"auto-ip-check"|"auto-connection-check"|"custom-background-image"|"icon-reflect-list"|"geoip-country-database-url"|"geoip-asn-database-url"|"geoip-info-api"|"earth-ip-info-api"|"ip-check-primary-api"|"ip-check-secondary-api"|"speedtest-url"|"group-test-urls"|"custom-themes"));
     let ask=!remote||sensitive||m.get(&slot(SKIP)).map(String::as_str)!=Some("true");
     if !delta.is_empty(){project(&mut m,&delta,false).map_err(|_|JsValue::NULL)?}
-    let apply=!delta.is_empty()&&(!ask||crate::ui::ask(&format!("确认覆盖设置？ Apply settings?\n{}",delta.keys().cloned().collect::<Vec<_>>().join("\n"))).await);
+    let apply=if delta.is_empty(){false}else if !ask{true}else{
+        let names=delta.keys().cloned().collect::<Vec<_>>().join("\n");
+        let msg=if zh(w){format!("导入的设置将覆盖以下本地设置：\n{names}\n是否应用？")}else{format!("These local settings will be overwritten:\n{names}\nApply settings?")};
+        let (ok,on)=crate::ui::confirm_settings(&msg,false,remote.then(||m.get(&slot(SKIP)).is_some_and(|v|v=="true"))).await;
+        if ok&&remote{m.insert(slot(SKIP),on.to_string());}
+        ok
+    };
     if !apply{m=original.clone()}
     if remote&&(apply||name=="auto-url"){m.insert(HASH.into(),hash);}
     if apply&&delta.contains_key("custom-css"){m.insert(slot("css-enabled"),"false".into());}
@@ -241,14 +266,14 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         if w.history().and_then(|h|h.replace_state(&format!("{MARK}{skipped}").into(),"")).is_ok(){
             w.location().reload()?
         }else if let Some(el)=w.document().and_then(|d|d.get_element_by_id("feedback")){
-            el.set_text_content(Some("已保存，请刷新 / Saved. Reload to apply"))
+            el.set_text_content(Some(if zh(w){"已保存，请刷新"}else{"Saved. Reload to apply"}))
         }
     }
     Ok(())
 }
 pub fn notice(w:&Window,n:usize){
     if let Some(doc)=w.document()&&let Some(el)=doc.get_element_by_id("skip-notice"){
-        if let Some(msg)=doc.get_element_by_id("skip-count"){msg.set_text_content(Some(&format!("已跳过无效设置 / Invalid settings skipped: {n}")))}
+        if let Some(msg)=doc.get_element_by_id("skip-count"){msg.set_text_content(Some(&format!("{} {n}",if zh(w){"已跳过无效设置"}else{"Invalid settings skipped:"})))}
         let _=el.remove_attribute("hidden");
     }
 }

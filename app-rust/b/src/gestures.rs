@@ -16,7 +16,7 @@ impl App{
             self.listeners.push(Listener::capture(&self.window,kind,move|e|{
                 APP.with(|slot|{
                     if let Some(app)=slot.borrow().as_ref()&&let Ok(mut a)=app.try_borrow_mut(){
-                        if kind=="blur"{a.stop_gestures();return}
+                        if kind=="blur"{if e.target().is_some_and(|t|t.is_instance_of::<web_sys::Window>()){a.stop_gestures()}return}
                         if let Some(event)=e.dyn_ref::<TouchEvent>(){let _=a.swipe(event);}
                         else if a.route==Some(Route::Connections){let _=a.table_drag(&e);}
                     }

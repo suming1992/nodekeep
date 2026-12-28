@@ -28,7 +28,7 @@ impl App{
             let pop=format!("label-scope-{}",i.map_or_else(||"new".into(),|n|n.to_string()));
             for backend in all{
                 let selected=allowed.contains(&backend.id);
-                let display=escape(backend.label.as_deref().filter(|s|!s.is_empty()).unwrap_or(&backend.id));
+                let display=escape(&backend::name(backend));
                 if selected{names.push(display.clone())}
                 targets+=&format!("<label><input type=checkbox value='{}' {}>{display}</label>",escape(&backend.id),checked(selected))
             }
@@ -41,12 +41,12 @@ impl App{
             scope=format!("<span data-names>{}</span><button popovertarget='{pop}' aria-label='{}'>{}</button><div popover id='{pop}'>{targets}</div>",names.join(", "),t("Backend scope","限定后端"),if locked{icons::LOCK_CLOSED}else{icons::LOCK_OPEN});
         }
         let err=t("Invalid regular expression","正则写错了");
-        format!("<div {id} class=cn-label-edit><i data-sort-handle>{handle}</i><input class=ui-input data-label-key list=cn-ips placeholder='IP/CIDR | eui64 | /Regex' value='{}' aria-invalid='{}'><button data-label-action aria-label='{name}'>{icon}</button><i>{}</i><input class=ui-input data-label-value placeholder='{}' value='{}'>{scope}<small role=alert>{err}</small></div>",escape(&label.key),invalid(&label.key),icons::ARROW_RIGHT_CIRCLE,t("Label","标签"),escape(&label.label))
+        format!("<div {id} class=cn-label-edit><i data-sort-handle>{handle}</i><input class=ui-input data-label-key data-suggest=cn-ips autocomplete=off placeholder='IP/CIDR | eui64 | /Regex' value='{}' aria-invalid='{}'><button data-label-action aria-label='{name}'>{icon}</button><i>{}</i><input class=ui-input data-label-value placeholder='{}' value='{}'>{scope}<small role=alert>{err}</small></div>",escape(&label.key),invalid(&label.key),icons::ARROW_RIGHT_CIRCLE,t("Label","标签"),escape(&label.label))
     }
     fn draw_labels(&self,labels:&[Label])->Res{
         let html=labels.iter().enumerate().map(|(i,l)|self.label_row(l,Some(i))).collect::<String>();
         element(&self.document,"cn-label-list")?.set_inner_html(&html);
-        set_text(&self.document,"cn-label-count",&labels.len().to_string());
+        set_text(&self.document,"cn-label-count",&if labels.is_empty(){String::new()}else{format!(" ({})",labels.len())});
         Ok(())
     }
     fn start_labels(&self,ip:&str)->Res{
@@ -58,7 +58,7 @@ impl App{
         let options=ips.into_iter().map(|s|format!("<option value='{}'></option>",escape(s))).collect::<String>();
         let draft=Label{key:ip.into(),label:String::new(),scope:None,id:None};
         let d=element(&self.document,"cn-labels")?;
-        d.query_selector(".dialog-body")?.ok_or("body")?.set_inner_html(&format!("<datalist id=cn-ips>{options}</datalist>{}<div id=cn-label-list data-sort-list=labels></div>",self.label_row(&draft,None)));
+        d.query_selector(".dialog-body")?.ok_or("body")?.set_inner_html(&format!("<div hidden id=cn-ips>{options}</div>{}<div id=cn-label-list data-sort-list=labels></div>",self.label_row(&draft,None)));
         self.draw_labels(cfg.source_labels.as_deref().unwrap_or_default())?;
         d.unchecked_ref::<HtmlDialogElement>().show_modal()
     }
@@ -69,7 +69,7 @@ impl App{
         if draw{self.draw_labels(labels)?}
         Ok(())
     }
-    fn edit_label(&mut self,row:&Element,button:bool)->Res{
+    pub(super) fn edit_label(&mut self,row:&Element,button:bool)->Res{
         let mut labels=self.label_config().source_labels.unwrap_or_default();
         let key=field(row,"[data-label-key]")?;
         key.set_attribute("aria-invalid",if invalid(&key.value()){"true"}else{"false"})?;
@@ -130,8 +130,16 @@ impl App{
         if kind=="click"&&let Some(lock)=t.closest("[popovertarget]")?{
             let rect=lock.get_bounding_client_rect();
             let style=row.query_selector("[popover]")?.ok_or("scope")?.unchecked_into::<HtmlElement>().style();
+            style.set_property("left","auto")?;
+            style.set_property("position-anchor","none")?;
             style.set_property("right",&format!("calc(100vw - {}px)",rect.right()))?;
-            if rect.top()>self.window.inner_height()?.as_f64().unwrap_or_default()/2.{
+            let height=self.window.inner_height()?.as_f64().unwrap_or_default();
+            let below=height-rect.bottom()-12.;
+            let above=rect.top()-12.;
+            let up=below<54. && above>below;
+            let available=if up{above}else{below};
+            style.set_property("max-height",&format!("{}px",available.min(height*0.4)))?;
+            if up{
                 style.set_property("top","auto")?;
                 style.set_property("bottom",&format!("calc(100dvh - {}px)",rect.top()-4.))?
             }else{

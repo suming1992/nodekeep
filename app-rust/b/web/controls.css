@@ -198,7 +198,7 @@
   font-size: 14px;
   line-height: 20px;
 }
-.dialog-body > * {
+.dialog-body:where(:not(#st-icons *,#st-config *,#st-custom *)) > * {
   display: flex;
   align-items: center;
   justify-content: space-between;

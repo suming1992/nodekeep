@@ -30,8 +30,9 @@ fn row(l:Language,index:Option<usize>,name:&str,url:&str)->String{
     let id=index.map_or_else(||"new".into(),|i|i.to_string());
     let (op,action,icon,hint)=if index.is_none(){("add",t("Add","添加"),icons::PLUS,t("Drop an image or enter URL","拖拽图片或输入 URL"))}
         else{("delete",t("Delete","删除"),icons::TRASH,"Icon URL")};
+    let clear=t("Clear","清空");let cross=icons::X_MARK;
     let group=t("Group name","组名");
-    format!("<div class=st-icon data-index={id}><button data-icon=upload aria-label='{}'>{}</button><input hidden type=file accept='image/*'><div><input class=ui-input data-name list=st-groups placeholder='{group}' value='{}'><input class=ui-input data-url type=search placeholder='{hint}' value='{}'></div><button data-icon={op} aria-label='{action}'>{icon}</button></div>",t("Upload image","上传图片"),preview(url),escape(name),escape(url))
+    format!("<div class=st-icon data-index={id}><button data-icon=upload aria-label='{}'>{}</button><input hidden type=file accept='image/*'><div><input class=ui-input data-name data-suggest=st-groups autocomplete=off placeholder='{group}' value='{}'><input class=ui-input data-url type=text placeholder='{hint}' value='{}'><button data-icon=clear aria-label='{clear}'>{cross}</button></div><button data-icon={op} aria-label='{action}'>{icon}</button></div>",t("Upload image","上传图片"),preview(url),escape(name),escape(url))
 }
 impl App{
     fn icon_items(&self)->Vec<Value>{
@@ -51,9 +52,9 @@ impl App{
         Ok(())
     }
     pub(super) fn icon_dialog(&self)->String{
-        dialog("st-icons",self.prefs.language.text("Custom icons","自定义图标"),&format!("<datalist id=st-groups></datalist>{}<div id=st-icon-list></div>",row(self.prefs.language,None,"","")),self.prefs.language)
+        dialog("st-icons",self.prefs.language.text("Custom icons","自定义图标"),&format!("<div hidden id=st-groups></div>{}<div id=st-icon-list></div>",row(self.prefs.language,None,"","")),self.prefs.language)
     }
-    fn update_icon(&self,row:&Element,op:&str)->Res{
+    pub(super) fn update_icon(&self,row:&Element,op:&str)->Res{
         let index=row.get_attribute("data-index").and_then(|s|s.parse::<usize>().ok());
         let mut list=self.icon_items();
         let field=|sel:&str|->Res<HtmlInputElement>{Ok(row.query_selector(sel)?.ok_or("icon")?.unchecked_into())};
@@ -90,6 +91,7 @@ impl App{
         let mut file=None;
         match kind.as_str(){
             "click"=>match button.as_deref(){
+                Some("clear")=>{row.query_selector("[data-url]")?.unwrap().unchecked_ref::<HtmlInputElement>().set_value("");self.update_icon(&row,"input")?}
                 Some("upload")=>row.query_selector("[type=file]")?.ok_or("file")?.unchecked_ref::<HtmlInputElement>().click(),
                 Some(op)=>self.update_icon(&row,op)?,
                 _=>return Ok(false)

@@ -191,14 +191,24 @@ pub const CLICK_FALLBACK_MS:i32=500;
 
 // Keep cancellation local to this dialog. A page change never counts as consent.
 pub async fn ask(message:&str)->bool{
-    async fn show(message:&str)->Result<bool>{
+    confirm_settings(message,false,None).await.0
+}
+pub async fn ask_delete(message:&str)->bool{confirm_settings(message,true,None).await.0}
+pub async fn confirm_settings(message:&str,delete:bool,skip:Option<bool>)->(bool,bool){
+    async fn show(message:&str,delete:bool,skip:Option<bool>)->Result<(bool,bool)>{
+
         let doc=web_sys::window().and_then(|w|w.document()).ok_or("document")?;
         let body=doc.body().ok_or("body")?;
-        if doc.get_element_by_id("shared-confirm").is_some(){return Ok(false)}
+        if doc.get_element_by_id("shared-confirm").is_some(){return Ok((false,false))}
         let zh=doc.document_element().and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh"));
-        let html=confirmation("shared-confirm",message,if zh{"取消"}else{"Cancel"},if zh{"确定"}else{"Confirm"});
+        let html=confirmation("shared-confirm",message,if zh{"取消"}else{"Cancel"},if delete{if zh{"删除"}else{"Delete"}}else if zh{"确定"}else{"Confirm"});
         body.insert_adjacent_html("beforeend",&html)?;
         let dialog=doc.get_element_by_id("shared-confirm").unwrap().unchecked_into::<web_sys::HtmlDialogElement>();
+        if let Some(on)=skip{
+            dialog.set_attribute("data-import","")?;
+            dialog.query_selector("p")?.ok_or("body")?.insert_adjacent_html("beforebegin",if zh{"<strong>导入设置</strong>"}else{"<strong>Import settings</strong>"})?;
+            dialog.query_selector("p")?.unwrap().insert_adjacent_html("afterend",&format!("<label><input id=confirm-auto type=checkbox {}>{}</label>",if on{"checked"}else{""},if zh{"不再提示，以后自动应用"}else{"Apply automatically without asking again"}))?;
+        }
         let close=js_sys::Promise::new(&mut |resolve,_|{dialog.set_onclose(Some(&resolve));});
         let d=dialog.clone();
         let _click=crate::browser::Listener::new(&dialog,"click",move|e|{
@@ -209,10 +219,11 @@ pub async fn ask(message:&str)->bool{
                 if !d.open()&&let Some(resolve)=d.onclose(){let _=resolve.call0(&JsValue::NULL);}
             }
         })?;
-        if dialog.show_modal().is_err(){dialog.remove();return Ok(false)}
+        if dialog.show_modal().is_err(){dialog.remove();return Ok((false,false))}
         let _=wasm_bindgen_futures::JsFuture::from(close).await;
+        let on=dialog.query_selector("#confirm-auto:checked")?.is_some();
         dialog.remove();
-        Ok(dialog.return_value()=="ok")
+        Ok((dialog.return_value()=="ok",on))
     }
-    show(message).await.unwrap_or(false)
+    show(message,delete,skip).await.unwrap_or_default()
 }

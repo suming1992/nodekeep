@@ -13,6 +13,7 @@ pub(super) struct Manager {
     drag:Option<SortDrag>,
     pub(super) connected:bool,
     initial:bool,
+    switching:bool,
     race:u64,
 }
 #[derive(serde::Deserialize)]
@@ -42,7 +43,7 @@ pub fn connect_setup(raw:String){
         })
     }
 }
-fn name(b:&Backend)->String{
+pub(super) fn name(b:&Backend)->String{
     b.label.clone().filter(|s|!s.is_empty()).unwrap_or_else(||{
         let f=Fields::new(Some(b));format!("{}:{}",f.host,f.port)
     })
@@ -74,6 +75,7 @@ impl App{
     }
     fn fill(&self,f:&Fields)->Res{
         element(&self.document,"be-protocol")?.unchecked_into::<HtmlSelectElement>().set_value(&f.protocol);
+        crate::controls::sync(element(&self.document,"be-protocol")?.unchecked_ref())?;
         for (id,v) in [("be-host",&f.host),("be-port",&f.port),("be-path",&f.path),("be-label",&f.label),("token",&f.password)]{
             field(&self.document,id)?.set_value(v)
         }
@@ -114,10 +116,12 @@ impl App{
         let t=|e,c|self.prefs.language.text(e,c);
         let target=if setup{element(&self.document,"be-setup")?}else{element(&self.document,"be-manager")?};
         let title=if setup{t("Setup","配置")}else if b.is_some(){t("Edit backend","修改后端配置")}else{t("Add backend","添加后端")};
-        let mut html=format!("<header>{title}</header><form id=backend-form autocomplete=off><div>sing-box gRPC<small>{}</small></div><div class=be-address><label>{}<select id=be-protocol><option value=http>HTTP</option><option value=https>HTTPS</option></select></label>",t("Native gRPC-Web with optional path and password","适用于 sing-box 原生 gRPC-Web 接口（支持可选路径与密钥）"),t("Protocol","协议"));
-        for (id,label,hint) in [("be-host",t("Host","主机"),"127.0.0.1"),("be-port",t("Port","端口"),"9090"),("be-path",t("Secondary path (optional)","二级路径 (可选)"),"/api"),("be-label",t("Label","标签"),""),("token",t("Password","密码"),"")]{
+        let close=if setup{String::new()}else{format!("<button data-action=be-close aria-label='{}'>{}</button>",t("Close","关闭"),icons::X_MARK)};
+        let mut html=format!("<header class=dialog-head>{title}{close}</header><form id=backend-form autocomplete=off><div>sing-box gRPC<small>{}</small></div><div class=be-address><label>{}<select id=be-protocol><option value=http>HTTP</option><option value=https>HTTPS</option></select></label>",t("Native gRPC-Web with optional path and password","适用于 sing-box 原生 gRPC-Web 接口（支持可选路径与密钥）"),t("Protocol","协议"));
+        for (id,label,hint) in [("be-host",t("Host","主机"),"127.0.0.1"),("be-port",t("Port","端口"),"9090"),("be-path",t("Secondary path (optional)","二级路径 (可选)"),""),("be-label",t("Label","标签"),""),("token",t("Password","密码"),"")]{
             let kind=if id=="token"{"password"}else{"text"};
-            html.push_str(&format!("<label>{label}<input type={kind} id={id} autocomplete=off placeholder='{hint}' aria-describedby={id}-error></label>"));
+            let tip=if id=="be-path"{format!(" <span tabindex=0 data-tip='{}'>{}</span>",t("Optional reverse proxy path","反向代理使用的路径，没有则留空"),icons::QUESTION_MARK_CIRCLE)}else{String::new()};
+            html.push_str(&format!("<label><span>{label}{tip}</span><input type={kind} id={id} autocomplete=off placeholder='{hint}' aria-describedby={id}-error></label>"));
             if id=="be-port"{html.push_str("</div><small id=be-host-error></small>")}
             if id!="be-host"{html.push_str(&format!("<small id={id}-error></small>"))}
         }
@@ -125,7 +129,14 @@ impl App{
         if !setup{html.push_str(&format!("<button type=button data-action=be-list>{}</button>",t("Cancel","取消")))}
         html.push_str(&format!("<button class=be-primary id=be-save type=submit>{}</button></footer></form>",if setup{t("Submit","提交")}else{t("Save","保存")}));
         if setup&&!self.prefs.backends.is_empty(){html.push_str(&format!("<button data-action=be-list>{}</button>",t("Manage backends","管理后端")))}
+        if setup{html.push_str(&format!("<label class=be-language><span>{}</span><select id=language><option value=en-US>English</option><option value=zh-CN>简体中文</option></select></label>",t("Panel language","面板语言")))}
         target.set_inner_html(&html);
+        if setup{
+            let lang=element(&self.document,"language")?.unchecked_into::<HtmlSelectElement>();
+            lang.set_value(self.prefs.language.code());
+            crate::controls::enhance(&self.document,&lang,t("Panel language","面板语言"))?;
+        }
+        crate::controls::enhance(&self.document,element(&self.document,"be-protocol")?.unchecked_ref(),t("Protocol","协议"))?;
         self.fill(&Fields::new(b.as_ref()))?;
         self.manager.edit=b;
         if !setup{self.schedule()?}
@@ -143,10 +154,11 @@ impl App{
     fn legacy_blocked(&self)->bool{
         self.storage.as_ref().is_some_and(|s|s.get_item("setup/api-list").ok().flatten().is_some_and(|v|v!="[]")&&self.prefs.backends.is_empty())
     }
-    fn schedule(&mut self)->Res{
+    pub(super) fn schedule(&mut self)->Res{
         self.cancel_probe();
         let serial=self.manager.serial;
         self.values(false)?;
+        element(&self.document,"be-state")?.remove_attribute("data-badge")?;
         set_text(&self.document,"be-state","");
         let cb=Closure::once_into_js(move||run(|a|{
             if a.manager.serial==serial{a.check_form(Check::Preview)?}
@@ -176,7 +188,7 @@ impl App{
                 if a.values(true)?.as_ref()!=Some(&b){return Ok(())}
                 let state=element(doc,"be-state")?;
                 element(doc,"backend-form")?.query_selector("[data-action=be-retry]")?.unwrap().toggle_attribute_with_force("hidden",result.is_ok())?;
-                state.set_attribute("data-phase",if result.is_ok(){"online"}else{"failed"})?;
+                state.remove_attribute("data-badge")?;state.set_attribute("data-phase",if result.is_ok(){"online"}else{"failed"})?;
                 match result{
                     Ok(_)=>{
                         set_text(doc,"be-state",&format!("{} · {:.0} ms",t("Connected","连接正常"),monotonic_ms()-start));
@@ -194,6 +206,9 @@ impl App{
                             else if monotonic_ms()-start>=7900.{t("Timed out","连接超时，后端没有在规定时间内响应")}
                             else if err.contains("404")||err.ends_with("status 12"){t("Incorrect protocol or path","协议或路径不符")}
                             else{t("Cannot connect. Check host and port.","后端连不上，请检查地址与端口是否正确、内核是否在运行")};
+                        element(doc,"be-save")?.toggle_attribute_with_force("disabled",!auth)?;
+                        if auth&&mode==Check::Preview{state.set_attribute("data-phase","password")?}
+                        state.set_attribute("data-badge",if auth{t("Password","需要密码")}else{t("Unavailable","无法连接")})?;
                         set_text(doc,"be-state",reason);
                         if auth&&mode!=Check::Preview{element(doc,"token")?.set_attribute("data-invalid","")?}
                     }
@@ -259,13 +274,15 @@ impl App{
     fn switch_to(&mut self,id:&str)->Res{
         if self.prefs.backend(id).is_none(){return Ok(())}
         let mut next=self.prefs.clone();next.active_id=Some(id.into());
-        let label=name(next.backend(id).unwrap());
+        let endpoint=next.backend(id).unwrap().endpoint.clone();
         if self.store_backends(next)?{
             self.manager.race+=1;
             self.dialog("be-manager")?.close();
             self.dialog("be-failure")?.close();
             if self.route==Some(Route::Setup){self.window.location().set_hash("/proxies")?}
-            ui::notice("switch",&format!("{} · {label}",self.prefs.language.text("Backend switched","已切换后端")),"ok");
+            self.manager.switching=true;
+            self.phase=None;
+            ui::notice("switch",&format!("{} · {endpoint}",self.prefs.language.text("Connecting","正在连接")),"info");
         }
         Ok(())
     }
@@ -276,12 +293,14 @@ impl App{
         let t=|e,c|self.prefs.language.text(e,c);
         let mut msg=format!("{} “{}” ({})？\n{}",t("Delete backend","确定删除后端"),name(&b),b.endpoint,t("The saved address and password will be removed permanently.","保存的地址和密码会一起删除，不能撤销。"));
         if self.prefs.active_backend()==Some(&b){
-            msg.push_str(&next.active_backend().map(|v|format!("\n{} “{}”",t("Switch to","将切换到"),name(v))).unwrap_or_else(||t("\nNo backends will remain.","\n删除后将没有后端。").into()));
+            msg.push_str(&next.active_backend().map(|v|format!("\n{} “{}”",t("Switch to","将切换到"),name(v))).unwrap_or_else(||t("\nThis is the last backend. You will return to setup.","\n这是最后一个后端，删除后会回到首次连接页。").into()));
         }
         let original=self.prefs.clone();
         spawn_local(async move{
-            if ui::ask(&msg).await{run(|a|{
-                if a.dialog("be-manager")?.open()&&a.prefs.backends==original.backends&&a.prefs.active_id==original.active_id&&a.store_backends(next)?{a.list(true)?}
+            if ui::ask_delete(&msg).await{run(|a|{
+                if a.dialog("be-manager")?.open()&&a.prefs.backends==original.backends&&a.prefs.active_id==original.active_id&&a.store_backends(next)?{
+                    if a.prefs.backends.is_empty(){a.dialog("be-manager")?.close();a.window.location().set_hash("/setup")?}else{a.list(true)?}
+                }
                 Ok(())
             })}
         });
@@ -315,7 +334,7 @@ impl App{
         }
         let root=if manage{
             if self.prefs.backends.is_empty(){html.push_str(t("No backends","还没有后端"))}
-            html.push_str(&format!("</div><button class=be-primary data-action=be-add>{}</button>",t("Add backend","添加后端")));
+            html.push_str(&format!("</div><button class=be-primary data-action=be-add>{} {}</button>",icons::PLUS,t("Add backend","添加后端")));
             let d=self.dialog("be-manager")?;
             d.set_inner_html(&html);
             if !d.open(){d.show_modal()?}
@@ -323,14 +342,22 @@ impl App{
         }else{
             let menu=element(&self.document,"backend-menu")?;
             html.push_str(&format!("<button data-action=be-list>{} {}</button>",icons::COG6_TOOTH,t("Manage backends","管理后端")));
-            menu.set_inner_html(&html);menu
+            menu.set_inner_html(&html);
+            let style=menu.unchecked_ref::<HtmlElement>().style();
+            style.remove_property("max-height")?;
+            let top=menu.get_bounding_client_rect().top();
+            let height=self.window.inner_height()?.as_f64().unwrap_or(360.);
+            style.set_property("max-height",&format!("{}px",(height-top-8.).max(48.)))?;
+            menu
         };
         for (i,b) in self.prefs.backends.iter().enumerate(){
             let row=root.query_selector(&format!("[data-sort-item='{i}']"))?.unwrap();
             if self.prefs.active_backend()==Some(b){
-                row.set_attribute("data-phase",if self.session.borrow().phase==Phase::Online{"online"}else{"failed"})?;
+                let phase=self.session.borrow().phase;
+                row.set_attribute("data-phase",match phase{Phase::Online=>"online",Phase::Connecting=>"connecting",_=>"failed"})?;
+                if phase==Phase::Online&&let Some(ms)=row.query_selector("button>small")?{ms.set_text_content(Some(&format!("{:.0} ms",self.session.borrow().data.probe_ms)))}
             }else{
-                let b=b.clone();let w=self.window.clone();
+                row.set_attribute("data-phase","connecting")?;let b=b.clone();let w=self.window.clone();
                 let c=AbortController::new()?;
                 self.manager.checks.push(c.clone());
                 spawn_local(async move{
@@ -397,7 +424,13 @@ impl App{
     }
     pub(super) fn phase_changed(&mut self,phase:Phase)->Res{
         let fail=self.dialog("be-failure")?;
-        if phase==Phase::Online{self.manager.connected=true}
+        if phase==Phase::Online{self.manager.connected=true;}
+        if self.manager.switching&&phase!=Phase::Connecting&&let Some(b)=self.prefs.active_backend(){
+            self.manager.switching=false;
+            let l=self.prefs.language;
+            let (msg,kind)=if phase==Phase::Online{(format!("{} · {:.0} ms",l.text("Connected","连接正常"),self.session.borrow().data.probe_ms),"ok")}else{(l.text("Unavailable","无法连接").into(),"failure")};
+            ui::notice("switch",&format!("{} · {msg}",b.endpoint),kind);
+        }
         if let Some(b)=self.prefs.active_backend(){
             set_text(&self.document,"be-current",&name(b));
             if let Some(v)=self.document.get_element_by_id("be-version"){
@@ -413,14 +446,14 @@ impl App{
         let t=|e,c|self.prefs.language.text(e,c);
         let i=self.prefs.backends.iter().position(|v|v==b).unwrap();
         let key=escape(&b.id);
-        let mut html=format!("<header>{} {}</header><div>{}</div><small>{}</small><p>{}</p><footer><button data-action=be-try>{}</button><button data-backend='{key}' data-action=be-edit-{i}>{}</button></footer>",
+        let mut html=format!("<header>{} {}</header><div>{}</div><small>{}</small><p>{}</p><footer><button class=be-primary data-action=be-try>{}</button><button data-backend='{key}' data-action=be-edit-{i}>{}</button></footer>",
             icons::EXCLAMATION_TRIANGLE,t("Connection failed","连接失败"),escape(&name(b)),escape(&b.endpoint),
-            if phase==Phase::Rejected{t("Authentication failed","认证失败")}else{t("Cannot connect. Check settings.","后端连接失败，请检查配置信息")},
+            if phase==Phase::Rejected{t("Authentication failed","认证失败")}else{t("Check host, port and running core.","后端连不上，请检查地址与端口是否正确、内核是否在运行")},
             if phase==Phase::Connecting{t("Connecting…","正在连接...")}else{t("Retry","重试")},t("Edit backend","修改后端配置"));
         if self.prefs.backends.len()>1{
-            html.push_str(t("Switch backend","切换到其他后端"));
+            html.push_str(&format!("<h4>{}</h4>",t("Switch backend","切换到其他后端")));
             for (j,other) in self.prefs.backends.iter().enumerate(){
-                if i!=j{html.push_str(&format!("<button data-backend='{}' data-action=be-switch-{j}>{}</button>",escape(&other.id),escape(&name(other))))}
+                if i!=j{html.push_str(&format!("<button data-backend='{}' data-action=be-switch-{j}>{}<span>{}</span>{}</button>",escape(&other.id),icons::SERVER,escape(&name(other)),icons::CHEVRON_RIGHT))}
             }
             html.push_str(&format!("<button data-action=be-race>{}</button>",t("First available backend","切换到第一个可用的后端")))
         }
@@ -431,6 +464,9 @@ impl App{
     }
     pub(super) fn install(&mut self,host:&HtmlElement)->Res{
         let dialog=self.dialog("be-manager")?;
+        self.listeners.push(Listener::capture(&self.window,"keydown",|e|{
+            if e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape"&&e.target().is_some_and(|v|v.dyn_ref::<Element>().is_some_and(|el|el.closest("#be-failure").ok().flatten().is_some())){e.prevent_default();e.stop_propagation()}
+        })?);
         self.listeners.push(Listener::new(self.dialog("be-failure")?.as_ref(),"cancel",|e|e.prevent_default())?);
         self.listeners.push(Listener::new(&dialog,"close",|_|run(|a|{
             if a.dialog("be-manager")?.open(){return Ok(())}

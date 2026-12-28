@@ -583,7 +583,7 @@ canvas {
 #be-state[data-phase=online]{color:light-dark(#218447,#30d158)}
 .be-card footer{justify-content:flex-end}
 .be-card .be-primary{background:var(--color-primary);color:var(--color-primary-content,var(--panel));padding-inline:16px}
-#be-start button,#be-start footer>button,#be-manager>.be-primary{width:100%}
+#be-start footer>button,#be-manager>.be-primary{width:100%}
 #be-start [data-action=be-list]{margin-top:12px}
 #be-manager{width:min(448px,100%);padding:16px;overflow:auto}
 #be-manager .dialog-body{padding:0;margin-bottom:12px;max-height:50dvh}
@@ -622,3 +622,39 @@ canvas {
     margin-block:4px;position-try-fallbacks:flip-block;
   }
 }
+.be-language,.be-card [role=status]{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.be-language{margin-top:16px}
+.be-card [data-tip] svg,.be-card button svg,#be-failure svg{width:16px;height:16px;vertical-align:middle;pointer-events:none}
+.be-card .ui-select{display:flex;align-items:center;justify-content:space-between;padding:4px 8px}
+.be-address .ui-select{width:100%}
+#be-state[data-phase=password]{color:var(--theme-meta)}
+#be-state[data-badge]:before{content:"⚠ " attr(data-badge);background:var(--background);border-radius:6px;display:inline-block;margin-right:6px;padding:2px 5px}
+#be-state[data-phase=online]:not(:empty):before{content:"✓ "}
+#be-manager .dialog-head{display:flex;justify-content:space-between;border-bottom:1px solid var(--edge)}
+#be-manager [data-sort-handle]{opacity:.3}
+#be-manager :is([data-action^=be-edit],[data-action^=be-delete]){opacity:.4}
+#be-manager .be-row button:hover{opacity:1}
+.be-row em,.st-backend a small{font-style:normal;font-size:10px;font-weight:500;line-height:16px;background:var(--background);padding:2px 5px;border-radius:6px;white-space:nowrap}
+.be-row span{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.be-row span small{width:100%}
+#backend-menu{max-height:calc(100dvh - 64px);overflow:auto;max-width:calc(100vw - 16px)}
+#backend-menu>button{width:100%;border-top:1px solid var(--edge);border-radius:0;padding:8px}
+#backend-menu .be-dot,#be-manager .be-dot{width:8px;height:8px;flex:none;background:color-mix(in srgb,var(--text) 25%,transparent)}
+#backend-menu [data-phase=online] .be-dot,#be-manager [data-phase=online] .be-dot{background:var(--color-backend-online,#6ea68e)}
+#backend-menu [data-phase=failed] .be-dot,#be-manager [data-phase=failed] .be-dot{background:light-dark(#ff3b30,#ff453a)}
+@keyframes be-spin{to{transform:rotate(360deg)}}
+#app [data-phase=connecting] .be-dot,#app:has(#rail[data-phase=connecting]) .st-dot{background:transparent;border:1px solid currentColor;border-right-color:transparent;animation:be-spin .8s linear infinite}
+#be-failure[open]{position:fixed;inset:0;margin:auto;width:min(420px,92vw);height:fit-content;max-height:90dvh;display:flex;flex-direction:column;padding:24px;border-radius:16px;transform:none;animation:none}
+#be-failure header svg{width:36px;height:36px;padding:8px;border-radius:10px;background:#ff453a20;color:light-dark(#ff3b30,#ff453a)}
+#be-failure h4{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:12px;color:var(--theme-meta)}
+#be-failure h4:before,#be-failure h4:after{content:"";height:1px;background:var(--edge);flex:1}
+#be-failure [data-backend]{display:flex;align-items:center;gap:8px;justify-content:center;padding:6px 10px}
+#be-failure [data-backend] span{flex:1;text-align:left}
+#shared-confirm[data-import] [data-confirm]{background:var(--color-primary);color:var(--color-primary-content)}
+#shared-confirm[data-import] p{max-height:45dvh;overflow:auto;overflow-wrap:anywhere}
+.be-card [data-action=be-retry],.be-language span{flex:none;white-space:nowrap}
+.be-card .be-language .ui-select{flex:1;width:auto}
+.be-card [data-tip]{display:inline-flex;vertical-align:middle}
+.be-card .be-address{grid-template-columns:minmax(72px,25%) minmax(0,1fr) minmax(52px,21%)}
+.be-card .be-address .ui-select{font-size:12px;padding-inline:4px}
+#app:has(.st-backend) #backend-menu{max-height:min(60dvh,calc(100dvh - 64px))}

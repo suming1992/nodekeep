@@ -233,7 +233,7 @@ async function picture(dbName, key, value) {
       value===null ? store.delete(key) : store.put(value,key),value===undefined?'readonly':'readwrite')
   } finally { db.close() }
 }
-window.nkDropPicture = key => { if(key.startsWith('local-image-rust-')) picture(pictures,key,null).catch(()=>{}) }
+window.nkDropPicture = key => { if(key.startsWith('local-image-rust-')) return picture(pictures,key,null).catch(()=>{}) }
 window.nkStorePicture = async (key,url) => {
   const img = new Image()
   img.src=url
@@ -287,13 +287,21 @@ async function displayPicture(key) {
 const colors='base-100 base-200 base-300 base-content primary primary-content secondary secondary-content accent accent-content neutral neutral-content info info-content success success-content warning warning-content error error-content'.split(' ')
 const dimensions='radius-box radius-field radius-selector size-field size-selector border'.split(' ')
 const themeVar=k=>k==='--border'?'--line-width':k
+window.nkHex=value=>{
+  if(/^#[a-f\d]{6}$/i.test(value))return value
+  if(!/^oklch\([0-9.% +e-]+\)$/i.test(value)||!CSS.supports('color',value))return ''
+  const ctx=document.createElement('canvas').getContext('2d')
+  ctx.fillStyle=value
+  ctx.fillRect(0,0,1,1)
+  return '#'+Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3),c=>c.toString(16).padStart(2,'0')).join('')
+}
 window.nkPaint=(name,custom,font,emoji,background,opacity,blur)=>{
   const root=document.documentElement
   const values=JSON.parse(custom||'null')||{}
   const style=root.style
   for(const k of [...colors.map(k=>'--color-'+k),...dimensions.map(k=>'--'+k),'--depth','--noise','color-scheme']) {
     const v=values[k]
-    const ok=typeof v==='string' && (k.startsWith('--color-') ? /^#[a-f\d]{6}$/i.test(v) :
+    const ok=typeof v==='string' && (k.startsWith('--color-') ? nkHex(v) :
       k==='color-scheme'? /^(dark|light)$/.test(v) : k==='--depth'||k==='--noise'? /^[01]$/.test(v) :
       /^([0-9]*\.)?[0-9]+(rem|em|px|%)$|^0$/.test(v))
     if(name==='custom'&&ok)style.setProperty(themeVar(k),v)

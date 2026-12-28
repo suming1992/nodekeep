@@ -283,6 +283,7 @@ impl App {
                 Phase::Idle => ("offline", lang.text("Disconnected", "已断开")),
                 Phase::Connecting => ("connecting", lang.text("Connecting…", "正在连接…")),
                 Phase::Online => ("online", lang.text("Connected", "已连接")),
+                Phase::Retrying if !self.manager.connected => ("offline",lang.text("Connection failed","连接失败")),
                 Phase::Retrying => ("retrying", lang.text("Connection interrupted. Retrying…", "连接中断，正在重连…")),
                 Phase::Rejected => ("rejected", lang.text("Authentication failed", "认证失败")),
             };

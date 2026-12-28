@@ -9,6 +9,8 @@ thread_local! {static DRAFT:RefCell<Option<Value>>=const{RefCell::new(None)};}
 
 #[wasm_bindgen]
 extern "C" {
+    #[wasm_bindgen(js_name=nkHex)]
+    fn hex_color(value:&str)->String;
     #[wasm_bindgen(js_name=nkPaint,catch)]
     fn paint(name:&str,custom:&str,font:&str,emoji:&str,background:&str,opacity:u32,blur:u32)->Result<(),JsValue>;
     #[wasm_bindgen(js_name=nkThemePreset)]
@@ -109,7 +111,7 @@ impl App{
             let f=fields.item(i).unwrap().unchecked_into::<HtmlInputElement>();
             let k=f.get_attribute("data-var").unwrap();
             let text=v[&k].as_str().unwrap_or_else(||defaults[&k].as_str().unwrap_or_default());
-            if f.type_()=="checkbox"{f.set_checked(matches!(text,"1"|"dark"))}else{f.set_value(text)}
+            if f.type_()=="checkbox"{f.set_checked(matches!(text,"1"|"dark"))}else if f.type_()=="color"{let color=hex_color(text);f.set_value(if color.is_empty(){defaults[&k].as_str().unwrap_or("#000000")}else{&color})}else{f.set_value(text)}
         }
         Ok(())
     }

@@ -132,7 +132,18 @@ impl Page {
         page.find("#cn-search")?.unchecked_ref::<HtmlInputElement>().set_value(&page.state.borrow().search);
         for name in ["pointermove","mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","mousedown","focusout","compositionstart","compositionend","pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
             let weak = Rc::downgrade(&page);
-            page.listeners.borrow_mut().push(Listener::new(&page.root, name, move|e|{if let Some(p) = weak.upgrade() {let _ = p.event(e);}})?);
+            page.listeners.borrow_mut().push(Listener::new(&page.root, name, move|e|{if let Some(p) = weak.upgrade() {// Consume the frozen target before publishing changes skipped during a press.
+                let finish=e.type_()=="click" && p.state.borrow().pressed.is_some();
+                let _ = p.event(e);
+                if finish {
+                    let pending={
+                        let s=p.state.borrow();
+                        let session=p.session.borrow();
+                        s.pressed.is_none() && (s.geo.dirty() || s.geo_failed_on_screen!=s.geo.failed ||
+                            (!session.data.connections.paused() && s.revision.is_none_or(|r|r.1!=session.data.revisions[2])))
+                    };
+                    if pending{let _=p.refresh();}
+                }}})?);
         }
         let weak = Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(&page.find("#cn-scroll")?.into(), "scroll", move |_|{

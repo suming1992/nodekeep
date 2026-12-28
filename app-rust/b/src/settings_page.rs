@@ -121,12 +121,13 @@ impl Model{
             "dashboard-transparent"|"blur-intensity"=>{
                 extra="sub";
                 let (max,unit)=if k=="blur-intensity"{(40,"px")}else{(100,"%")};
-                format!("<input type=range id='{k}' min=0 max={max} value='{v}'><output for='{k}'>{v}{unit}</output>")
+                let pct=v.parse::<f64>().unwrap_or_default()*100./max as f64;
+                format!("<input type=range style='--fill:{pct}%' id='{k}' min=0 max={max} value='{v}'><output for='{k}'>{v}{unit}</output>")
             }
-            "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} <span id=be-version></span><small title='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
+            "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} {} sing-box <span id=be-version></span><small data-tip='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,include_str!("sing-box.svg"),t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
             "source-ip-label-list"=>{
                 let n=serde_json::from_str::<Vec<crate::log_settings::Label>>(value).unwrap_or_default().len();
-                label+=&format!(" (<span id=cn-label-count>{n}</span>)");
+                label+=&format!("<span id=cn-label-count>{}</span>",if n==0{String::new()}else{format!(" ({n})")});
                 format!("<button id=source-ip-label-list aria-label='{name}'>{}</button>",icons::PENCIL_SQUARE)
             }
             "icon-reflect-list"=>{
@@ -134,7 +135,7 @@ impl Model{
                 label+=&format!(" (<span id=st-icon-count>{count}</span>)");
                 format!("<button id=icon-reflect-list data-open-dialog=st-icons aria-label='{name}'>{}</button>",icons::PENCIL_SQUARE)
             }
-            "keyboard-shortcuts"=>format!("<button id=keyboard-shortcuts aria-label='{name}' data-open-dialog=st-keys>{}</button>",icons::COG6_TOOTH),
+            "keyboard-shortcuts"=>format!("<button id=keyboard-shortcuts aria-label='{name}' data-open-dialog=st-keys>{}</button>",icons::PENCIL_SQUARE),
             "config"=>format!("<button id=config aria-label='{name}' data-open-dialog=st-config>{}</button>",icons::COG6_TOOTH),
             "updates"=>{
                 extra="wrap";
@@ -228,7 +229,7 @@ impl Model{
         let mut out=format!("<p>{}</p><button data-preset=all>{}</button><button data-preset=basic>{}</button>",t("Choose categories and items to display, and reorder categories.","选择需要显示的类别和设置项，并调整类别顺序。"),t("Show all","全部显示"),t("Simplified","精简显示"));
         for &i in &self.order{
             let name=local(self.lang,NAME[i]);
-            out+=&format!("<details open data-group={i}><summary><input class=ui-switch type=checkbox aria-label='{name}' data-show='{}' {}><span>{name}</span><button data-up={i} aria-label='{}'>{}</button><button data-down={i} aria-label='{}'>{}</button>{}</summary><div>",GROUP[i],checked(!self.hidden(GROUP[i])),t("Move up","上移"),icons::ARROW_UP,t("Move down","下移"),icons::ARROW_DOWN,icons::CHEVRON_RIGHT);
+            out+=&format!("<details open data-group={i}><summary><input class=ui-switch type=checkbox aria-label='{name}' data-show='{}' {}><span>{name}</span><button data-up={i} aria-label='{}'>{}</button><button data-down={i} aria-label='{}'>{}</button>{}</summary><div>",GROUP[i],checked(!self.hidden(GROUP[i])),t("Move up","上移"),icons::CHEVRON_UP,t("Move down","下移"),icons::CHEVRON_DOWN,icons::CHEVRON_RIGHT);
             for r in ITEMS.iter().filter(|r|r.group==i){
                 out+=&format!("<label><input type=checkbox data-show='{}' {}>{}</label>",r.anchor,checked(!self.hidden(r.anchor)),local(self.lang,r.label))
             }
@@ -240,7 +241,7 @@ impl Model{
         let t=|a,b|self.lang.text(a,b);
         let title=t("Settings","设置");
         let customize=t("Customize settings","自定义设置页");
-        let custom=format!("<button id=st-customize data-open-dialog=st-custom title='{customize}' aria-label='{customize}'>{}{}</button>",icons::ADJUSTMENTS_HORIZONTAL,if self.wide{t("Customize","自定义")}else{""});
+        let custom=format!("<button id=st-customize data-open-dialog=st-custom data-tip='{customize}' aria-label='{customize}'>{}{}</button>",icons::ADJUSTMENTS_HORIZONTAL,if self.wide{t("Customize","自定义")}else{""});
         let status=format!("<button class=st-status data-action=be-list><i class=st-dot></i><span>{}</span></button>",escape(backend));
         let placeholder=t("Search settings","搜索设置");
         let search=format!("<div class=st-search>{}<input type=text class=ui-input id=st-query placeholder='{placeholder}' aria-label='{placeholder}' autocomplete=off><button id=st-clear aria-label='{}'>{}</button><div id=st-results></div></div>",icons::MAGNIFYING_GLASS,t("Clear","清空"),icons::X_MARK);
@@ -262,7 +263,7 @@ impl Model{
             top+=&format!("<button id=st-back aria-label='{}'>{}</button><select id=st-section aria-label='{title}'>{nav}</select>{status}<button id=st-find aria-label='{placeholder}'>{}</button>{custom}{search}",t("Back","返回"),icons::CHEVRON_LEFT,icons::MAGNIFYING_GLASS)
         }else{top+=&format!("<strong>{title}</strong>{status}{custom}{search}")}
         let main=if let Some(i)=current{self.section(i,release)}else if self.groups().next().is_none(){
-            t("No visible categories. Restore them in Customize settings.","当前没有可见类别，可在自定义设置页中恢复。").into()
+            format!("<h2>{title}</h2><p class=st-empty>{}</p>",t("No visible categories. Restore them in Customize settings.","当前没有可见类别，可在自定义设置页中恢复。"))
         }else{format!("<h2>{title}</h2><nav class=st-card>{nav}</nav>")};
         format!("<aside>{top}</aside><article>{main}</article>{}{}",dialog("st-custom",customize,&self.custom(),self.lang),self.config())
     }
@@ -277,9 +278,10 @@ impl Model{
             body+=&format!("<div class=st-row><span>{label}{note}</span><button {action} aria-label='{label}'>{icon}</button></div>")
         }
         let import=t("Import settings from URL","从 URL 导入设置");
-        body+=&format!("<input type=file hidden id=settings-file accept='.json,application/json'></div><h3>URL</h3><div class=st-card><div class='st-row wrap'><label for=import-settings-url>{import}</label><div class=st-field><input class=ui-input id=import-settings-url><button id=st-url-reset aria-label='{}'>{}</button><button data-action=import-url aria-label='{import}'>{}</button></div></div>",t("Reset URL","重置网址"),icons::ARROW_PATH,icons::ARROW_DOWN_TRAY);
+        body+=&format!("<input type=file hidden id=settings-file accept='.json,application/json'></div><h3>URL</h3><div class=st-card><div class='st-row wrap'><label for=import-settings-url>{import}</label><div class=st-field><input class=ui-input id=import-settings-url><button id=st-url-reset hidden>{}</button><span id=st-url-help tabindex=0 data-tip='{}'>{}</span><button data-action=import-url aria-label='{import}'>{}</button></div></div>",t("Reset","重置"),t("Use a trusted settings file URL","请填写可信的设置文件网址"),icons::QUESTION_MARK_CIRCLE,icons::ARROW_DOWN_TRAY);
         for (id,label) in [("auto-import-settings",t("Auto-import from URL","自动从 URL 导入设置")),("skip-confirm",t("Confirm before overwriting local settings","覆盖本地设置前确认"))]{
-            body+=&format!("<label class=st-row>{label}<input class=ui-switch type=checkbox role=switch id={id}></label>")
+            let help=if id=="auto-import-settings"{format!("<span tabindex=0 data-tip='{}'>{}</span>",t("Check the URL on startup. Sensitive changes require confirmation.","启动时检查网址，敏感变更仍需确认。"),icons::QUESTION_MARK_CIRCLE)}else{String::new()};
+            body+=&format!("<label class=st-row><span>{label}{help}</span><input class=ui-switch type=checkbox role=switch id={id}></label>")
         }
         body+="</div><div role=status id=st-error></div>";
         dialog("st-config",t("Dashboard settings","面板配置"),&body,self.lang).replacen("</strong>",&format!("</strong><button data-action=reset-settings>{}</button>",t("Restore defaults","恢复默认设置")),1)
@@ -288,7 +290,7 @@ impl Model{
 
 fn run(f:impl FnOnce(&mut App)->Res){
     APP.with(|slot|{
-        if let Some(app)=slot.borrow().as_ref()&&let Ok(mut a)=app.try_borrow_mut()&&matches!(a.route,Some(Route::Settings|Route::Setup))
+        if let Some(app)=slot.borrow().as_ref()&&let Ok(mut a)=app.try_borrow_mut()
             &&f(&mut a).is_err(){ui::notice("settings",a.prefs.language.text("Settings operation failed","设置操作失败"),"failure")}
     })
 }
@@ -463,11 +465,44 @@ impl App{
         if kind=="click"&&target.closest("label[for=updates]")?.is_some(){
             return element(&self.document,"updates")?.unchecked_ref::<HtmlElement>().focus()
         }
+        if let Some(list)=target.get_attribute("data-suggest"){
+            if kind=="focusout"{self.st_controls.dismiss()}
+            if matches!(kind.as_str(),"focusin"|"input"){
+                let q=target.unchecked_ref::<HtmlInputElement>().value().to_lowercase();
+                let items=element(&self.document,&list)?.query_selector_all("option")?;
+                let choices=(0..items.length()).filter_map(|i|items.item(i)?.unchecked_ref::<Element>().get_attribute("value")).filter(|v|v.to_lowercase().contains(&q)).collect::<Vec<_>>();
+                self.st_controls.open(target,Some(&choices),"")?;
+            }
+        }
+        if target.has_attribute("data-suggest")||target.closest("[data-history]")?.is_some(){
+            match self.st_controls.event(target,e)?{
+                Action::History(value)=>{
+                    let input=self.document.active_element().ok_or("focus")?;
+                    input.unchecked_ref::<HtmlInputElement>().set_value(&value);
+                    if let Some(row)=input.closest(".st-icon")?{self.update_icon(&row,"input")?}
+                    if let Some(row)=input.closest(".cn-label-edit")?{self.edit_label(&row,false)?}
+                    return Ok(())
+                }
+                Action::Handled=>return Ok(()),
+                _=>{}
+            }
+        }
+        if kind=="input"&&t.matches("input[type=range]")?{
+            let input=t.unchecked_ref::<HtmlInputElement>();
+            let pct=100.*input.value_as_number()/input.max().parse::<f64>().unwrap_or(100.);
+            input.style().set_property("--fill",&format!("{pct}%"))?;
+        }
         if self.appearance_event(t,e)?{return Ok(())}
         if self.icon_event(t,e)?{return Ok(())}
-        if kind=="click"&&Controls::activate_trigger(target)?{return Ok(())}
+        if kind=="click"&&Controls::activate_trigger(target)?{self.st_controls.dismiss();return Ok(())}
         match self.st_controls.event(t,e)?{
-            Action::Select(id,v)=>return self.store_setting(&id,v),
+            Action::Select(id,v)=>{
+                if id=="be-protocol"{
+                    let sel=element(&self.document,&id)?.unchecked_into::<HtmlSelectElement>();sel.set_value(&v);controls::sync(&sel)?;
+                    return self.schedule()
+                }
+                return self.store_setting(&id,v)
+            },
             Action::Handled=>return Ok(()),
             _=>{}
         }
@@ -551,6 +586,7 @@ impl App{
                 _=>{}
             }
         }
+        if id=="import-settings-url"||id=="st-url-reset"{transfer::url_hint(&self.window)}
         if (kind=="change"&&matches!(id.as_str(),"auto-import-settings"|"skip-confirm"|"import-settings-url"))||(kind=="click"&&id=="st-url-reset"){
             let ok=transfer::action(&self.window,self.storage.as_ref().ok_or("storage")?,"save-import").is_ok();
             set_text(&self.document,"st-error",if ok{""}else{self.prefs.language.text("Check the URL or storage","请检查网址或存储空间")});
@@ -591,7 +627,7 @@ impl App{
         })?);
         for kind in ["dragover","dragleave","drop","click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
-                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#setup-config").ok().flatten().is_some(){
+                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#be-start,#be-manager,#cn-labels [data-suggest],#cn-labels [data-history]").ok().flatten().is_some(){
                     run(|a|a.setting_event(&e,&target))
                 }
             })?)

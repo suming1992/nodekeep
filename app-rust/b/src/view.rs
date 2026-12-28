@@ -58,7 +58,7 @@ pub fn shell() -> impl IntoView {
             </div>
         </aside>
         <dialog id="be-manager" class="ui-dialog be-card"></dialog>
-        <dialog id="be-failure" class="ui-dialog be-card"></dialog>
+        <dialog id="be-failure" closedby="none" class="ui-dialog be-card"></dialog>
         <div id="workspace">
             <div id="notices">
                 <div id="connection-status" role="status"></div>
@@ -92,7 +92,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + 
         Route::Settings => view! { <div id="settings" data-control-host=""></div> }.into_any(),
         Route::Setup => {
             view! {
-                <div class="be-card" id="be-start">
+                <div class="be-card" id="be-start" data-control-host="">
                     <header><img src=logo.clone() alt="" width="40" height="40"/><div>"NodeKeep"<small>"sing-box Dashboard"</small></div><button id="setup-config" data-open-dialog="st-config">{lang.text("Dashboard settings","面板配置")}</button></header>
                     <div id="be-setup"></div>
                     <button data-action="import" hidden>{lang.text("Import Vue settings", "导入 Vue 设置")}</button>

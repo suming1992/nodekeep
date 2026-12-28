@@ -19,9 +19,9 @@
 #settings button.st-status{height:20px;margin:4px 0 16px;justify-content:flex-start;color:color-mix(in srgb,var(--text) 55%,transparent)}
 #settings button.st-status:hover{color:inherit}
 #settings .st-status span,#be-current{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.st-dot{height:8px;width:8px;flex:none;background:#eab308;border-radius:50%}
-#app:has(#rail[data-phase=online]) .st-dot{background:#22c55e}
-#app:has(#rail:is([data-phase=offline],[data-phase=rejected])) .st-dot{background:#ef4444}
+.st-dot{height:8px;width:8px;flex:none;background:color-mix(in srgb,var(--text) 25%,transparent);border-radius:50%}
+#app:has(#rail[data-phase=online]) .st-dot{background:var(--color-backend-online,#6ea68e)}
+#app:has(#rail:is([data-phase=offline],[data-phase=rejected])) .st-dot{background:light-dark(#ff3b30,#ff453a)}
 #settings.wide nav{flex:1;overflow:auto;padding:4px;margin-top:12px}
 #settings.wide nav button{width:100%;height:36px;justify-content:flex-start;gap:10px;font-size:13px;padding:6px 10px;margin-bottom:4px}
 #settings.wide nav svg{width:18px;height:18px;stroke-width:1.75}
@@ -99,7 +99,7 @@
 #settings #st-config [data-action=reset-settings]{height:24px;margin-left:auto;margin-right:8px}
 #settings[data-setup]{position:absolute;width:0;height:0}
 #be-start #setup-config{margin-left:auto;flex:none;font-size:12px;min-height:24px;background:none;border:0}
-@media(min-width:769px){#be-start #setup-config{position:fixed;right:16px;top:16px}}
+#be-start #setup-config{width:auto}
 @media(max-width:768px){
  #settings:not(.wide) aside{background:var(--panel)}
  #settings:not(.wide) article{margin:12px}
@@ -181,9 +181,44 @@
 :root[data-wall]{background:center center/cover fixed no-repeat var(--color-base-200)}
 [data-wall] #app{--panel:color-mix(in srgb,var(--color-base-100) var(--wall-opacity),transparent);--background:color-mix(in srgb,var(--color-base-200) var(--wall-opacity),transparent);--color-primary:color-mix(in srgb,var(--theme-solid) max(60%,var(--wall-opacity)),transparent)}
 [data-wall] body,[data-wall] #app,[data-wall] #app #page{background:transparent}
-[data-wall] :is(.px-card,#px-side,#cn-scroll,.log-item,#settings.wide>nav,#settings article,.be-card){backdrop-filter:blur(var(--wall-blur))}
-[data-wall] :is(#settings.wide>nav,#settings article){border-radius:12px;background:var(--panel)}
+[data-wall] :is(.px-card,#px-side,#cn-scroll,.log-item,#settings.wide>aside>nav,#settings article,.be-card){backdrop-filter:blur(var(--wall-blur))}
+[data-wall] :is(#settings.wide>aside>nav,#settings article){border-radius:12px;background:var(--panel)}
 [data-wall] :is(.ui-menu,dialog,#primary-nav,.cn-tools,#px-top,#log-controls){backdrop-filter:blur(max(12px,var(--wall-blur)))}
 [data-wall] dialog{--panel:color-mix(in srgb,var(--color-base-100) max(70%,var(--wall-opacity)),transparent)}
 [data-wall] #settings[data-enter] article,[data-wall] #page{animation:none!important}
 :root{--theme-solid:var(--color-primary)}
+#settings .st-backend{flex-direction:column;align-items:stretch}
+#settings .st-backend button{max-width:100%;justify-content:start;background:var(--background)}
+#be-current{flex:1;text-align:left}
+.st-empty{text-align:center;color:var(--st-sub);padding:32px}
+#settings :is(.st-row,.st-field) button:not(.ui-select,.st-help,[data-clear]),#settings [data-preset],#settings #updates{background:var(--color-base-200,var(--background));font-weight:600;border-radius:8px;padding:0 8px;min-width:32px;height:32px}
+#st-config .st-row:has(#import-settings-url){flex-wrap:wrap}
+#st-config .st-field{flex:1 1 100%;min-width:0;max-width:100%}
+#st-config .st-field input{min-width:0;flex:1}
+#st-config [data-tip]{display:inline-flex;vertical-align:middle;margin-left:4px}
+#st-config [hidden],#settings [hidden]{display:none!important}
+#settings input[type=number]{appearance:textfield}
+#settings input::-webkit-inner-spin-button,#settings input::-webkit-outer-spin-button{appearance:none}
+#settings .st-field input[type=range]{appearance:none;width:min(192px,36vw);height:24px;min-height:0;background:linear-gradient(var(--color-base-300),var(--color-base-300)) center/100% 5px no-repeat}
+#settings input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;background:var(--color-primary);border:3px solid var(--panel);box-shadow:0 0 2px var(--text)}
+#settings .st-field:has(:is(#custom-background-image,#default-theme)){gap:0;position:relative}
+#settings .st-field:has(#custom-background-image) [data-clear]{position:absolute;right:32px}
+#settings #custom-background-image{padding-right:30px}
+#settings .st-field :is(#custom-background-image,#default-theme-trigger){border-radius:8px 0 0 8px}
+#settings .st-field :is(#st-add-theme,#st-upload){border-radius:0 8px 8px 0}
+.st-icon>div{position:relative}
+.st-icon [data-url]{min-width:0;width:100%;padding-right:30px}
+#settings .st-icon [data-icon=clear]{position:absolute;right:0;bottom:0}
+.st-icon [data-url]:placeholder-shown+button{visibility:hidden}
+[data-wall] #settings .st-row.sub{background:transparent}
+[data-wall] #settings.wide nav button[aria-current=true]{background:var(--st-hover)}
+:is(#st-custom label,#cn-labels [popover],#shared-confirm) input[type=checkbox]{appearance:none;display:inline-grid;place-content:center;flex:none;width:18px;height:18px;min-height:0;border:1px solid var(--color-base-300);border-radius:5px;padding:0}
+:is(#st-custom label,#cn-labels [popover],#shared-confirm) input[type=checkbox]:checked{background:var(--color-primary);color:var(--color-primary-content)}
+:is(#st-custom label,#cn-labels [popover],#shared-confirm) input[type=checkbox]:checked:after{content:"";width:9px;height:5px;border:solid currentColor;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+#settings .st-backend a{justify-content:flex-start}
+#settings #st-custom [data-preset]{background:var(--color-base-200,var(--background));margin-right:6px}
+#settings .st-field :is(#default-theme-trigger,#custom-background-image){border-radius:8px 0 0 8px}
+#settings .st-field button:is(#st-add-theme,#st-upload){border-radius:0 8px 8px 0}
+#settings .st-field input[type=range]{background:linear-gradient(to right,var(--color-primary) var(--fill),var(--background) var(--fill)) center/100% 18px no-repeat;border-radius:12px}
+#settings input[type=range]::-webkit-slider-thumb{width:16px;height:16px;border:2px solid var(--color-primary);background:var(--panel)}
+#shared-confirm[data-import] label{justify-content:flex-start;padding-inline:0;gap:6px}

@@ -70,7 +70,7 @@
 .px-empty{opacity:.6;text-align:center;width:100%;font-size:14px;padding:12px;grid-column:1/-1}
 #px-dialogs label{height:49px;display:flex;align-items:center;justify-content:space-between;padding:8px 16px}
 #px-dialogs input[type=number]{width:80px;min-height:0;height:32px}#px-reset{width:52px}
-#px-dialogs [data-open-dialog]{width:100%;height:40px;background:var(--background)!important;margin-top:12px}
+#px-dialogs :is([data-open-dialog],[data-settings-link]){width:100%;height:40px;background:var(--background)!important;margin-top:12px}
 #px-chain{width:640px}#px-chain .px-path-panel{display:block;padding:0;height:min(70dvh,568px);overflow:auto}
 .px-path{padding:12px;gap:0;white-space:nowrap;overflow-x:auto}
 .px-path button{height:26px!important;padding:0 6px!important;border-radius:6px!important}.px-path [aria-pressed=true]{background:var(--background)!important}
@@ -222,7 +222,7 @@
 #proxies .px-card [data-p=hide] svg{width:20px;height:20px}
 #px-side strong{font-weight:400}
 #proxies .dialog-head{font-size:16px}
-#px-dialogs [data-open-dialog]{border:0;border-radius:10px;min-height:0}
+#px-dialogs :is([data-open-dialog],[data-settings-link]){border:0;border-radius:10px;min-height:0}
 #px-dialogs label span:has(#px-reset){gap:0}
 #px-dialogs label span:has(#px-reset) input{border-radius:10px 0 0 10px}
 @media(min-width:769px){.px-line>:is([data-p=filter],.px-filter,[data-p=hide],.px-pill):is(.px-meta+*,i+*){margin-left:auto}}

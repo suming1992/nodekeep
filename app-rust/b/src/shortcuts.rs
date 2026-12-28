@@ -83,7 +83,7 @@ impl App{
             if matches!(k.key().as_str(),"Backspace"|"Delete"){value.clear()}
             return self.save_key(&index,Some(value))
         }
-        if target.closest("input,textarea,select,[contenteditable],[data-select],[role=combobox],[role=menu]")?.is_some()
+        if target.closest("input,textarea,select,[contenteditable],[role=combobox]:not([data-select]),[role=menu]")?.is_some()
             ||self.document.query_selector("dialog[open],.ui-menu:popover-open,#backend-menu:popover-open")?.is_some(){return Ok(())}
         let value=code(k);
         if value.is_empty(){return Ok(())}

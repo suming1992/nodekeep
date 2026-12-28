@@ -650,7 +650,7 @@
   --theme-block2: #f4606c;
   --theme-tip-yellow: #ffc504;
   --theme-pill: #1b2127;
-  --theme-meta: #808a90;
+  --theme-meta: #828c92;
   --theme-protocol: #97a1a7;
   --theme-count: #98a2a9;
   --theme-speed: #99a3aa;
@@ -764,7 +764,7 @@
   --link:var(--theme-selected-ink,var(--color-primary));
   --upload:var(--theme-node1);
   --download:var(--theme-node0);
-  --theme-active:var(--color-primary);
+  --theme-active:color-mix(in srgb,var(--color-primary) 95%,transparent);
   --theme-active-text:var(--color-primary-content);
   --theme-hover:color-mix(in srgb,var(--text) 8%,var(--panel));
   --theme-press:color-mix(in srgb,var(--text) 12%,var(--panel));

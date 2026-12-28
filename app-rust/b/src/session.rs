@@ -16,6 +16,7 @@ use crate::traffic::Traffic;
 pub struct Data {
     pub connections: crate::connections::Connections,
     pub logs: Logs,
+    pub probe_ms:f64,
     pub version:Option<wire::Version>,
     pub proxies: crate::proxies::State,
     pub samples: VecDeque<Traffic>,
@@ -345,6 +346,7 @@ impl Session {
         state.attempts += 1;
         state.probe = Some(controller.clone());
         spawn_local(async move {
+            let started=crate::browser::monotonic_ms();
             let result = transport::probe(&window, &endpoint, &password, controller.clone()).await;
             let Some(handle) = weak.upgrade() else { return; };
             let mut state = handle.borrow_mut();
@@ -353,6 +355,7 @@ impl Session {
             let now = crate::browser::monotonic_ms();
             match result {
                 Ok(version) => {
+                    state.data.probe_ms=now-started;
                     state.data.version=Some(version);
                     state.startup = Startup::new(now);
                     for kind in Stream::ALL {

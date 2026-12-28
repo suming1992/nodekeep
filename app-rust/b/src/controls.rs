@@ -351,7 +351,7 @@ impl Controls {
                 check.set_inner_html(crate::icons::CHECK);
                 row.append_child(&check)?;
             }
-            if history.is_some() {
+            if history.is_some()&&!delete.is_empty() {
                 let remove = doc.create_element("button")?;
                 remove.set_attribute("aria-label",&format!("{delete}: {}",choice.label))?;
                 remove.set_attribute("data-delete","")?;
