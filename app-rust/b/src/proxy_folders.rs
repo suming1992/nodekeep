@@ -224,6 +224,8 @@ impl Page{
             return Ok(true)
         }
         if !matches!(kind.as_str(),"click"|"input"|"change"|"keydown"){return Ok(false)}
+        // Text fields commit on input; change belongs only to manual checkboxes.
+        if kind=="change" && el.closest(".pf-names")?.is_none(){return Ok(false)}
         let mut s=self.folders.borrow_mut();
         if kind=="input"&&el.has_attribute("data-new"){
             el.next_element_sibling().unwrap().toggle_attribute_with_force("disabled",input(el).value().trim().is_empty())?;

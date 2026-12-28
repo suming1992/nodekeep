@@ -31,7 +31,9 @@ struct Options {
 impl Options {
     fn load()->Self{
         let compact=read("proxy-card-size","large")=="small";
-        Self{expanded:saved("cache/collapse-group-map"),hidden:saved("hidden-group-map"),filters:saved("cache/proxy-group-filter-map"),
+        let mut filters:Map<String>=saved("cache/proxy-group-filter-map");
+        filters.retain(|_,value|!value.trim().is_empty());
+        Self{expanded:saved("cache/collapse-group-map"),hidden:saved("hidden-group-map"),filters,
             two:flag("two-columns",true),manage:flag("manage-hidden-group-mode",false),compact,
             global:read("proxy-search-mode","group")=="global",hide:flag("hide-unavailable-proxies",false),
             final_node:flag("show-selected-for-now-node",false),truncate:flag("truncate-proxy-name",true),
@@ -62,7 +64,7 @@ impl Options {
 pub struct Page{
     folders:RefCell<folders::Folders>,drag:RefCell<Option<controls::SortDrag>>,
     root:Element,session:Rc<RefCell<Session>>,lang:Language,controls:RefCell<Controls>,cfg:RefCell<Options>,
-    listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<bool>,
+    listeners:RefCell<Vec<Listener>>,seen:Cell<Option<(u64,u64,u64,Phase,i32,i32)>>,held:Cell<bool>,painting:Cell<bool>,
     query:RefCell<String>,shown:RefCell<Vec<String>>,chain:RefCell<(String,String)>,mobile:RefCell<String>,
     panel:bool,scroll:RefCell<Map<i32>>,restore:Cell<bool>,
 }
@@ -89,7 +91,7 @@ impl Page {
         Ok(page)
     }
     pub fn attach(root:Element,session:Rc<RefCell<Session>>,lang:Language,panel:bool)->Result<Rc<Self>>{
-        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
+        let page=Rc::new(Self{folders:RefCell::new(if panel{Default::default()}else{folders::Folders::load()}),drag:Default::default(),root,session,lang,panel,cfg:RefCell::new(Options::load()),controls:Default::default(),listeners:Default::default(),seen:Cell::new(None),held:Cell::new(false),painting:Cell::new(false),query:RefCell::new(if panel{String::new()}else{SEARCH.with(|q|q.borrow().clone())}),shown:Default::default(),chain:Default::default(),mobile:Default::default(),scroll:Default::default(),restore:Cell::new(!panel)});
         for event in ["wheel","click","input","change","focusout","focusin","mouseover","mouseout","contextmenu","touchstart","touchmove","touchend","touchcancel","mousedown","keydown","pointerdown","pointermove"] {
             let weak=Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root,event,move|e|if let Some(p)=weak.upgrade(){let _=p.event(e);})?);
@@ -160,6 +162,10 @@ impl Page {
     fn event(self:&Rc<Self>,e:Event)->Result{
         let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok()) else{return Ok(())};
         let kind=e.type_();
+        // Removing the active input fires synchronous change/focusout events.
+        // Its input events have already committed the draft. Do not re-enter
+        // settings or folder mutation while the renderer is borrowing them.
+        if self.painting.get() && matches!(kind.as_str(),"focusout"|"change"){return Ok(())}
         let key=e.dyn_ref::<web_sys::KeyboardEvent>().map(|k|k.key()).unwrap_or_default();
         if kind=="wheel"{
             if let Some(path)=el.closest(".px-path")? && path.scroll_width()>path.client_width(){

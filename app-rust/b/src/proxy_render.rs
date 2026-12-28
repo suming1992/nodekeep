@@ -150,6 +150,12 @@ impl Page {
         Ok(())
     }
     pub fn refresh(&self,force:bool)->Result{
+        if self.painting.replace(true){return Ok(())}
+        let result=self.draw(force);
+        self.painting.set(false);
+        result
+    }
+    fn draw(&self,force:bool)->Result{
         if self.held.get() && !force{return Ok(())}
         let s=self.session.borrow();let p=&s.data.proxies;let map=&p.visible;
         let root=if self.panel{self.root.clone()}else{self.find("#px-scroll")?};
