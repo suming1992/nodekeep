@@ -71,7 +71,7 @@
 #px-dialogs label{height:49px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #8882;padding:8px 16px}
 #px-dialogs input[type=number]{width:80px;min-height:0;height:32px}#px-reset{width:52px}
 #px-dialogs [data-open-dialog]{width:100%;height:40px;background:var(--background)!important;margin-top:12px}
-#px-chain{width:640px}.px-path-panel{height:min(70dvh,568px);overflow:auto}
+#px-chain{width:640px}#px-chain .px-path-panel{display:block;padding:0;height:min(70dvh,568px);overflow:auto}
 .px-path{padding:12px;gap:4px;white-space:nowrap;overflow-x:auto}
 .px-path button{height:26px!important;padding:0 6px!important;border-radius:6px!important}.px-path [aria-pressed=true]{background:var(--background)!important}
 .px-path span{color:var(--tone);font-size:12px}.px-path>svg{opacity:.35}.px-card.panel{box-shadow:none}.panel .px-head{cursor:default}.panel .px-body{max-height:none}
@@ -135,12 +135,12 @@
 #px-side strong,.pf-row span,#proxies section input:not([type=checkbox]){flex:1;min-width:0}
 #px-side section,#px-manager section{display:flex;flex-direction:column;flex:1;min-height:0}
 #px-manager .dialog-body{padding:0}
-#px-manager section{height:65dvh}
+#px-manager section{align-items:stretch;padding:0;gap:0}
 #proxies section [data-sort-scroll]{padding:8px;overflow:auto;flex:1}
 .pf-row{height:36px;padding:6px;border-radius:6px;margin-bottom:4px}
 .pf-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pf-row i{display:flex;opacity:.4}
-#proxies :is(#px-side,#px-manager) button:not(.ui-select){width:24px;height:24px;border-radius:50%}
+#proxies :is(#px-side,#px-manager) button:not(.ui-select,[data-p=rule]){width:24px;height:24px;border-radius:50%}
 #proxies section footer{padding:8px 12px;border-top:1px solid var(--border)}
 #proxies section footer button[data-p=new]{background:var(--color-primary);color:var(--panel);width:40px;height:32px;border-radius:9px}
 #proxies section input.ui-input{height:32px;padding:0 8px}
