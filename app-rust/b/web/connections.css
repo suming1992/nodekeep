@@ -66,7 +66,7 @@
 #cn-list .cn-row:not(.dim) .cn-line :is(.unit,.speed.is-zero){color:var(--muted)}
 #cn-list .cn-row:not(.dim) .cn-line .is-zero i{opacity:.45}
 @container(max-width:860px){
- #connections[data-layout=card] .cn-tabs{order:-3;margin-right:50%}
+ #connections[data-layout=card] .cn-tools .cn-tabs{order:-3;margin-right:50%}
  #connections[data-layout=card] #cn-order{order:-2;flex:1}
  #connections[data-layout=card] #cn-order select{flex:1}
  #connections[data-layout=card] .cn-actions{order:-1}
@@ -86,7 +86,7 @@
 #cn-list .cn-space td{padding:0;border:0;height:0}
 @container(max-width:860px){
  #connections[data-layout=card] .cn-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:32px 32px 32px}
- #connections[data-layout=card] .cn-tabs{grid-row:1;grid-column:1/-1;margin:0}
+ #connections[data-layout=card] .cn-tools .cn-tabs{grid-row:1;grid-column:1/-1;margin:0}
  #connections[data-layout=card] #cn-order{grid-row:2;grid-column:1}
  #connections[data-layout=card] .cn-actions{grid-row:2;grid-column:2}
  #connections[data-layout=card] #cn-source-trigger{grid-row:3;grid-column:1;width:100%}
@@ -122,7 +122,7 @@
 .cn-separator{display:inline-flex;align-items:center;font-size:0;line-height:0;vertical-align:middle;transform:translateY(-1.3px)}
 #connections #cn-order{flex:1 1 184px;max-width:344px}
 #connections #cn-sort-trigger{flex:1;width:auto;border-radius:10px 0 0 10px}
-#connections #cn-direction{width:40px;height:32px;display:grid;place-items:center;border-radius:0 10px 10px 0;margin-left:-1px}
+#connections #cn-direction{background:var(--background);width:40px;height:32px;display:grid;place-items:center;border-radius:0 10px 10px 0;margin-left:-1px}
 #connections #cn-search{padding-inline-start:28px}
 #connections #cn-scope{z-index:2}
 #connections [data-op=clear]{z-index:2}
@@ -149,7 +149,7 @@
 .cn-caption small{background:var(--background);border-radius:6px;padding-inline:8px;font-size:12px;color:var(--text)}
 .cn-chips{padding:8px;min-height:48px;border-radius:8px;background:var(--background);flex-wrap:wrap;flex:1}
 .cn-columns .cn-chips{flex-direction:column;align-items:stretch}
-#connections .cn-chips button,#connections .cn-presets button,#connections .cn-edit-line button,#connections [data-op=add-line]{border:0;display:inline-flex;align-items:center;gap:4px;font-weight:600;border-radius:10px;padding:0 8px;min-width:0}
+#connections .cn-chips button,#connections .cn-presets button,#connections .cn-edit-line button,#connections [data-op=add-line]{border:0;display:inline-flex;align-items:center;gap:4px;font-weight:600;border-radius:10px;padding:0 12px;min-width:0}
 #connections .cn-chips button{box-shadow:0 1px 3px #0001}
 .cn-chips span{overflow:hidden;text-overflow:ellipsis}
 .cn-chips button>svg{opacity:.4;flex:none}
@@ -163,9 +163,11 @@
 #connections .cn-presets button,#connections [data-op=add-line]{background:var(--background)}
 #connections [data-op=add-line]{width:100%;margin-top:4px}
 .cn-edit-line{padding:8px;border-radius:8px;background:var(--background)}
+.cn-edit-line+.cn-edit-line{margin-top:8px}
 .cn-edit-line:nth-child(odd){background:var(--selection)}
 #connections .cn-edit-line .cn-chips{padding:0;background:transparent;min-height:32px}
-#connections [data-op=remove-line]{border-radius:50%;width:32px;flex:none}
+#connections .cn-edit-line [data-op=remove-line]{border-radius:50%;width:32px;height:32px;padding:0;justify-content:center;flex:none}
+#cn-labels #cn-ips{display:none}
 #cn-labels .dialog-body>.cn-label-edit,#cn-labels [data-sort-list=labels]{padding:0;display:block;border:0}
 #cn-labels .dialog-body .cn-label-edit{padding:10px;display:flex;border:1px solid var(--edge);border-radius:10px;margin-bottom:8px;gap:8px}
 #cn-labels .dialog-body #cn-draft{border-style:dashed}
@@ -182,6 +184,7 @@
 #cn-detail [data-op=labels]{display:flex;align-items:center;gap:4px;font-size:12px;padding:0 6px;height:24px;background:transparent;border:0}
 .cn-details{height:70dvh;display:flex;flex-direction:column;min-height:0}
 #cn-detail .cn-tabs{margin:8px 8px 0}
+@media(max-width:768px){#cn-detail .cn-tabs{margin:8px}}
 #cn-detail [role=tab]{flex:1}
 #cn-detail .cn-tabs button[aria-selected=true]{background:var(--color-primary);color:var(--panel)}
 #cn-detail .cn-panel{overflow:auto;flex:1;padding:16px;margin:0;white-space:normal;overflow-wrap:anywhere}

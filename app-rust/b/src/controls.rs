@@ -577,7 +577,7 @@ impl SortDrag {
         ghost.set_attribute("aria-hidden","true")?;
         ghost.set_attribute("style",&format!("position:fixed;pointer-events:none;opacity:.8;z-index:40;margin:0;width:{}px;height:{}px;left:{}px;top:{}px",r.width(),r.height(),r.left(),r.top()))?;
         self.dialog.set_pointer_capture(self.pointer)?;
-        self.dialog.append_child(&ghost)?;
+        self.item.parent_element().ok_or("detached field")?.append_child(&ghost)?;
         self.ghost=Some(ghost);
         self.item.set_attribute("data-dragging","")?;
         let step=self.step.clone();
