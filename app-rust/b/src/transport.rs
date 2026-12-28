@@ -125,3 +125,56 @@ async fn probe_inner(
         _ => Err("invalid GetVersion response".into()),
     }
 }
+
+// Start each unary call in selection order. Awaiting completion is separate, so a
+// slow or failed request cannot delay the remaining targets or turn into a retry.
+pub fn disconnect(window: &Window, backend: &settings::Backend, id: Option<&str>) -> Result<js_sys::Promise, JsValue> {
+    use prost::Message;
+    let endpoint = settings::endpoint(&backend.endpoint).ok_or(JsValue::NULL)?;
+    let mut body = wire::EMPTY_REQUEST.to_vec();
+    let method = if let Some(id) = id {
+        if id.is_empty() { return Err(JsValue::NULL); }
+        let payload = wire::CloseConnectionRequest { id: id.into() }.encode_to_vec();
+        body[1..5].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+        body.extend(payload);
+        "CloseConnection"
+    } else { "CloseAllConnections" };
+    let controller = AbortController::new()?;
+    let init = RequestInit::new();
+    init.set_method("POST");
+    init.set_redirect(web_sys::RequestRedirect::Error);
+    init.set_signal(Some(&controller.signal()));
+    init.set_body(&Uint8Array::from(body.as_slice()));
+    let req = Request::new_with_str_and_init(&format!("{endpoint}{}/{method}",wire::SERVICE), &init)?;
+    req.headers().set("content-type", wire::CONTENT_TYPE)?;
+    req.headers().set("x-grpc-web","1")?;
+    if !backend.password.is_empty() { req.headers().set("authorization",&format!("Bearer {}",backend.password))?; }
+    let abort = Closure::once(move || controller.abort());
+    let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(abort.as_ref().unchecked_ref(),10_000)?;
+    let response = window.fetch_with_request(&req);
+    let window = window.clone();
+    Ok(wasm_bindgen_futures::future_to_promise(async move {
+        let result = close_result(response).await;
+        window.clear_timeout_with_handle(timer);
+        drop(abort);
+        result
+    }))
+}
+
+async fn close_result(promise: js_sys::Promise) -> Result<JsValue,JsValue> {
+    let res: Response = JsFuture::from(promise).await?.dyn_into()?;
+    if !res.ok() { return Err(JsValue::NULL); }
+    let mut status = res.headers().get("grpc-status")?.map(|v| v.parse::<u16>().unwrap_or(2));
+    let mut reader = Reader::default();
+    let input: web_sys::ReadableStreamDefaultReader = res.body().ok_or(JsValue::NULL)?.get_reader().unchecked_into();
+    loop {
+        let item = JsFuture::from(input.read()).await?;
+        if js_sys::Reflect::get(&item,&"done".into())?.is_truthy(){break}
+        let bytes = js_sys::Reflect::get(&item,&"value".into())?.unchecked_into();
+        if feed(&mut reader,&bytes,|meta,data|{
+            if meta { status = wire::status(data).or(status); }
+            Ok(true)
+        }).is_err(){let _=input.cancel();return Err(JsValue::NULL)}
+    }
+    if status==Some(0)&&!reader.partial(){Ok(JsValue::TRUE)}else{Err(JsValue::NULL)}
+}

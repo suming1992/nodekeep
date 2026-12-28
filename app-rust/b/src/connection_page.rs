@@ -6,7 +6,7 @@ type Result<T=()> = std::result::Result<T,JsValue>;
 const KEY:&str="nodekeep-rust-b/connections-v1";
 #[derive(Default)]
 struct State {
- range:Option<(usize,usize)>,nodes:std::collections::HashMap<String,(Element,String)>,header:String,
+ busy:BTreeSet<String>,range:Option<(usize,usize)>,nodes:std::collections::HashMap<String,(Element,String)>,header:String,
  items:Vec<Item>,offsets:Vec<i32>,targets:Vec<String>,columns:Vec<String>,
  cfg:Options, all:bool, search:String, sources:Option<BTreeSet<String>>,
  revision:Option<(u64,u64,bool)>,card:bool, rows:Vec<(Rc<Row>,bool)>,backend:String,
@@ -118,6 +118,9 @@ impl Page{
  let mut s=self.state.borrow_mut();
  let card=s.cfg.mode=="card"||(s.cfg.mode=="auto"&&web_sys::window().unwrap().inner_width()?.as_f64().unwrap_or(1024.)<=768.);
  let rev=(session.generation,session.data.revisions[2],card);
+ if s.revision.is_some_and(|r|r.0!=session.generation){s.busy.clear();self.find("#cn-message")?.set_text_content(None);}
+ let batch=self.find("[data-op=batch]")?;
+ if s.busy.contains("")||session.phase!=crate::session::Phase::Online||s.all&&s.cfg.closed_only{batch.set_attribute("disabled","")?}else{batch.remove_attribute("disabled")?}
  if s.revision==Some(rev){return Ok(())}
  let backend=session.profile.as_ref().map(|b|b.id.as_str()).unwrap_or("");
  if s.backend!=backend{s.sources=None;s.backend=backend.into();self.find("#cn-settings")?.set_attribute("hidden","")?;self.find("#cn-detail")?.set_text_content(None);}
@@ -194,7 +197,51 @@ impl Page{
  _=>{}
  }
  }
+ fn disconnect(self:&Rc<Self>,node:&Element,batch:bool)->Result{
+ let session=self.session.borrow();
+ if !session.wanted||session.phase!=crate::session::Phase::Online{return Ok(())}
+ let Some(backend)=session.profile.as_ref()else{return Ok(())};
+ let mut s=self.state.borrow_mut();
+ let generation=session.generation;
+ if s.revision.map(|r|r.0)!=Some(generation)||s.backend!=backend.id{return Ok(())}
+ let active=&session.data.connections.published().active;
+ let targets=if batch{
+ if s.all&&s.cfg.closed_only||s.targets.is_empty(){return Ok(())}
+ if !s.targets.iter().all(|id|active.contains_key(id)){return Ok(())}
+ if s.targets.len()==active.len(){vec![None]}else{s.targets.iter().cloned().map(Some).collect()}
+ }else{
+ let Some(id)=node.closest("[data-id]")?.and_then(|el|el.get_attribute("data-id"))else{return Ok(())};
+ if id.is_empty()||!active.contains_key(&id){return Ok(())}
+ vec![Some(id)]
+ };
+ let token=if batch{String::new()}else{targets[0].clone().unwrap_or_default()};
+ if !s.busy.insert(token.clone()){return Ok(())}
+ node.set_attribute("disabled","")?;
+ let window=web_sys::window().unwrap();
+ let calls=js_sys::Array::new();
+ let mut failed=false;
+ for id in targets{
+ match crate::transport::disconnect(&window,backend,id.as_deref()){
+ Ok(call)=>{calls.push(&call);},Err(_)=>failed=true
+ }
+ }
+ let done=js_sys::Promise::all_settled(&calls);
+ let weak=Rc::downgrade(self);let node=node.clone();
+ wasm_bindgen_futures::spawn_local(async move{
+ let result=wasm_bindgen_futures::JsFuture::from(done).await;
+ failed|=match result{
+ Ok(items)=>js_sys::Array::from(&items).iter().any(|v|js_sys::Reflect::get(&v,&"status".into()).ok().and_then(|v|v.as_string()).as_deref()!=Some("fulfilled")),
+ Err(_)=>true
+ };
+ if let Some(p)=weak.upgrade() && p.session.borrow().generation==generation{
+ p.state.borrow_mut().busy.remove(&token);let _=node.remove_attribute("disabled");
+ if let Ok(el)=p.find("#cn-message"){el.set_text_content(failed.then(||p.lang.text("Some connections could not be closed","部分连接未能断开")))}
+ }
+ });
+ Ok(())
+ }
  fn action(self:&Rc<Self>,op:&str,node:Element,e:Event)->Result{
+ if matches!(op,"close"|"batch"){e.stop_propagation();self.refresh()?;return self.disconnect(&node,op=="batch")}
  let mut s=self.state.borrow_mut();
  let key=node.get_attribute("data-key").unwrap_or_default();
  match op{
