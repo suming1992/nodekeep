@@ -668,3 +668,16 @@ canvas {
   #be-start .be-address .ui-select::after{right:6px}
 }
 #shared-confirm .dialog-body>strong{padding-inline:0}
+
+.be-card .be-address{grid-template-columns:96px minmax(0,1fr) 80px}
+.be-card [role=status] [data-action=be-retry]{min-height:0;height:24px;padding:0 7px;background:none;border:0}
+#be-manager .dialog-head,#be-setup .dialog-head{margin:-8px -8px 0;padding:8px 0 8px 8px}
+#backend-menu .be-row{padding:0}
+#backend-menu .be-row>button,#backend-menu>button{height:32px;padding:4px 8px}
+#be-failure[open]{width:min(384px,92vw);border:1px solid var(--edge)}
+#be-failure>button{border:0;background:transparent}
+#be-manager .dialog-head [data-action=be-close]{height:24px;width:24px;min-height:0;padding:0;justify-content:center}
+#be-manager .dialog-head{margin:-16px -16px 12px;padding-inline:16px 8px}
+@media(max-width:640px){
+  #be-start{width:min(384px,90vw);padding-inline:24px}
+}

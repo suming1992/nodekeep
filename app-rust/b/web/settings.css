@@ -222,3 +222,57 @@
 #settings .st-field input[type=range]{background:linear-gradient(to right,var(--color-primary) var(--fill),var(--background) var(--fill)) center/100% 18px no-repeat;border-radius:12px}
 #settings input[type=range]::-webkit-slider-thumb{width:16px;height:16px;border:2px solid var(--color-primary);background:var(--panel)}
 #shared-confirm[data-import] label{justify-content:flex-start;padding-inline:0;gap:6px}
+
+/* Keep the joined fields aligned with the 192px theme and language selectors. */
+#settings article .st-field>button:not(.ui-select,[data-clear]),#st-config .st-row button[aria-label]{width:40px;flex:0 0 40px}
+#settings article .st-field:has(:is(#default-theme,#custom-background-image,#dark-theme,#font,#emoji,#language)){
+  width:192px;max-width:192px;flex:0 0 192px
+}
+#settings article .st-row:has(#custom-background-image){flex-wrap:nowrap;padding-block:8px}
+#settings article .st-field #custom-background-image{flex:0 0 153px}
+#settings #st-upload{margin-left:-1px}
+#settings .st-field:has(#custom-background-image) [data-clear]{right:40px}
+#settings article .st-field:has(input[type=url]){position:relative;flex:0 1 347px}
+#settings article .st-field:has(#geoip-asn-database-url){flex-basis:344px}
+#settings article .st-field input[type=url]{min-width:0;padding-right:36px}
+#settings article .st-field input[type=url]+button[data-clear]{position:absolute;right:12px;width:20px;height:20px;padding:0}
+#settings article .st-field :is(#proxy-group-icon-size,#proxy-group-icon-margin){width:96px}
+#settings article .st-field:has(input[type=number]){gap:12px}
+#settings .st-field output{position:absolute;width:1px;height:1px;min-width:0;overflow:hidden;clip-path:inset(50%)}
+#settings article .st-field input[type=range]{width:192px;margin:0}
+#settings #updates,#settings dialog footer button:not(.ui-select),#settings dialog .dialog-head button:not([data-close-dialog],[data-action=reset-settings]),#be-start #setup-config,
+#be-manager footer button,.ui-confirm .ui-confirm-actions button{padding-inline:12px;font-size:14px;min-width:52px}
+#settings #st-theme footer a{padding:0 12px;height:32px;font-size:14px;white-space:nowrap;background:var(--background);border-radius:8px}
+#settings #st-config .st-field{gap:0;flex:0 1 238px;min-width:0}
+#st-config #import-settings-url{border-radius:8px 0 0 8px}
+#settings #st-config [data-action=import-url]{border-radius:0 8px 8px 0}
+#st-config :is(#st-url-help,#st-url-reset){order:1;margin-left:12px}
+#settings #st-config .dialog-head [data-action=reset-settings]{height:24px}
+#settings .dialog-head [data-close-dialog],.be-card .dialog-head [data-close-dialog]{height:24px;width:24px;min-height:0;padding:0}
+
+#settings .st-icon{gap:8px}
+#settings #st-custom label input[type=checkbox],#cn-labels [popover] input[type=checkbox]{width:20px;height:20px}
+#cn-labels .cn-label-edit input[data-label-value]:has(~[data-names]:empty){grid-column:2/4}
+#cn-labels [data-names]:empty{display:none}
+#settings .st-brand{padding-top:0}
+@media(max-width:768px){
+  #settings.index article{padding-top:8px}
+  #settings article .st-field:has(input[type=url]){flex:1 1 100%;max-width:100%}
+}
+@media(max-width:360px){
+  #settings:not(.index) article{padding-inline:4px}
+  #settings article .st-row{gap:6px;padding-inline:10px}
+}
+#settings #st-config .dialog-head [data-action=reset-settings]{font-size:12px;padding:0 5px;margin-right:8px}
+
+#settings #st-config #st-url-help{margin-left:8px}
+#settings #st-config [data-action=import-url]{margin-left:-1px}
+#settings #st-config #import-settings-url{max-width:174px}
+#settings #st-theme footer{padding-inline:8px;gap:8px}
+@media(max-width:360px){
+  #settings #st-theme footer{gap:2px;padding-inline:4px}
+  #settings #st-theme #st-base-trigger{min-width:0;flex:1}
+}
+#settings #st-keys [data-reset-key=all]{padding-inline:12px;font-size:14px}
+#be-manager footer button,.ui-confirm .ui-confirm-actions button{padding-inline:11px}
+#settings .st-field:has(#updates){flex:none}
