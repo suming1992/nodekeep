@@ -51,7 +51,7 @@
 .px-bar{height:8px;gap:0;border-radius:8px;overflow:hidden;margin:14px 16px 18px}.px-bar i{background:var(--block)}
 .px-body{overflow:auto;max-height:432px;margin:8px 16px 0;padding-bottom:16px;scrollbar-width:none;overscroll-behavior:contain}
 .px-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--min)),1fr));gap:8px}
-.px-node{padding:8px;min-height:60px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr);border-radius:6px;background:var(--background);transition:transform .1s ease-out}
+.px-node{padding:8px;min-height:60px;display:grid;gap:8px;grid-template-columns:minmax(0,1fr);border-radius:6px;background:var(--background);transition:transform .1s ease-out,background-color .18s,color 0s .09s}
 .selectable .px-node{cursor:pointer}.selectable .px-node:hover{background:light-dark(#e8e8eb,#2f2f32);box-shadow:0 1px 2px #0002}
 .px-node[aria-checked=true]{background:light-dark(#4e535a,#eaeaeb);color:light-dark(white,#1d1d1f)}
 .selectable .px-node[aria-checked=true]:hover{background:var(--color-primary)}
@@ -76,10 +76,9 @@
 .px-path button{height:26px!important;padding:0 6px!important;border-radius:6px!important}.px-path [aria-pressed=true]{background:var(--background)!important}
 .px-path span{color:var(--tone);font-size:12px}.px-path>svg{opacity:.35}.px-card.panel{box-shadow:none}.panel .px-head{cursor:default}.panel .px-body{max-height:none}
 #px-mobile{position:fixed;margin:0 12px;inset:auto 0;width:calc(100vw - 24px);max-width:none;border:none;border-radius:12px;padding:0;background:var(--panel);color:var(--text)}
-#px-mobile[open]{animation:ui-reveal .26s cubic-bezier(0,0,.2,1)}
-#px-mobile::backdrop{background:#0006}
+#px-mobile[open]{clip-path:inset(0 0 0 0 round 12px);transition:clip-path .26s cubic-bezier(0,0,.2,1)}
+#px-mobile::backdrop{background:#0006;transition:background-color .26s}
 #px-mobile .px-body{max-height:432px;margin:0 8px 8px;padding-bottom:0}
-@keyframes ui-reveal{from{clip-path:inset(var(--clip) round 12px);opacity:0}to{clip-path:inset(0 0 0 0 round 12px);opacity:1}}
 @media (min-width:769px) and (max-width:1023px){#proxies .px-title{font-size:16px}}
 @media (max-width:768px){
 #px-scroll{scrollbar-width:none}#px-list{padding:12px}
@@ -269,3 +268,15 @@
  :is(#proxies,#cn-proxies,#ui-messages) *, :is(#proxies,#cn-proxies,#ui-messages) *::after, #proxies dialog::backdrop{transition:none!important;animation:none!important}
  #ui-messages>div:after{display:none}
 }
+
+#px-mobile[open][data-leaving]{clip-path:inset(var(--clip) round 12px)}
+#px-mobile[data-leaving]::backdrop{background:transparent}
+#px-mobile[data-leaving] .px-body{opacity:0;transition:opacity .18s;animation:none}
+#px-mobile[data-leaving]>*{pointer-events:none}
+@starting-style{
+ #px-mobile[open]{clip-path:inset(var(--clip) round 12px)}
+ #px-mobile[open]::backdrop{background:transparent}
+}
+.px-card:has(>.ui-retiring){position:relative}
+.ui-retiring{position:absolute;inset:80px 16px auto;overflow:hidden;max-height:432px;pointer-events:none;background:var(--panel);animation:ui-content .26s reverse both}
+@media(max-width:768px){.ui-retiring{top:96px}}

@@ -92,7 +92,7 @@ impl Render<'_>{
             let virtualize=c.truncate && rows>15 && !panel;
             let first=if virtualize{(offset.max(0) as usize/step).saturating_sub(3).min(rows.saturating_sub(12))}else{0};
             let last=if virtualize{(first+16).min(rows)}else{rows};
-            let _=write!(h,r#"<div class="px-body" data-offset="{offset}"><div class="px-grid" role="radiogroup" aria-label="{group}" style="--min:{}px;padding-top:{}px;padding-bottom:{}px">"#,c.min,4+first*step,(rows-last)*step);
+            let _=write!(h,r#"<div class="px-body" data-id="body" data-offset="{offset}"><div class="px-grid" role="radiogroup" aria-label="{group}" style="--min:{}px;padding-top:{}px;padding-bottom:{}px">"#,c.min,4+first*step,(rows-last)*step);
             if nodes.is_empty(){h+=&format!("<div class=px-empty>{}</div>",l.text("No data","暂无数据"));}
             for n in nodes.iter().skip(first*cols).take((last-first)*cols){
                 let active=*n==g.selected.as_str();
@@ -151,6 +151,7 @@ impl Page {
             (false,false)=>"calc(100% - 88px) 0 0 52%",
         };
         dlg.set_attribute("style",&format!("{}:{off}px;--panel-max:{}px;--clip:{clip}",if top{"top"}else{"bottom"},(h-off-112.).max(88.)))?;
+        dlg.remove_attribute("data-leaving")?;
         dlg.show_modal()?;
         Ok(())
     }

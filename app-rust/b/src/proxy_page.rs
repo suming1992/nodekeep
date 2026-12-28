@@ -87,6 +87,10 @@ impl Page {
         input(&page.find("#px-q")?).set_value(&page.query.borrow());
         page.settings()?;
         page.folder_setup()?;
+        page.listeners.borrow_mut().push(Listener::new(&page.find("#px-mobile")?,"cancel",|event|{
+            event.prevent_default();
+            if let Some(target)=event.current_target(){ui::dismiss_panel(target.unchecked_ref());}
+        })?);
         let weak=Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::capture(&page.root,"close",move|e|{
             if let Some(page)=weak.upgrade() && let Some(target)=e.target().and_then(|n|n.dyn_into::<Element>().ok())
@@ -239,9 +243,10 @@ impl Page {
             if let Some(label)=el.closest(".px-name,.px-meta")? && label.scroll_width()<=label.client_width(){return Ok(())}
             if web_sys::window().unwrap().match_media("(hover:none)")?.is_some_and(|m|m.matches()){return Ok(())}
         }
+        if el.closest("#px-mobile[data-leaving]")?.is_some(){e.prevent_default();return Ok(())}
         if kind=="click" && el.closest("#px-mobile")?.is_some() && el.id()!="px-mobile"
             && el.closest("[data-node],[data-p]:not([data-p=stay]),.px-filter")?.is_none(){
-            self.find("#px-mobile")?.unchecked_ref::<HtmlDialogElement>().close();
+            ui::dismiss_panel(self.find("#px-mobile")?.unchecked_ref());
             return Ok(())
         }
         if kind=="click" && el.closest("[data-open-dialog=px-more]")?.is_some(){

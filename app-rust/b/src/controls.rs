@@ -266,7 +266,7 @@ impl Controls {
 
     fn close_dialog(&mut self, dialog: &HtmlDialogElement) {
         self.dismiss();
-        dialog.close();
+        if dialog.id()=="px-mobile"{crate::ui::dismiss_panel(dialog)}else{dialog.close()}
     }
 
     pub fn reposition(&self) -> Result {

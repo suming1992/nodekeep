@@ -37,7 +37,12 @@ fn children(parent:&Element, stage:&Node)->Result {
             if new.parent_node().as_ref()==Some(stage){stage.remove_child(&new)?;}
         }else{parent.append_child(&new)?;}
     }
-    while let Some(node)=old {old=node.next_sibling();parent.remove_child(&node)?;}
+    while let Some(node)=old {
+        old=node.next_sibling();
+        if !node.dyn_ref::<Element>().is_some_and(|e|e.has_attribute("data-retiring")){
+            parent.remove_child(&node)?;
+        }
+    }
     Ok(())
 }
 pub fn notice(id:&str,text:&str,kind:&str){
@@ -75,18 +80,47 @@ pub fn confirmation(id:&str,title:&str,cancel:&str,ok:&str)->String{
     format!(r#"<dialog id="{id}" class="ui-dialog ui-confirm"><div class="dialog-body"><p>{}</p><div class="ui-confirm-actions"><button autofocus data-close-dialog>{cancel}</button><button data-confirm>{ok}</button></div></div></dialog>"#,escape(title))
 }
 
-// Keep layout work outside the animation. The browser interpolates the visual
-// position of the unaffected siblings after the final heights are known.
-pub struct Expansion(Vec<(Element,f64,f64)>);
+// Keep the modal inert to new actions through its exit. Only visual
+// dismissal waits for this timer. No backend work is attached to it.
+pub fn dismiss_panel(dialog:&web_sys::HtmlDialogElement){
+    if reduced_motion(){dialog.close();return}
+    if dialog.has_attribute("data-leaving"){return}
+    let _=dialog.set_attribute("data-leaving","");
+    let d=dialog.clone();
+    let finish=wasm_bindgen::closure::Closure::once_into_js(move ||{
+        if d.has_attribute("data-leaving"){
+            d.close();
+            let _=d.remove_attribute("data-leaving");
+        }
+    });
+    let _=web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(finish.unchecked_ref(),260);
+}
+
+struct Row{el:Element,height:f64,body:Option<Element>}
+pub struct Expansion(Vec<Row>);
 impl Expansion {
     pub fn capture(root:&Element,selector:&str)->Result<Self>{
         let mut rows=Vec::new();
-        if !web_sys::window().unwrap().match_media("(prefers-reduced-motion: reduce)")?.is_some_and(|m|m.matches()){
-            let nodes=root.query_selector_all(selector)?;
-            for i in 0..nodes.length(){
-                let el=nodes.item(i).unwrap().unchecked_into::<Element>();
-                let r=el.get_bounding_client_rect();
-                if r.bottom()>0. && r.top()<root.client_height() as f64+512.{rows.push((el,r.top(),r.height()));}
+        let nodes=root.query_selector_all(selector)?;
+        let animate=!reduced_motion();
+        let bottom=root.client_height() as f64+512.;
+        for i in 0..nodes.length(){
+            let el=nodes.item(i).unwrap().unchecked_into::<Element>();
+            let r=el.get_bounding_client_rect();
+            if animate && r.bottom()>0. && r.top()<bottom {
+                rows.push(Row{height:r.height(),body:el.query_selector(":scope > .px-body")?,el:el.clone()});
+            }
+        }
+        // Sample the current interpolated height first, then cancel before
+        // laying out the next state. A reversal starts at that exact height.
+        for row in &rows{
+            if let Some(old)=row.el.query_selector("[data-retiring]")?{old.remove();}
+            if let Ok(get)=js_sys::Reflect::get(&row.el,&"getAnimations".into())?.dyn_into::<js_sys::Function>(){
+                for animation in js_sys::Array::from(&get.call0(&row.el)?).iter(){
+                    if let Ok(cancel)=js_sys::Reflect::get(&animation,&"cancel".into())?.dyn_into::<js_sys::Function>(){
+                        cancel.call0(&animation)?;
+                    }
+                }
             }
         }
         Ok(Self(rows))
@@ -95,16 +129,22 @@ impl Expansion {
         let opts=js_sys::Object::new();
         js_sys::Reflect::set(&opts,&"duration".into(),&260.into())?;
         js_sys::Reflect::set(&opts,&"easing".into(),&"cubic-bezier(.34,.1,.2,1)".into())?;
-        for (el,top,height) in self.0{
-            if !el.is_connected(){continue}
-            let rect=el.get_bounding_client_rect();
-            let dy=top-rect.top();
-            let dh=rect.height()-height;
-            if dy.abs()<1.&&dh.abs()<1.{continue}
+        let sizes:Vec<_>=self.0.iter().map(|r|r.el.get_bounding_client_rect().height()).collect();
+        for (Row{el,height,body},end) in self.0.into_iter().zip(sizes){
+            if !el.is_connected() || (height-end).abs()<1.{continue}
+            if height>end && let Some(old)=body && !old.is_connected(){
+                // The retired grid is visual only. Keep its images and scroll
+                // position instead of cloning or requesting them again.
+                old.set_attribute("inert","")?;
+                old.set_attribute("data-retiring","")?;
+                old.set_class_name("ui-retiring");
+                el.append_child(&old)?;
+                let finish=wasm_bindgen::closure::Closure::once_into_js(move ||old.remove());
+                web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(finish.unchecked_ref(),260)?;
+            }
             let frames=js_sys::Object::new();
-            let pair=|key:&str,a:&str,b:&str|js_sys::Reflect::set(&frames,&key.into(),&js_sys::Array::of2(&a.into(),&b.into()));
-            if dy.abs()>=1.{pair("transform",&format!("translateY({dy}px)"),"translateY(0)")?;}
-            if dh>0.{pair("clipPath",&format!("inset(0 0 {dh}px 0 round 12px)"),"inset(0 0 0 0 round 12px)")?;}
+            let values=js_sys::Array::of2(&format!("{height}px").into(),&format!("{end}px").into());
+            js_sys::Reflect::set(&frames,&"height".into(),&values)?;
             if let Ok(animate)=js_sys::Reflect::get(&el,&"animate".into())?.dyn_into::<js_sys::Function>(){
                 let _=animate.call2(&el,&frames,&opts);
             }
