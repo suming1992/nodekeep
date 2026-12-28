@@ -107,7 +107,7 @@ impl App{
                 let next=(current+if i==2{n-1}else{1})%n;
                 self.backend_action(&format!("be-switch:{}",self.prefs.backends[next].id))?
             }
-            4..=>if let Some((route,_))=view::NAV.get(i-4+usize::from(!self.flag("split-overview-page",false))){
+            4.. =>if let Some((route,_))=view::NAV.get(i-4+usize::from(!self.flag("split-overview-page",false))){
                 k.prevent_default();self.window.location().set_hash(route.path())?
             }
             _=>{}
