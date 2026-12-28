@@ -22,11 +22,11 @@ pub fn content(r: &Row, closed: bool, display: &Display, groups: &[Group]) -> St
     t("Connection details", "连接详情"), t("Overview", "概览"), t("Raw data", "原始数据"), t("Close", "关闭"), icons::X_MARK);
     let source = address(&r.source).0;
     if !source.is_empty() {
-        h += &format!(r#"<button data-op="labels" data-key="{}">{} {}</button>"#, escape(source), icons::PENCIL_SQUARE, t("Source IP labels", "来源 IP 标签"));
+        h += &format!(r#"<button data-op="labels" data-key="{}">{} {}</button>"#, escape(source), icons::PENCIL_SQUARE, t("Source IP labels", "源IP标签"));
     }
     for (label, keys) in [
-    (t("Basic", "基本信息"), "id type time rule process user"),
-    (t("Source and destination", "来源及目标"), "source port host sniff destination addressType remote"),
+    (t("Basic", "基本"), "id type time rule process user"),
+    (t("Source and destination", "来源与目的"), "source port host sniff destination addressType remote"),
     (t("Traffic", "流量"), "download upload dl ul"),
     (t("Outbound", "出站"), "chains outbound"),
     ]{

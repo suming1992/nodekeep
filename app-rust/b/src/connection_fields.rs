@@ -4,9 +4,9 @@ use std::{collections::{BTreeMap, BTreeSet}, net::IpAddr};
 pub const KEYS: [&str;
 20] = ["close", "host", "type", "rule", "chains", "dl", "ul", "download", "upload", "time", "outbound", "process", "source", "port", "sniff", "destination", "geo", "addressType", "remote", "user"];
 const EN: [&str;
-20] = ["Close", "Host", "Type", "Rule", "Chains", "Download speed", "Upload speed", "Download", "Upload", "Time", "Outbound", "Process", "Source IP", "Source port", "Sniff host", "Destination", "GeoIP", "Destination type", "Remote address", "Inbound user"];
+20] = ["Close", "Host", "Type", "Rule", "Chains", "DL speed", "UL speed", "DL", "UL", "Connect time", "Outbound", "Process", "Source IP", "Source port", "Sniff host", "Resolved address", "GeoIP", "Resolved type", "Remote address", "Inbound user"];
 const ZH: [&str;
-20] = ["关闭", "主机", "类型", "规则", "代理链", "下载速度", "上传速度", "下载", "上传", "连接时间", "出站", "进程", "来源 IP", "来源端口", "嗅探主机", "目标", "地理信息", "目标类型", "远端地址", "入站用户"];
+20] = ["关闭", "主机", "类型", "规则", "代理链", "下载速度", "上传速度", "下载", "上传", "连接时间", "出站节点", "进程", "源IP", "源端口", "嗅探主机", "解析地址", "归属信息", "解析类型", "远端地址", "入站用户"];
 
 pub fn title(k: &str, l: Language) -> &'static str {
     KEYS.iter().position(|v|*v == k).map(|i|l.text(EN[i], ZH[i])).unwrap_or("")
@@ -34,7 +34,7 @@ fn cidr(ip: IpAddr, key: &str) -> bool {
 #[serde(default)]
 pub struct Options {
     pub mode: String, pub closed_only: bool, pub quick: bool, pub exclude: String, pub hidden: bool,
-    pub labels: BTreeMap<String, String>, pub history: Vec<String>, pub full: bool, pub reverse: bool,
+    pub labels: BTreeMap<String, String>, pub history: Option<Vec<String>>, pub full: bool, pub reverse: bool,
     pub columns: Vec<String>, pub widths: BTreeMap<String, i32>, pub pinned: BTreeMap<String, String>, pub manual: bool, pub small: bool,
     pub sorts: Vec<Sort>, pub groups: Vec<String>, pub expanded: BTreeSet<String>,
     pub lines: Vec<Vec<String>>, pub card_group: String, pub sort: String, pub desc: bool,
@@ -43,7 +43,7 @@ pub struct Options {
 impl Default for Options {
 
     fn default() -> Self {
-        Self {mode: "auto".into(), closed_only: false, quick: false, exclude: "direct|dns-out".into(), hidden: false, labels: BTreeMap::new(), history: vec![], full: true, reverse: false,
+        Self {mode: "auto".into(), closed_only: false, quick: false, exclude: "direct|dns-out".into(), hidden: false, labels: BTreeMap::new(), history: Some(vec![]), full: true, reverse: false,
             columns: KEYS[..10].iter().map(|s|s.to_string()).collect(), widths: BTreeMap::new(), pinned: BTreeMap::new(), manual: false, small: false, sorts: vec![], groups: vec![], expanded: BTreeSet::new(),
             lines: ["host time", "type download upload", "chains dl close"].map(|s|s.split_whitespace().map(String::from).collect()).to_vec(), card_group: String::new(), sort: "host".into(), desc: false}
     }

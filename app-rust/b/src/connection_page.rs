@@ -1,3 +1,7 @@
+use crate::controls::{self, Controls, Action, History};
+use web_sys::HtmlSelectElement;
+#[path = "connection_controls.rs"]
+mod toolbar;
 use crate::{browser::Listener, connection_fields::*, icons, logs::words, session::Session, settings::Language, wire::ConnectionRow as Row};
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
@@ -9,7 +13,7 @@ const KEY: &str = "nodekeep-rust-b/connections-v1";
 pub struct Filters {
     all: bool,
     search: String,
-    sources: Option<BTreeSet<String>>,
+    source: Option<String>,
 }
 
 #[derive(Default)]
@@ -18,12 +22,13 @@ struct State {
     pressed: Option<i32>,
     resize: Option<(String, i32, i32)>, card_open: BTreeSet<String>, busy: BTreeSet<String>, range: Option<(usize, usize)>, nodes: std::collections::HashMap<String, (Element, String)>, header: String,
     items: Vec<Item>, offsets: Vec<i32>, targets: Vec<String>, columns: Vec<String>,
-    cfg: Options, all: bool, search: String, sources: Option<BTreeSet<String>>,
+    cfg: Options, all: bool, search: String, source: Option<String>,
     revision: Option<(u64, u64, bool)>, card: bool, rows: Vec<(Rc<Row>, bool)>, backend: String,
 }
 
 pub struct Page {
     root: Element, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>,
+    controls: RefCell<Controls>, history: History,
     state: RefCell<State>, listeners: RefCell<Vec<Listener>>,
 }
 
@@ -40,19 +45,20 @@ impl Page {
     pub fn mount(doc: &Document, session: Rc<RefCell<Session>>, lang: Language, storage: Option<Storage>) -> Result<Rc<Self>> {
         let root = doc.get_element_by_id("connections").ok_or(JsValue::NULL)?;
         let cfg = storage.as_ref().and_then(|s|s.get_item(KEY).ok().flatten()).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
-        let Filters {all, search, sources} = session.borrow().connection_filters.clone();
-        let page = Rc::new(Self {root, session, lang, storage, state: RefCell::new(State {cfg, all, search, sources, ..Default::default()}), listeners: RefCell::new(vec![])});
+        let Filters {all, search, source} = session.borrow().connection_filters.clone();
+        let page = Rc::new(Self {root, session, lang, storage, controls: Default::default(), history: Default::default(), state: RefCell::new(State {cfg, all, search, source, ..Default::default()}), listeners: RefCell::new(vec![])});
         let t = |a, b|lang.text(a, b);
-        page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button data-op="all"></button></div>
- <div id="cn-order"></div><button data-op="sources"></button><div id="cn-search-box">{}<input id="cn-search" type="search" list="cn-history" autocomplete="off" placeholder="{}">{}</div><datalist id="cn-history"></datalist>
- <div class="cn-actions">{}{}{}{}</div></div>
+        page.root.set_attribute("data-control-host", "")?;
+        page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
+ <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
+ <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
  <div id="cn-settings" hidden></div><div id="cn-message" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
         t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
         button("settings", t("Settings", "设置"), icons::WRENCH_SCREWDRIVER), button("quick", t("Quick filter", "快速过滤"), icons::LINK), button("pause", t("Pause", "暂停"), icons::PAUSE), button("batch", t("Close connections", "断开连接"), icons::X_MARK)));
         page.find("#cn-search")?.unchecked_ref::<HtmlInputElement>().set_value(&page.state.borrow().search);
-        for name in ["pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
+        for name in ["pointermove","mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","mousedown","focusout","compositionstart","compositionend","pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
             let weak = Rc::downgrade(&page);
             page.listeners.borrow_mut().push(Listener::new(&page.root, name, move|e|{if let Some(p) = weak.upgrade() {let _ = p.event(e);}})?);
         }
@@ -62,7 +68,8 @@ impl Page {
         })?);
         let weak = Rc::downgrade(&page);
         page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(), "resize", move |_|{
-            if let Some(p) = weak.upgrade() {p.state.borrow_mut().revision = None;
+            if let Some(p) = weak.upgrade() {let _ = p.controls.borrow().reposition();
+                p.state.borrow_mut().revision = None;
                 let _ = p.refresh();}
         })?);
         for name in ["pointerdown", "pointermove", "pointerup", "pointercancel", "dblclick"]{
@@ -78,7 +85,7 @@ impl Page {
         page.listeners.borrow_mut().push(Listener::new(&web_sys::window().unwrap(), "blur", move |_| {
             if let Some(p) = weak.upgrade() {p.state.borrow_mut().pressed = None;}
         })?);
-        page.history()?;
+        page.mount_controls(doc)?;
         Ok(page)
     }
 
@@ -86,11 +93,6 @@ impl Page {
 
     fn save(&self, s: &State) {
         if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = store.set_item(KEY, &json);}
-    }
-
-    fn history(&self) -> Result {
-        self.find("#cn-history")?.set_inner_html(&self.state.borrow().cfg.history.iter().map(|v|option(v, v, false)).collect::<String>());
-        Ok(())
     }
 
     fn panel(&self, op: &str) -> Result {
@@ -101,22 +103,7 @@ impl Page {
         let c = &s.cfg;
         let t = |a, b|self.lang.text(a, b);
         let mut html = String::new();
-        if op == "tabs" {
-            html += &button("mixed", t("All", "全部"), t("All", "全部"));
-            html += &button("closed-only", t("Closed", "已关闭"), t("Closed", "已关闭"));
-        } else if op == "sources" {
-            let session = self.session.borrow();
-            let data = session.data.connections.published();
-            html += &button("any", t("Any", "不限"), t("Any", "不限"));
-            html += &button("none", t("None", "清空"), t("None", "清空"));
-            let mut ips = data.active.values().filter(|_|!s.all || !s.cfg.closed_only)
-            .chain(data.closed.iter().filter(|_|s.all)).map(|r|address(&r.source).0).collect::<Vec<_>>();
-            ips.sort_by_key(|ip|(ip.parse::<std::net::IpAddr>().ok(), ip.to_string()));
-            ips.dedup();
-            for ip in ips {
-                html += &format!(r#"<label><input type="checkbox" data-field="ip" value="{}"{}>{} ({})</label>"#, escape(ip), checked(s.sources.as_ref().is_none_or(|a|a.contains(ip))), escape(&c.label(ip, &s.backend)), escape(ip));
-            }
-        } else {
+        {
             html += &format!(r#"<label>{}<select data-field="mode">{}{}{}</select></label>"#, t("Layout", "布局"), option("auto", t("Auto", "自动"), c.mode == "auto"), option("table", t("Table", "表格"), c.mode == "table"), option("card", t("Card", "卡片"), c.mode == "card"));
             for (id, name, v) in [("hidden", t("Search hidden columns", "搜索隐藏列"), c.hidden), ("full", t("Full chain", "完整代理链"), c.full), ("reverse", t("Reverse chain", "反转代理链"), c.reverse), ("closed", t("Closed only", "只看已关闭"), c.closed_only)]{
                 html += &format!(r#"<label><input data-field="{id}" type="checkbox"{}>{name}</label>"#, checked(v));
@@ -171,7 +158,8 @@ impl Page {
 
     fn event(self: &Rc<Self>, e: Event) -> Result {
         let Some(target) = e.target().and_then(|v|v.dyn_into::<Element>().ok()) else {return Ok(())};
-        let mut s = self.state.borrow_mut();
+        if self.control_event(&target, &e)? {return Ok(())}
+        let Ok(mut s) = self.state.try_borrow_mut() else {return Ok(())};
         if e.type_() == "pointerdown" {
             if let Some(pointer) = e.dyn_ref::<web_sys::PointerEvent>()
                 && pointer.is_primary() && pointer.button() == 0
@@ -193,31 +181,20 @@ impl Page {
         }
         if target.id() == "cn-search" {
             let value = target.unchecked_ref::<HtmlInputElement>().value();
-            match e.type_().as_str() {
-                "input" => s.search = value,
-                "change" if !value.is_empty() => {s.cfg.history.retain(|v|v != &value);
-                    s.cfg.history.insert(0, value);
-                    s.cfg.history.truncate(30);
-                    self.save(&s);
-                    drop(s);
-                    return self.history()},
-                _ => return Ok(())
-            }
+            if e.type_() != "input" {return Ok(())}
+            self.history.pending(true);
+            self.controls.borrow_mut().dismiss();
+            s.search = value;
         } else if e.type_() == "change" {
             let Some(key) = target.get_attribute("data-field")else {return Ok(())};
             let input = target.dyn_ref::<HtmlInputElement>();
             let on = input.is_some_and(|i|i.checked());
             let value = js_sys::Reflect::get(&target, &"value".into())?.as_string().unwrap_or_default();
             match key.as_str() {
-                "mode" => s.cfg.mode = value, "hidden" => s.cfg.hidden = on, "full" => s.cfg.full = on, "reverse" => s.cfg.reverse = on, "closed" => s.cfg.closed_only = on, "exclude" => s.cfg.exclude = value,
+                "mode" => s.cfg.mode = value, "hidden" => s.cfg.hidden = on, "full" => s.cfg.full = on, "reverse" => s.cfg.reverse = on, "closed" => s.cfg.closed_only = value == "closed", "exclude" => s.cfg.exclude = value,
                 "labels" => {let id = s.backend.clone();
                     s.cfg.labels.insert(id, value);},
-                "ip" => {let session = self.session.borrow();
-                    let data = session.data.connections.published();
-                    let all = s.all;
-                    let closed_only = s.cfg.closed_only;
-                    let set = s.sources.get_or_insert_with( || data.active.values().filter(|_|!all || !closed_only).chain(data.closed.iter().filter(|_|all)).map(|r|address(&r.source).0.to_string()).collect());
-                    if on {set.insert(value);} else {set.remove(&value);}},
+                "source" => s.source = (!value.is_empty()).then_some(value),
                 _ => self.change_layout(&mut s, &key, &value, on)
             }
         } else if e.type_() == "click" {
@@ -228,8 +205,8 @@ impl Page {
                     let input = self.find("#cn-search")?.unchecked_into::<HtmlInputElement>();
                     input.set_value("");
                     s.search.clear();
-                    input.remove_attribute("list")?;
-                    input.set_attribute("list", "cn-history")?;
+                    self.history.pending(false);
+                    self.controls.borrow_mut().dismiss();
                 },
                 "scope" => {
                     s.cfg.hidden = !s.cfg.hidden;
@@ -243,23 +220,18 @@ impl Page {
                 "direction" => s.cfg.desc = !s.cfg.desc,
                 "active" => {s.all = false;
                     self.find("#cn-settings")?.set_attribute("hidden", "")?},
-                "all" => {if s.all {drop(s);
-                        return self.panel("tabs")}s.all = true;},
-                "mixed"|"closed-only" => {s.cfg.closed_only = op == "closed-only";
-                    self.find("#cn-settings")?.set_attribute("hidden", "")?},
+                "all" => s.all = true,
                 "pause" => self.session.borrow_mut().data.connections.toggle(),
                 "quick" => s.cfg.quick = !s.cfg.quick,
-                "settings"|"sources" => {drop(s);
+                "settings" => {drop(s);
                     return self.panel(&op)},
-                "any"|"none" => {s.sources = if op == "any" {None} else {Some(BTreeSet::new())};
-                    self.find("#cn-settings")?.set_attribute("hidden", "")?;},
                 _ => {drop(s);
                     return self.action(&op, node, e)}
             }
         } else {return Ok(())}
         s.revision = None;
         self.session.borrow_mut().connection_filters = Filters {
-            all: s.all, search: s.search.clone(), sources: s.sources.clone(),
+            all: s.all, search: s.search.clone(), source: s.source.clone(),
         };
         self.save(&s);
         drop(s);
@@ -269,9 +241,11 @@ impl Page {
 
     fn icon_button(&self, op: &str, label: &str, svg: &str) -> Result<Element> {
         let el = self.find(&format!("[data-op={op}]"))?;
+        el.set_attribute("data-tip", label)?;
+        el.remove_attribute("title")?;
         if el.get_attribute("aria-label").as_deref() != Some(label) {
             el.set_attribute("aria-label", label)?;
-            el.set_attribute("title", label)?;
+            if let Some(tip) = el.next_element_sibling().filter(|n|n.id()=="ui-tip") {tip.set_text_content(Some(label))}
             el.set_inner_html(svg);
         }
         Ok(el)
@@ -302,6 +276,7 @@ impl Page {
         s.active_count = data.active.len();
         let cfg = &s.cfg;
         let display = Display {cfg, card, backend, lang: self.lang};
+        let source = self.source_choices(&s, data)?;
         let search = words(&s.search, "i");
         let exclude = if cfg.quick {words(&cfg.exclude, "i")} else {vec![]};
         let visible = if card {cfg.lines.iter().flatten().collect::<Vec<_>>()} else {cfg.columns.iter().collect()};
@@ -315,7 +290,7 @@ impl Page {
         let mut counts = [0, 0];
         for (closed, items) in [(false, data.active.values().collect::<Vec<_>>()), (true, data.closed.iter().collect())]{
             for r in items {
-                if s.sources.as_ref().is_some_and(|v|!v.contains(address(&r.source).0)) {continue}
+                if source.as_ref().is_some_and(|label|*label != cfg.label(address(&r.source).0, backend)) {continue}
                 let matches = |words: &[js_sys::RegExp], all: bool|words.iter().all(|re|KEYS[1..].iter().filter(|k|**k != "geo").any(|k|(all || visible.iter().any(|x|x.as_str() == *k)) && re.test(&display.value(r, closed, k))));
                 if !exclude.is_empty() && matches(&exclude, true) || !matches(&search, cfg.hidden) {continue}
                 counts[closed as usize] += 1;
@@ -330,17 +305,14 @@ impl Page {
             el.set_attribute("aria-pressed", if active {"true"} else {"false"})?;
         }
         self.root.set_attribute("data-layout", if card {"card"} else {"table"})?;
-        let source = self.find("[data-op=sources]")?;
-        source.set_text_content(Some(&s.sources.as_ref().map(|set|set.iter().map(|ip|cfg.label(ip, backend)).collect::<Vec<_>>().join(", ")).unwrap_or_else( || t("All", "全部").into())));
-        let order = self.find("#cn-order")?;
+        let tab = self.find("#cn-tab-all")?;
+        if s.all {tab.set_attribute("data-select", "cn-closed")?} else {tab.remove_attribute("data-select")?}
+        self.select("cn-closed")?.set_value(if cfg.closed_only {"closed"} else {"all"});
+        self.find("#cn-groups")?.toggle_attribute_with_force("hidden", !card || !groupable(&cfg.card_group))?;
         if card {
-            let choices = ["host", "rule", "chains", "source", "type", "user", "time", "dl", "ul", "download", "upload"].iter().map(|k|option(k, title(k, self.lang), *k == cfg.sort)).collect::<String>();
-            let choice = format!("{}{}{}", cfg.sort, cfg.desc, cfg.card_group);
-            if order.get_attribute("data-order") != Some(choice.clone()) {
-                order.set_attribute("data-order", &choice)?;
-                order.set_inner_html(&format!(r#"<select data-field="sort" aria-label="{}">{choices}</select><button data-op="direction"></button>{}"#,
-                    t("Sort by", "排序方式"), if groupable(&cfg.card_group) {r#"<button data-op="toggle-groups"></button>"#} else {""}));
-            }
+            let select = self.select("cn-sort")?;
+            select.set_value(&cfg.sort);
+            controls::sync(&select)?;
             let direction = match (cfg.sort.as_str(), cfg.desc) {
                 ("time", true) => t("Newest first", "最新在前"),
                 ("time", false) => t("Oldest first", "最早在前"),
