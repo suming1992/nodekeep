@@ -59,7 +59,7 @@ pub async fn probe(window: &Window, endpoint: &str, password: &str, controller: 
     let canceller = controller.clone();
     let abort = Closure::once(move || canceller.abort());
     let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-        abort.as_ref().unchecked_ref(), 10_000,
+        abort.as_ref().unchecked_ref(), 8_000,
     ).map_err(|_| "GetVersion timeout setup failed")?;
     let result = probe_inner(window, endpoint, password, &controller).await;
     window.clear_timeout_with_handle(timer);
@@ -77,6 +77,7 @@ async fn probe_inner(
     let body = Uint8Array::from(&wire::EMPTY_REQUEST[..]);
     let init = RequestInit::new();
     init.set_method("POST");
+    init.set_credentials(web_sys::RequestCredentials::Omit);
     init.set_body(&body);
     init.set_signal(Some(&controller.signal()));
     init.set_redirect(web_sys::RequestRedirect::Error);

@@ -1,3 +1,11 @@
+// Remove login material before loading any dashboard modules. Never persist it.
+const query = new URLSearchParams(location.search)
+const fragment = new URLSearchParams(location.hash.split('?')[1])
+for (const [k,v] of fragment) query.set(k,v)
+const login = query.get('type') === 'singbox'
+if (login || query.has('secret')) {
+  history.replaceState(history.state, '', location.pathname + '#/setup')
+}
 const app = document.getElementById('app')
 const recovery = document.getElementById('recovery')
 const reload = document.getElementById('reload')
@@ -52,8 +60,21 @@ window.addEventListener('error', (event) => reportFailure(event.filename, event.
 window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
 try {
-  const { default: init } = await import('./dashboard.js')
+  const { default: init, connect_setup } = await import('./dashboard.js')
+  if (login) app.dataset.login = ''
   await init()
+  if (login) {
+    const local = !query.has('hostname')
+    connect_setup(JSON.stringify({
+      protocol: local ? location.protocol.slice(0,-1) : query.get('protocol') || 'http',
+      host: local ? location.hostname : query.get('hostname'),
+      port: local ? location.port || (location.protocol === 'https:' ? '443' : '80') : query.get('port') ?? '9090',
+      path: query.get('secondaryPath') || '', password: query.get('secret') || '',
+      label: query.get('label') || '', local,
+    }))
+    query.delete('secret')
+    fragment.delete('secret')
+  }
   app.hidden = false
   recovery.hidden = true
   const root = document.documentElement

@@ -52,15 +52,14 @@ pub fn shell() -> impl IntoView {
                     <i inner_html=icons::SERVER></i><span class="phase-dot"></span>
                     <span id="backend-name"></span><i inner_html=icons::CHEVRON_UP_DOWN></i>
                 </button>
-                <div id="backend-menu">
-                    <div><span class="phase-dot"></span><span id="current-backend"></span></div>
-                    <a href="#/setup"><i inner_html=icons::COG6_TOOTH></i><span id="manage-label"></span></a>
-                </div>
+                <div id="backend-menu"></div>
                 <button id="sidebar-toggle" data-action="sidebar" aria-controls="primary-nav">
                     <i inner_html=icons::ARROW_RIGHT_CIRCLE></i><i inner_html=icons::ARROW_LEFT_CIRCLE></i>
                 </button>
             </div>
         </aside>
+        <dialog id="be-manager" class="ui-dialog be-card"></dialog>
+        <dialog id="be-failure" class="ui-dialog be-card"></dialog>
         <div id="workspace">
             <div id="notices">
                 <div id="connection-status" role="status"></div>
@@ -94,6 +93,8 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
             let theme = prefs.theme.value();
             view! {
                 <div class="settings">
+                    <div>{lang.text("Backend","后端")} <span id="be-version"></span></div>
+                    <button id="be-current" popovertarget="backend-menu"></button>
                     <label>{lang.text("Language", "语言")}
                         <select id="language" prop:value=lang.code()>
                             <option value="en-US" selected=lang.code()=="en-US">"English"</option>
@@ -127,21 +128,11 @@ pub fn page(route: Route, prefs: &Preferences, logo: String, vue_path: String) -
         }
         Route::Setup => {
             view! {
-                <form id="backend-form" autocomplete="off">
-                    <label>{lang.text("Backend", "后端")}
-                        <select id="backend-selector"></select>
-                    </label>
-                    <label>{lang.text("sing-box URL", "sing-box 地址")}
-                        <input id="endpoint" type="url" required placeholder="http://127.0.0.1:9090" />
-                    </label>
-                    <label>{lang.text("Token", "令牌")}
-                        <input id="token" type="password" autocomplete="new-password" />
-                    </label>
-                    <button type="submit">{lang.text("Save and connect", "保存并连接")}</button>
-                    <button id="clear-password" type="button" data-action="clear-password" hidden>{lang.text("Clear saved token", "清空已保存的令牌")}</button>
-                    <button id="delete-backend" type="button" data-action="delete-backend" hidden>{lang.text("Delete backend", "删除后端")}</button>
-                </form>
-                <button type="button" data-action="import">{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
+                <div class="be-card" id="be-start">
+                    <header><img src=logo.clone() alt="" width="40" height="40"/><div>"NodeKeep"<small>"sing-box Dashboard"</small></div></header>
+                    <div id="be-setup"></div>
+                    <button data-action="import" hidden>{lang.text("Import Vue settings", "导入 Vue 设置")}</button>
+                </div>
             }.into_any()
         }
     };

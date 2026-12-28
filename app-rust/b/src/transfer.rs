@@ -104,10 +104,20 @@ pub fn apply(w:&Window,s:&Storage)->Result<(),JsValue>{
     Ok(())
 }
 pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
+    if matches!(name,"export-settings"|"reset-settings"){
+        let (w,s,reset)=(w.clone(),s.clone(),name=="reset-settings");
+        wasm_bindgen_futures::spawn_local(async move{
+            let msg=if reset{"重置设置并保留后端？ Reset settings and keep backends?"}
+                else{"自定义网址中的令牌也会导出。继续？ Tokens in custom URLs will be included. Continue?"};
+            if crate::ui::ask(msg).await&&action(&w,&s,if reset{"reset-approved"}else{"export-approved"}).is_err(){
+                crate::ui::notice("settings","设置操作失败 / Settings operation failed","failure")
+            }
+        });
+        return Ok(())
+    }
     let mut m=load(s).map_err(|_|JsValue::NULL)?;
     match name{
-        "export-settings"=>{
-            if !w.confirm_with_message("自定义网址中的令牌也会导出。继续？ Tokens in custom URLs will be included. Continue?")?{return Ok(())}
+        "export-approved"=>{
             let data:Map=export(&m).map_err(|_|JsValue::NULL)?.into_iter().map(|(k,v)|(format!("config/{k}"),v)).collect();
             let parts=js_sys::Array::of1(&serde_json::to_string_pretty(&data).unwrap().into());
             let opt=web_sys::BlobPropertyBag::new();opt.set_type("application/json");
@@ -115,8 +125,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             let a=w.document().unwrap().create_element("a")?.dyn_into::<HtmlElement>()?;
             a.set_attribute("href",&url)?;a.set_attribute("download","zashboard-settings.json")?;a.click();Url::revoke_object_url(&url)
         },
-        "reset-settings"=>{
-            if !w.confirm_with_message("重置设置并保留后端？ Reset settings and keep backends?")?{return Ok(())}
+        "reset-approved"=>{
             let mut p=object(&m,P).map_err(|_|JsValue::NULL)?;
             p.as_object_mut().unwrap().retain(|k,_|!matches!(k.as_str(),"language"|"theme"));
             m.retain(|k,_|k.contains("/cache/"));
@@ -213,7 +222,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
     let sensitive=delta.keys().any(|k|matches!(k.as_str(),"automatic-disconnection"|"auto-disconnect-idle-udp"|"auto-disconnect-idle-udp-time"|"custom-css"|URL|"disconnect-on-rule-disable"));
     let ask=!remote||sensitive||m.get(&slot(SKIP)).map(String::as_str)!=Some("true");
     if !delta.is_empty(){project(&mut m,&delta,false).map_err(|_|JsValue::NULL)?}
-    let apply=!delta.is_empty()&&(!ask||w.confirm_with_message(&format!("确认覆盖设置？ Apply settings?\n{}",delta.keys().cloned().collect::<Vec<_>>().join("\n")))?);
+    let apply=!delta.is_empty()&&(!ask||crate::ui::ask(&format!("确认覆盖设置？ Apply settings?\n{}",delta.keys().cloned().collect::<Vec<_>>().join("\n"))).await);
     if !apply{m=original.clone()}
     if remote&&(apply||name=="auto-url"){m.insert(HASH.into(),hash);}
     if apply&&delta.contains_key("custom-css"){m.insert(slot("css-enabled"),"false".into());}

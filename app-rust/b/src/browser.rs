@@ -1,7 +1,8 @@
+#[path="backend.rs"] mod backend;
 use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences, Theme}, view::{self, Route}};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
-use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlInputElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
+use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
 
 // Browser-relative milliseconds for elapsed time only. Display and export use local Date.
 #[wasm_bindgen]
@@ -62,6 +63,7 @@ enum FeedbackLifetime {
 }
 
 struct App {
+    manager:backend::Manager,
     window: Window,
     document: Document,
     root: HtmlElement,
@@ -146,7 +148,7 @@ impl App {
         let toggle = element(doc,"sidebar-toggle")?;
         toggle.set_attribute("aria-expanded", if collapsed {"false"} else {"true"})?;
         toggle.set_attribute("aria-label", if collapsed {lang.text("Expand sidebar","展开侧栏")} else {lang.text("Collapse sidebar","收起侧栏")})?;
-        set_text(doc,"manage-label",lang.text("Manage backends","管理后端"));
+
         if let Some(button) = doc.get_element_by_id("split-overview") {
             button.set_attribute("aria-pressed", if split {"true"} else {"false"})?;
         }
@@ -193,6 +195,7 @@ impl App {
         if self.route != Some(route) && !matches!(self.feedback_lifetime.get(), FeedbackLifetime::Persistent) {
             self.feedback("", "");
         }
+        self.reset_manager();
         self.page.take();
         self.route = Some(route);
         self.displayed = None;
@@ -213,8 +216,7 @@ impl App {
         self.navigation(route)?;
         self.phase = None;
         if route == Route::Setup {
-            self.setup_options(self.prefs.active_id.as_deref().unwrap_or_default())?;
-            self.setup_fields()?;
+            self.setup()?;
         }
         let chart = if route == Route::Overview {
             match Chart::mount(&self.window, &self.document, &self.root, self.session.clone(), self.prefs.language) {
@@ -240,6 +242,8 @@ impl App {
     }
 
     fn refresh(&mut self) -> Result<(), JsValue> {
+        let phase=self.session.borrow().phase;
+        if self.phase!=Some(phase){self.phase_changed(phase)?}
         let session = self.session.borrow();
         let lang = self.prefs.language;
         if self.phase != Some(session.phase) {
@@ -281,52 +285,8 @@ impl App {
         Ok(())
     }
 
-    fn backend_selector(&self) -> Result<HtmlSelectElement, JsValue> {
-        Ok(element(&self.document, "backend-selector")?.dyn_into()?)
-    }
-
-    fn setup_options(&self, selection: &str) -> Result<(), JsValue> {
-        let selector = self.backend_selector()?;
-        selector.set_text_content(None);
-        let empty = self.document.create_element("option")?;
-        empty.set_attribute("value", "")?;
-        empty.set_text_content(Some(self.prefs.language.text("New backend", "新增后端")));
-        selector.append_child(&empty)?;
-        for backend in &self.prefs.backends {
-            let option = self.document.create_element("option")?;
-            option.set_attribute("value", &backend.id)?;
-            option.set_text_content(Some(backend.label.as_deref().unwrap_or(&backend.endpoint)));
-            selector.append_child(&option)?;
-        }
-        selector.set_value(selection);
-        self.setup_buttons(selection)
-    }
-
-    fn setup_buttons(&self, selection: &str) -> Result<(), JsValue> {
-        let backend = self.prefs.backend(selection);
-        let saved = backend.is_some_and(|backend| !backend.password.is_empty());
-        element(&self.document, "clear-password")?.toggle_attribute_with_force("hidden", !saved)?;
-        element(&self.document, "delete-backend")?.toggle_attribute_with_force("hidden", backend.is_none())?;
-        let placeholder = if saved { self.prefs.language.text("Blank keeps the saved token", "留空保留已保存的令牌") } else { "" };
-        element(&self.document, "token")?.set_attribute("placeholder", placeholder)?;
-        Ok(())
-    }
-
-    fn setup_fields(&self) -> Result<(), JsValue> {
-        let selection = self.backend_selector()?.value();
-        let backend = self.prefs.backend(&selection);
-        let endpoint = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?;
-        endpoint.set_value(backend.map_or("", |backend| backend.endpoint.as_str()));
-        element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?.set_value("");
-        if backend.is_some_and(|backend| settings::endpoint(&backend.endpoint).is_none()) {
-            self.feedback("The saved backend address is invalid. Edit it before connecting.", "已保存的后端地址无效，请修改后再连接。");
-        } else {
-            self.feedback("", "");
-        }
-        self.setup_buttons(&selection)
-    }
-
     fn change_connection(&mut self, backend: Option<settings::Backend>) {
+        self.manager.connected=false;
         if let Some(backend) = backend {
             self.session.borrow_mut().configure(backend);
             Session::tick(&self.session, &self.window);
@@ -348,45 +308,6 @@ impl App {
             self.change_connection(next.active_backend().cloned());
         }
         self.prefs = next;
-    }
-
-    fn submit(&mut self) -> Result<(), JsValue> {
-        let selected = self.backend_selector()?.value();
-        let address = element(&self.document, "endpoint")?.dyn_into::<HtmlInputElement>()?.value();
-        let password = element(&self.document, "token")?.dyn_into::<HtmlInputElement>()?.value();
-        let Some(address) = settings::endpoint(&address).filter(|_| settings::valid_password(&password)) else {
-            self.feedback("Enter a valid HTTP or HTTPS sing-box URL and token", "请检查 HTTP 或 HTTPS 的 sing-box 地址与令牌");
-            return Ok(());
-        };
-        let mut next = Preferences::load(&self.window, self.storage.as_ref());
-        let id = if selected.is_empty() {
-            next.add_backend(address, password)
-        } else {
-            let Some(backend) = next.backends.iter_mut().find(|item| item.id == selected) else {
-                self.adopt_preferences(next);
-                self.navigate(true)?;
-                self.feedback("Backend no longer exists", "该后端已删除");
-                return Ok(());
-            };
-            // A blank field may reuse a saved token only for the original address.
-            if !password.is_empty() || backend.endpoint != address { backend.password = password; }
-            backend.endpoint = address;
-            selected
-        };
-        next.active_id = Some(id.clone());
-        let changed=self.prefs.backend(&id).is_some_and(|b|next.backend(&id).is_some_and(|n|n.password!=b.password));
-        if (changed&&self.storage.as_ref().is_none_or(|s|crate::migration::erase_legacy_password(s,&id).is_err()))||next.save(self.storage.as_ref()).is_err() {
-            self.feedback("Settings could not be saved", "设置保存失败");
-            return Ok(());
-        }
-        self.remember_passwords(&next);
-        self.change_connection(next.active_backend().cloned());
-        self.prefs = next;
-        self.login_navigation = true;
-        // Keep an entered token in the masked field while the attempt can still fail.
-        self.setup_options(&id)?;
-        self.feedback("", "");
-        self.refresh()
     }
 
     fn feedback(&self, english: &'static str, chinese: &'static str) {
@@ -450,26 +371,7 @@ impl App {
                     else{self.import_notice("Settings already imported", "已经导入过设置");}
                 }else{self.feedback("Settings could not be imported","设置导入失败")}
             }
-            "clear-password" | "delete-backend" => {
-                let id = self.backend_selector()?.value();
-                let mut next = Preferences::load(&self.window, self.storage.as_ref());
-                if let Some(backend) = next.backends.iter_mut().find(|item| item.id == id) {
-                    if action == "clear-password" { backend.password = String::new(); }
-                    else { next.remove_backend(&id); }
-                    if self.storage.as_ref().is_none_or(|s|crate::migration::erase_legacy_password(s,&id).is_err())||next.save(self.storage.as_ref()).is_err() {
-                        self.feedback("Settings could not be saved", "设置保存失败");
-                        return Ok(());
-                    }
-                    self.adopt_preferences(next);
-                    let selection = if self.prefs.backend(&id).is_some() { &id }
-                        else { self.prefs.active_id.as_deref().unwrap_or_default() };
-                    self.setup_options(selection)?;
-                    self.setup_fields()?;
-                    self.refresh()?;
-                    if action == "clear-password" { self.success("Saved token cleared", "已清空保存的令牌"); }
-                    else { self.success("Backend deleted", "已删除后端"); }
-                }
-            }
+            name if name.starts_with("be-")=>return self.backend_action(name),
             _ => {}
         }
         Ok(())
@@ -478,7 +380,7 @@ impl App {
     fn settings_changed(&mut self, select: &HtmlSelectElement) -> Result<(), JsValue> {
         let mut next = Preferences::load(&self.window, self.storage.as_ref());
         match select.id().as_str() {
-            "backend-selector" => return self.setup_fields(),
+
             "language" => next.language = if select.value() == "zh-CN" { Language::Chinese } else { Language::English },
             "theme" => if let Some(theme) = Theme::parse(&select.value()) { next.theme = theme; },
             _ => return Ok(()),
@@ -559,6 +461,7 @@ pub fn start() -> Result<(), JsValue> {
     if let Some(s)=&storage {let _=crate::migration::init(s);}
     let prefs = Preferences::load(&window, storage.as_ref());
     let app = Rc::new(RefCell::new(App {
+        manager:backend::Manager::default(),
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,
         displayed: None, phase: None, login_navigation: false, feedback_lifetime: Cell::new(FeedbackLifetime::Persistent), listeners: Vec::new(), timer: None,
@@ -590,7 +493,7 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let submit = Listener::new(&host, "submit", move |event| {
         event.prevent_default();
-        if let Some(app) = weak.upgrade() { guarded(&app, App::submit); }
+        if let Some(app) = weak.upgrade() { guarded(&app, |a|a.backend_action("be-submit")); }
     })?;
     let weak = Rc::downgrade(&app);
     let storage = Listener::new(&window, "storage", move |event| {
@@ -658,7 +561,8 @@ pub fn start() -> Result<(), JsValue> {
         app.remember_passwords(&app.prefs);
         app.storage_warning()?;
         app.reload_logs();
-        app.change_connection(backend);
+        app.install(&host)?;
+        if !host.has_attribute("data-login"){app.change_connection(backend);}
         app.apply_preferences();
         app.navigate(true)?;
         let count=resumed.unwrap_or_else(crate::migration::skipped);

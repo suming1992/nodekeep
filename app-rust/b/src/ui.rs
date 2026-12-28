@@ -188,3 +188,29 @@ impl Press {
 // The browser can synthesize click several tasks after touchend. A click
 // consumes the press synchronously. This deadline only handles missing clicks.
 pub const CLICK_FALLBACK_MS:i32=500;
+
+// Keep cancellation local to this dialog. A page change never counts as consent.
+pub async fn ask(message:&str)->bool{
+    async fn show(message:&str)->Result<bool>{
+        let doc=web_sys::window().and_then(|w|w.document()).ok_or("document")?;
+        let body=doc.body().ok_or("body")?;
+        if doc.get_element_by_id("shared-confirm").is_some(){return Ok(false)}
+        let zh=doc.document_element().and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh"));
+        let html=confirmation("shared-confirm",message,if zh{"取消"}else{"Cancel"},if zh{"确定"}else{"Confirm"});
+        body.insert_adjacent_html("beforeend",&html)?;
+        let dialog=doc.get_element_by_id("shared-confirm").unwrap().unchecked_into::<web_sys::HtmlDialogElement>();
+        let d=dialog.clone();
+        let _click=crate::browser::Listener::new(&dialog,"click",move|e|{
+            if let Some(el)=e.target().and_then(|t|t.dyn_into::<Element>().ok()){
+                if el.has_attribute("data-confirm"){d.close_with_return_value("ok")}
+                else if el.has_attribute("data-close-dialog")||el.id()=="shared-confirm"{d.close()}
+            }
+        })?;
+        let close=js_sys::Promise::new(&mut |resolve,_|{dialog.set_onclose(Some(&resolve));});
+        if dialog.show_modal().is_err(){dialog.remove();return Ok(false)}
+        let _=wasm_bindgen_futures::JsFuture::from(close).await;
+        dialog.remove();
+        Ok(dialog.return_value()=="ok")
+    }
+    show(message).await.unwrap_or(false)
+}
