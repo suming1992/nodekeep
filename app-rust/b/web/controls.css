@@ -362,3 +362,152 @@
 #cn-labels small{display:none;grid-column:2/5;color:light-dark(#ac2319,#ffa49a)}
 #cn-labels [aria-invalid=true]~small{display:block}
 #cn-labels [aria-invalid=true]{border-color:light-dark(#ac2319,#ffa49a)}
+
+/* 设置页返修样式 · 对 52a3005d · 编号对应 控件尺寸对照.md 第一节
+   作为一整块放在 controls.css 最后面。已在这个包上整块注入试过。
+   1、12～14、18 也作用在其他页打开的确认框、后端列表、来源标签 */
+
+/* 1 确认框 */
+.ui-confirm .ui-confirm-actions :is([data-close-dialog],[data-confirm]){width:52px;min-width:52px;padding-inline:0}
+html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:12px}
+#shared-confirm .dialog-body{padding-inline:24px}
+#shared-confirm[data-import] label{padding-inline:0}
+#shared-confirm.ui-confirm input#confirm-auto[type=checkbox]{width:20px;height:20px;margin:0}
+
+/* 2 769～971 单栏 */
+@media(min-width:769px){#settings:not(.wide) article{max-width:720px;width:calc(100% - 48px);margin:24px auto}}
+
+/* 3 透明度、毛玻璃强度 */
+#settings article .st-field:has(input[type=range]){gap:0}
+#settings article .st-field input[type=range]{flex:0 0 192px}
+@media(max-width:768px){#settings article .st-field:has(input[type=range]){flex:0 0 192px;min-width:192px}}
+
+/* 4 快捷键每行的重置 */
+#settings #st-keys [data-reset-key]:not([data-reset-key=all]){min-width:52px}
+
+/* 5 面板配置弹窗 */
+#st-config #st-error:empty{display:none}
+#st-config .dialog-body>*{min-height:0;border-top:0}
+#settings #st-config h3{line-height:16px}
+#settings #st-config .st-field{flex:0 0 auto}
+#settings #st-config #import-settings-url{flex:0 0 174px;width:174px}
+#settings #st-config #st-url-reset{min-width:52px;margin-left:8px}
+#settings #st-config label.st-row [data-tip]{margin-left:8px}
+@media(max-width:640px){#settings #st-config .st-row:has(#import-settings-url){row-gap:4px}}
+
+/* 6 连接失败 */
+#be-failure[open]{padding:20px 24px;min-height:0}
+#be-failure header{height:24px;align-items:flex-start;gap:12px;margin:0;padding:0}
+#be-failure header svg{width:40px;height:40px;padding:10px;flex:none}
+#be-failure header+div,#be-failure header+div+small{margin:-12px 0 0 52px;line-height:20px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#be-failure header+div+small{line-height:16px;font-size:12px}
+#be-failure footer button{flex:none;width:calc(50% - 4px);min-width:0;height:32px;min-height:0;padding-block:0;border:0}
+#be-failure header+div{color:color-mix(in srgb,var(--text) 60%,transparent)}
+#be-failure p{font-size:12px;line-height:20px;padding-inline:12px}
+#be-failure h4{margin:0;height:16px;line-height:16px}
+#be-failure [data-action^=be-switch]+[data-action^=be-switch]{margin-top:-8px}
+
+/* 7 自定义设置页 */
+#settings #st-custom .dialog-body>p{margin:0 0 16px;color:color-mix(in srgb,var(--text) 55%,transparent)}
+#settings #st-custom [data-preset]{padding-inline:12px;min-width:80px;margin-right:8px}
+#settings #st-custom [data-preset]+details{margin-top:16px}
+#settings #st-custom details[open]>summary{height:49px;border-bottom:1px solid var(--edge)}
+#settings #st-custom summary input.ui-switch{width:33px;height:20px;min-height:0;flex:none}
+#settings #st-custom summary input.ui-switch::before{width:14px;height:14px}
+#settings #st-custom summary input.ui-switch:checked::before{translate:13px}
+#settings #st-custom details label{min-height:44px;line-height:20px;padding-block:0;box-sizing:border-box}
+#settings #st-custom label input[type=checkbox]{margin:0}
+#settings #st-custom label:first-child{border-top:0}
+@media(min-width:769px){
+ #settings #st-custom label:nth-child(2){border-top:0}
+ #settings #st-custom label:nth-child(odd){border-right:1px solid var(--edge)}
+ #settings #st-custom label:nth-child(even){border-left:0}
+ #st-icons,#st-custom{max-height:calc(100dvh - 49px)}
+}
+
+/* 8 自定义 CSS */
+#st-css .dialog-body{padding-inline:24px}
+#settings #st-css .dialog-body>small{padding-inline:0}
+#settings #st-css textarea{padding-inline:12px}
+#settings #st-css footer{margin-inline:-24px;padding-inline:8px}
+
+/* 9 图标弹窗的新增行 */
+#settings .st-icon[data-index=new]{gap:12px}
+
+/* 10 后端那一行 */
+#settings .st-backend a{gap:8px;padding-left:4px}
+#settings .st-backend a small{margin-left:-8px}
+#settings .st-backend #be-version{margin-left:-4px}
+.be-row em,#settings .st-backend a small{line-height:14px;height:16px;padding:1px 8px;font-size:10px}
+
+/* 11 后端下拉 */
+#backend-menu{padding-bottom:8px}
+#backend-menu>button{margin-top:5px}
+#backend-menu .be-row em{margin-left:auto}
+#backend-menu .be-row small:empty{display:none}
+
+/* 12 后端列表的把手 */
+#be-manager .be-row [data-sort-handle]{width:16px;min-width:16px;padding:0;margin-left:0}
+
+/* 13 后端列表、新增、编辑的高度 */
+#be-manager .dialog-head{margin-bottom:20px}
+#be-manager:has(.dialog-body) .dialog-head{margin-bottom:12px}
+#be-manager footer{margin-top:12px}
+
+/* 14 来源标签和适用后端 */
+#cn-labels .cn-label-edit:last-child{margin-bottom:0}
+#cn-labels #cn-label-list:empty{display:none}
+#cn-labels [popover]{width:max-content;min-width:0}
+#cn-labels [popover]:popover-open{display:grid;gap:8px;padding:9px 11px}
+#cn-labels [popover] label{height:20px;min-height:0;padding:0;gap:8px}
+#cn-labels [popover] input[type=checkbox]{margin:0}
+
+/* 15 品牌行、顶栏后端名字、手机大标题 */
+#settings .st-brand{padding-inline:4px;padding-bottom:8px;gap:10px}
+#settings:not(.wide) .st-status{margin-left:8px}
+#settings.index article h2{padding-left:4px}
+
+/* 16 面板更新、手机 GeoIP 的行高 */
+#settings article .st-row:has(#updates) small{line-height:19.5px}
+@media(min-width:769px){#settings article .st-row:has(#updates) small{margin-top:4px}}
+@media(max-width:768px){
+ #settings article .st-row:has(#updates){gap:8px}
+ #settings article .st-row:has(input[type=url]){row-gap:6px;padding-block:9px}
+}
+
+/* 17 搜索 */
+#settings #st-clear{right:13px;width:24px}
+#settings #st-clear svg{width:14px;height:14px}
+#settings #st-query{padding-right:36px}
+#settings #st-results p{margin:0;padding:25px 0}
+
+/* 18 弹窗标题的字 */
+#settings .dialog-head strong,#be-manager .dialog-head,#cn-labels .dialog-head strong{font-size:16px}
+
+/* 19 769～820 宽的 GeoIP */
+@media(min-width:769px) and (max-width:820px){
+ #settings article .st-field:has(input[type=url]){flex-shrink:1;flex-basis:300px}
+ #settings article .st-field:has(#geoip-asn-database-url){flex-basis:297px}
+}
+
+/* 21 滑块的样子。圆角跟着主题走，和原版一样 */
+#settings article .st-field input[type=range]{appearance:none;height:24px;background:none;border:0;border-radius:calc(var(--radius-selector,.5rem) + 4px);overflow:hidden;color:var(--color-base-content,var(--text));cursor:pointer}
+#settings article .st-field input[type=range]:focus-visible{outline:2px solid;outline-offset:2px}
+#settings article .st-field input[type=range]::-webkit-slider-runnable-track{height:12px;border-radius:var(--radius-selector,.5rem);background:color-mix(in oklab,currentColor 10%,transparent)}
+#settings article .st-field input[type=range]::-webkit-slider-thumb{appearance:none;box-sizing:border-box;position:relative;top:50%;translate:0 -50%;width:24px;height:24px;border:4px solid;border-radius:calc(var(--radius-selector,.5rem) + 4px);background:var(--color-base-100,var(--panel));box-shadow:-204px 0 0 192px}
+/* Firefox，没试过 */
+#settings article .st-field input[type=range]::-moz-range-track{height:12px;border-radius:var(--radius-selector,.5rem);background:color-mix(in oklab,currentColor 10%,transparent)}
+#settings article .st-field input[type=range]::-moz-range-thumb{box-sizing:border-box;width:24px;height:24px;border:4px solid;border-radius:calc(var(--radius-selector,.5rem) + 4px);background:var(--color-base-100,var(--panel));box-shadow:-204px 0 0 192px}
+/* 高对比度模式 */
+@media(forced-colors:active){#settings article .st-field input[type=range]::-webkit-slider-runnable-track{border:1px solid}}
+@media(forced-colors:active){#settings article .st-field input[type=range]::-moz-range-track{border:1px solid}}
+
+/* 22 光标在框里时，框内的叉也要点得到 */
+#settings .st-field [data-clear],#settings .st-icon [data-icon=clear]{z-index:2}
+/* 可选：手机“面板背景”照原版另起一行。用的话接在 返修样式.css 后面 */
+@media(max-width:768px){
+ #settings article .st-row:has(#custom-background-image){flex-wrap:wrap;gap:12px 0}
+ #settings article .st-row:has(#custom-background-image) .st-field{flex:0 0 100%;max-width:100%}
+ #settings article .st-row:has(#custom-background-image) label{flex:0 0 100%}
+ #settings article .st-field #custom-background-image{flex:1 1 0;width:auto;min-width:0}
+}

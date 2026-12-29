@@ -279,7 +279,10 @@ impl App{
         }
         if self.store_backends(next)?{
             if setup&&self.session.borrow().profile.is_none(){self.change_connection(self.prefs.active_backend().cloned())}
-            if edited{self.list(true)?}
+            if edited{
+                self.list(true)?;
+                ui::notice("backend",self.prefs.language.text("Backend configuration saved successfully","后端配置保存成功"),"ok")
+            }
             else{
                 self.dialog("be-manager")?.close();
                 if setup||self.route==Some(Route::Setup){self.window.location().set_hash("/proxies")?;}

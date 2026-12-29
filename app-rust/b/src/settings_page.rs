@@ -225,7 +225,7 @@ impl Model{
         for &i in &self.order{
             let name=local(self.lang,NAME[i]);
             out+=&format!("<details open data-group={i}><summary><input class=ui-switch type=checkbox aria-label='{name}' data-show='{}' {}><span>{name}</span><button data-up={i} aria-label='{}'>{}</button><button data-down={i} aria-label='{}'>{}</button>{}</summary><div>",GROUP[i],checked(!self.hidden(GROUP[i])),t("Move up","上移"),icons::CHEVRON_UP,t("Move down","下移"),icons::CHEVRON_DOWN,icons::CHEVRON_RIGHT);
-            for r in ITEMS.iter().filter(|r|r.group==i){
+            for r in ITEMS.iter().filter(|r|r.group==i&&r.key=="config").chain(ITEMS.iter().filter(|r|r.group==i&&r.key!="config")){
                 out+=&format!("<label><input type=checkbox data-show='{}' {}>{}</label>",r.anchor,checked(!self.hidden(r.anchor)),local(self.lang,r.label))
             }
             out+="</div></details>"
