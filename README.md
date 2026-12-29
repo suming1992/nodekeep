@@ -27,7 +27,18 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 - Direct assets (Latest): [nodekeep-dist.zip](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip) | [nodekeep-dist.zip.sha256](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip.sha256) | [dist-build-info.txt](https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt)
 - Legacy multi-core release (**v3.32.5**, for Mihomo / Clash API / DAE): [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5) | [Pinned `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)
 - All releases: <https://github.com/suming1992/nodekeep/releases>
-- Package size: about **9.8 MB archive** (`nodekeep-dist.zip`, stored uncompressed for easy verification) and **9.7 MB extracted** (`dist/`); exact sizes follow the published package. Initial startup downloads about 590 KB of app code; bundled fonts (~5.9 MB) and optional Earth/other assets (~1.2 MB) load on demand.
+- Package size: about **9.8 MB archive** (`nodekeep-dist.zip`, stored uncompressed for easy verification) and **9.7 MB extracted** (`dist/`); exact sizes follow the published package.
+
+### First visit
+
+| v4.0.0 startup files | With gzip (bytes) | Uncompressed (bytes) |
+| --- | ---: | ---: |
+| App code | 587,325 | 1,711,630 |
+| App code and styles | 638,064 | 1,918,241 |
+
+These are file sizes from the published archive. We summed each file separately, first as served without compression and then with gzip at level 9. App code includes `boot.js`, `dashboard.js` and `dashboard_bg.wasm`. Styles include the eight CSS files directly alongside them in `dist/assets/5cfa45c333e0ef05f23e/`.
+
+Enable gzip or Brotli on your server for JavaScript, WebAssembly and CSS to speed up the first visit. Actual transfer sizes vary with server settings. The table excludes HTML, icons, the manifest, service workers and network overhead. Fonts and the globe load on demand and are also excluded.
 
 Verify the downloaded archive before extracting:
 
