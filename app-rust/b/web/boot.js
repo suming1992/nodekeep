@@ -188,7 +188,7 @@ const chartUnits=(n,i,axis=false)=>{
   const mem=i===2,b=mem?1024:1000,labels=mem?['B','KiB','MiB','GiB','TiB']:['B','kB','MB','GB','TB','PB','EB']
   let k=0
   while(n>=b&&k+1<labels.length){k++;n/=b}
-  return (axis?Math.trunc(n*10)/10:Number(n.toPrecision(3)))+' '+labels[k]+(mem?'':'/s')
+  return (axis?Math.trunc(n*(mem?1:10))/(mem?1:10):n>=100?Math.round(n):Number(n.toPrecision(3))).toLocaleString('en-US')+' '+labels[k]+(mem?'':'/s')
 }
 function chartPath(points) {
   const path=new Path2D()
@@ -224,17 +224,23 @@ function drawChart(el,animate=false){
   const dark=darkCharts(),fg=dark?'245,245,247':'29,29,31'
   const max=Math.max(ids[0]===3?(side?100:10):ids[0]===2?104857600:60000,...ids.flatMap(i=>chartSeries[i].map(p=>p[1])))
   const x=max/(side?3:2),e=10**Math.floor(Math.log10(x)),f=x/e,step=e*(f<1.5?1:f<2.5?2:f<4?3:f<7?5:10)
-  const ticks=[]
+  const ticks=[],lines0=[0]
   for(let t=step;t<=max;t+=step)ticks.push(t)
   const bottom=side?h-8:h
   if((max-(ticks.at(-1)||0))/max*(bottom-(side?12:0))>=9)ticks.push(max)
+  lines0.push(...ticks);if(lines0.at(-1)<max)lines0.push(max)
   const top=Math.max(side?12:0,bottom-(bottom-4.5)*max/ticks.at(-1))
   const label=t=>chartUnits(t,ids[0],true)
   const widest=Math.max(...ticks.map(t=>ctx.measureText(label(t)).width))
   const left=side?Math.max(42,11+widest):0,right=side?w-10:w-Math.max(30,7+widest)
   const y=n=>bottom-(bottom-top)*n/max
   const end=chartSeries[ids[0]].at(-1)[0]-1000
+  if(ticks.length>1&&y(ticks.at(-2))-y(ticks.at(-1))<9)ticks.pop()
   const dx=(right-left)/58
+  // 纵轴跟着一起滑：记住上一次每单位几像素，1 秒内匀速过去
+  const k=(bottom-top)/max
+  if(animate&&state.k){state.from=state.k;state.had=state.ticks}else state.from=k
+  state.k=k;state.ticks=ticks
   const lines=ids.map(i=>{
     const points=chartSeries[i].map(([t,n])=>[right+(t-end)*dx/1000,y(n)])
     const stroke=chartPath(points),area=new Path2D(stroke)
@@ -245,24 +251,31 @@ function drawChart(el,animate=false){
     fill.addColorStop(1,'rgba('+(i===0?(dark?'148,163,184,.32':'71,85,105,.28'):fg+',.3')+')')
     return {stroke,area,fill,color:'rgba('+color+','+(i===0?(dark?.78:.75):.6)+')'}
   })
-  state.hit={left,right,end,ids,series:chartSeries}
+  state.hit={left,right,top,bottom,end,ids,dx,series:chartSeries}
   const start=performance.now()
   const paint=now=>{
     if(!el.isConnected||document.hidden||!state.visible||el.closest('[data-paused]'))return
-    const progress=animate&&chartLive&&!matchMedia('(prefers-reduced-motion:reduce)').matches?Math.min(1,Math.max(0,(now-start)/1000)):1
+    const late=Date.now()-chartSeries[ids[0]].at(-1)[0]-250
+    const progress=chartLive&&!matchMedia('(prefers-reduced-motion:reduce)').matches?Math.min(1,Math.max(-.25,late/1000,(now-start)/1000)):1
+    const scale=(state.from+(k-state.from)*Math.max(0,progress))/k,at=t=>state.had?.includes(t)?bottom-(bottom-y(t))*scale:y(t)
+    state.shift=dx*(1-progress)
     ctx.clearRect(0,0,w,h)
     ctx.fillStyle='rgba('+fg+',.6)';ctx.textBaseline='middle';ctx.textAlign=side?'right':'left'
-    for(const t of ticks){
-      if(side){ctx.fillStyle='rgba('+fg+',.06)';ctx.fillRect(left,y(t),right-left,1);ctx.fillStyle='rgba('+fg+',.6)'}
-      ctx.fillText(label(t),side?left-8:right+4,y(t))
+    if(side){
+      ctx.strokeStyle='rgba('+fg+',.1)';ctx.lineWidth=1;ctx.setLineDash([4,2]);ctx.beginPath()
+      for(const t of lines0){const h=Math.floor(at(t))+.5;ctx.moveTo(left,h);ctx.lineTo(right,h)}
+      ctx.stroke();ctx.setLineDash([])
     }
-    ctx.save();ctx.beginPath();ctx.rect(left,0,Math.max(0,right-left),bottom);ctx.clip()
-    ctx.translate(dx*(1-progress),0)
+    for(const t of ticks)ctx.fillText(label(t),side?left-8:right+4,at(t))
+    ctx.save();ctx.beginPath();ctx.rect(left-1,top-.75,Math.max(0,right-left)+2.5,bottom-top+1.5);ctx.clip()
+    const move={a:1,d:scale,e:state.shift,f:bottom*(1-scale)}
     for(const l of lines){
-      ctx.fillStyle=l.fill;ctx.globalAlpha=.7;ctx.fill(l.area);ctx.globalAlpha=1
-      ctx.strokeStyle=l.color;ctx.lineWidth=side?1:1.5;ctx.stroke(l.stroke)
+      ctx.save();ctx.transform(1,0,0,scale,move.e,move.f);ctx.fillStyle=l.fill;ctx.globalAlpha=.7;ctx.fill(l.area);ctx.restore()
+      const p=new Path2D();p.addPath(l.stroke,move)
+      ctx.strokeStyle=l.color;ctx.lineWidth=side?1:1.5;ctx.stroke(p)
     }
     ctx.restore()
+    if(state.mouse)hintAt(el,state)
     if(progress<1)state.frame=requestAnimationFrame(paint)
   }
   paint(start)
@@ -279,25 +292,44 @@ const sizeView=new ResizeObserver(entries=>{
     clearTimeout(s.resize);s.resize=setTimeout(()=>drawChart(target),100)
   }
 })
+function hintAt(el,s){
+  const {right,top,bottom,end,ids,dx,series}=s.hit,[mx,my]=s.mouse,box=el.parentNode
+  const at=n=>right+(series[ids[0]][n][0]-end)*dx/1000+s.shift
+  const n=series[ids[0]].reduce((a,_,i)=>Math.abs(at(i)-mx)<Math.abs(at(a)-mx)?i:a,0)
+  const line=s.line??=Object.assign(document.createElement('i'),{className:'ov-cross'})
+  line.style.cssText=`left:${Math.floor(at(n))}px;top:${top}px;height:${bottom-top}px`
+  if(!line.isConnected)box.append(line)
+  const points=ids.map(i=>series[i][n])
+  if(points[0][2]){s.hint?.remove();return}
+  const hint=s.hint??=Object.assign(document.createElement('div'),{className:'ov-hint'}),fresh=!hint.isConnected
+  const head=box.closest('.ov-unit')?.querySelector('.ov-title')??box.parentNode.querySelector('header')
+  const names=ids.length>1?[...head.querySelectorAll('span')].map(e=>e.textContent):[head.firstChild.textContent]
+  hint.replaceChildren(...points.map((p,j)=>{
+    const row=document.createElement('div'),dot=document.createElement('i')
+    dot.dataset.series=ids[j]
+    row.append(dot,`${names[j]} (${new Date(p[0]).toTimeString().slice(0,8)}): ${chartUnits(p[1],ids[j])}`)
+    return row
+  }))
+  if(fresh){hint.style.transition='none';box.append(hint)}
+  const w=hint.offsetWidth,h=hint.offsetHeight,W=el.clientWidth,H=el.clientHeight
+  let x=mx+20,y=my+20
+  if(x+w>W)x=mx-w-20
+  if(y+h>H)y=my-h-20
+  const edge=box.closest('.ov-card,#ov-side').getBoundingClientRect().right-el.getBoundingClientRect().left-4
+  hint.style.left=Math.min(edge-w,Math.max(0,Math.min(W-w,x)))+'px';hint.style.top=Math.max(0,Math.min(H-h,y))+'px'
+  if(fresh){hint.offsetWidth;hint.style.transition=''}
+}
 function chartHint(e){
   const el=e.currentTarget,s=plots.get(el)
   if(!s?.hit)return
-  const {left,right,end,ids,series}=s.hit
-  const rect=el.getBoundingClientRect(),x=e.clientX-rect.left
-  if(e.type==='pointerleave'||e.type==='pointercancel'||(e.type==='pointerup'&&e.pointerType==='touch')||x<left||x>right){
-    s.hint?.remove();s.line?.remove();return
+  const r=el.getBoundingClientRect(),x=e.clientX-r.left
+  clearTimeout(s.leave)
+  if(e.type==='pointerleave'||e.type==='pointercancel'||(e.type==='pointerup'&&e.pointerType==='touch')||x<s.hit.left||x>s.hit.right){
+    s.mouse=null;s.line?.remove()
+    s.leave=setTimeout(()=>{s.hint?.classList.add('gone');s.leave=setTimeout(()=>{s.hint?.remove();s.hint=null},200)},100)
+    return
   }
-  const ms=end-(right-x)*58000/(right-left)
-  const points=ids.map(i=>series[i].reduce((a,b)=>Math.abs(a[0]-ms)<Math.abs(b[0]-ms)?a:b))
-  const line=s.line??=document.createElement('i')
-  line.className='ov-cross';line.style.left=x+'px';el.parentNode.append(line)
-  const hint=s.hint??=document.createElement('div')
-  if(points[0][2]){hint.remove();return}
-  hint.className='ov-hint'
-  hint.textContent=new Date(points[0][0]).toTimeString().slice(0,8)+'\n'+points.map((p,j)=>chartUnits(p[1],ids[j])).join('\n')
-  document.body.append(hint)
-  hint.style.left=Math.max(4,Math.min(innerWidth-hint.offsetWidth-6,e.clientX+12))+'px'
-  hint.style.top=Math.max(4,Math.min(innerHeight-hint.offsetHeight-6,e.clientY+12))+'px'
+  s.hint?.classList.remove('gone');s.mouse=[x,e.clientY-r.top];hintAt(el,s)
 }
 window.nkCurves=(json,live)=>{
   if(json)chartSeries=JSON.parse(json)
@@ -719,8 +751,11 @@ function makeGlobe(root){
     flags.querySelector('[data-flag="'+key+'"]')?.remove()
     if(!text)return
     const item=document.createElement('div');item.dataset.flag=key;item.setAttribute('role','status')
-    item.textContent=text
-    if(action)item.insertAdjacentHTML('beforeend',button(action,label))
+    const bad=action&&label===retryText
+    if(!action||bad)item.insertAdjacentHTML('afterbegin',bad?'<svg class=bad viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.5 stroke-linecap=round stroke-linejoin=round><path d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>':'<i class=ui-spin></i>')
+    item.append(text)
+    if(action)item.insertAdjacentHTML('beforeend',button(action,bad?retry.innerHTML:label))
+    if(bad){const b=item.lastElementChild;b.title=label;b.setAttribute('aria-label',label);b.className='again'}
     flags.append(item)
   }
   function waiting(key,text){
@@ -729,7 +764,7 @@ function makeGlobe(root){
   }
   const show=html=>{center.innerHTML=html;center.hidden=!html}
   function consent(bad){
-    show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage (260.4 MB during updates).','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间，更新时两份约占 260.4 MB。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('Learn about DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
+    show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage (260.4 MB during updates).','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间，更新时两份约占 260.4 MB。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('About DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
   }
   function updateView(){
     renderer?.update({...state,rotate:!card.querySelector('#ov-earth-spin').hasAttribute('data-off'),labels:!card.querySelector('#ov-earth-labels').hasAttribute('data-off')})
@@ -750,17 +785,17 @@ function makeGlobe(root){
       try{points=JSON.parse(await using.locate(JSON.stringify([lang,origin,items])))}catch{failed=true}
       reading=null
       if(disposed||db!==using){using.free();return locate()}
-      if(failed){flag('db',t('Cannot read city database','无法加载城市数据库。'),'download');return}
+      if(failed){flag('db',t('The city database could not be loaded.','无法加载城市数据库。'),'download');return}
     }
     if(again)queueMicrotask(locate)
     state.points=points;updateView()
     if(animationError)return
     let text=''
-    if(busy)text=t('Fetching...','获取中...')
+    if(busy)text=''
     else if(!origin&&empty)text=t('Automatic IP checks are off. Use the button at top left to check your IP.','自动检查 IP 已关闭，点左上角的按钮查询本机 IP')
-    else if(!points.length)text=t('Could not detect your public IP. Retry to locate connections.','无法探测本机公网 IP，请重试后再定位连接。')
+    else if(!points.length)text=t('The local public IP could not be detected. Retry to locate connections.','无法探测本机公网 IP，请重试后再定位连接。')
     else if(!items.length)text=t('No active connections','暂无活跃连接')
-    else if(points.length===1)text=t('Unable to locate active connection endpoints','无法定位当前活跃连接的端点')
+    else if(points.length===1)text=t('No active connection endpoints could be located','无法定位当前活跃连接的端点')
     retry.hidden=busy||!!origin&&(!items.length||points.length>1)
     show(text)
     root.dataset.endpoints=String(points.length)
@@ -773,20 +808,37 @@ function makeGlobe(root){
       const file=await nkGeoSource(cityKey,false)
       if(disposed||animationError)return
       if(!file){consent(false);return}
-      show(t('Loading cached city database…','正在加载缓存的城市数据库…'))
+      show('<i class=ui-spin></i>'+t('Loading the cached city database…','正在加载缓存的城市数据库…'))
       const reader=await cityReader(file)
       if(disposed){reader.free();return}
       replace(reader)
       if(Date.now()-file.updated>=2592000000)flag('db',t('City database update (61.7 MB)','城市库有更新（61.7 MB）'),'download',t('Update','更新'))
     }catch{if(!disposed)consent(true)}
   }
+  function retryLabel(failed){
+    const label=failed?retryText:t('Check local IP','查询本机 IP')
+    retry.title=label
+    retry.setAttribute('aria-label',label)
+    if(failed)retry.dataset.failed='1'
+    else delete retry.dataset.failed
+  }
   async function loadCity(){
     if(staging||disposed)return
     const controller=staging=new AbortController()
+    retryLabel(false);if(lastRows?.[1])retry.hidden=true
     let staged,reader,kind='network'
     function progress(n){
       const size=(n?(n/1e6).toFixed(1)+' MB':'0 B')+' / 61.7 MB'
-      if(db)flag('db',t('Updating city database ','正在更新城市库 ')+size)
+      if(db){
+        let amount=flags.querySelector('[data-flag=db] [data-size]')
+        if(!amount){
+          flag('db',t('Updating city database ','正在更新城市库 '))
+          amount=document.createElement('span')
+          amount.dataset.size=''
+          flags.querySelector('[data-flag=db]').append(amount)
+        }
+        amount.textContent=size
+      }
       else{
         if(!center.querySelector('progress'))show('<strong>'+t('Downloading city database','正在下载城市数据库')+'</strong> <small></small><progress max=61700000></progress>'+button('cancel',t('Cancel','取消')))
         center.querySelector('small').textContent=size;center.querySelector('progress').value=n
@@ -815,16 +867,16 @@ function makeGlobe(root){
       if(disposed)return
       if(controller.signal.reason==='cancel'){consent(false);return}
       const errors={
-        space:t('Not enough browser storage.','浏览器可用存储空间不足，无法保存城市数据库。'),
-        network:t('City database download failed.','城市数据库下载失败。'),
-        invalid:t('Invalid city database.','下载的城市数据库无效。'),
-        decompress:t('Cannot decompress the city database.','城市数据库解压失败。'),
-        storage:t('Cannot save city database.','无法将城市数据库保存到浏览器存储。'),
+        space:t('There is not enough browser storage for the city database.','浏览器可用存储空间不足，无法保存城市数据库。'),
+        network:t('The city database could not be downloaded.','城市数据库下载失败。'),
+        invalid:t('The downloaded city database is invalid.','下载的城市数据库无效。'),
+        decompress:t('The city database could not be decompressed.','城市数据库解压失败。'),
+        storage:t('The city database could not be saved in browser storage.','无法将城市数据库保存到浏览器存储。'),
         unsupported:t('This browser cannot decompress the city database.','当前浏览器无法解压城市数据库。'),
-        unknown:t('Cannot load city database.','无法加载城市数据库。')
+        unknown:t('The city database could not be loaded.','无法加载城市数据库。')
       }
       if(db)flag('db',t("Couldn't update city database","城市库更新失败"),'download')
-      else show('<span class=error>'+(errors[err?.message]||errors[err?.name==='QuotaExceededError'?'storage':kind])+'</span> '+button('download',retryText))
+      else retry.hidden=false,retryLabel(true),show('<span class=error>'+(errors[err?.message]||errors[err?.name==='QuotaExceededError'?'storage':kind])+'</span> '+button('download',retryText))
     }finally{staging=null}
   }
   async function sky(){
@@ -855,7 +907,7 @@ function makeGlobe(root){
   async function start(){
     if(disposed)return
     animationError=''
-    if(!db)show(t('Checking local city database…','正在检查本地城市数据库…'))
+    if(!db)show('<i class=ui-spin></i>'+t('Checking the local city database…','正在检查本地城市数据库…'))
     let url
     try{
       const [js,wasm]=await Promise.all(['globe.js','earth.wasm'].map(nkAsset))
@@ -882,13 +934,26 @@ function makeGlobe(root){
     }finally{if(url)URL.revokeObjectURL(url)}
   }
   // Limit page pinch suppression to the map, including consent and overlays.
-  const preventPinch=e=>{if(!e.touches||e.touches.length>1)e.preventDefault()}
-  for(const type of ['touchstart','touchmove','gesturestart','gesturechange']){
-    root.addEventListener(type,preventPinch,{capture:true,passive:false})
+  // Canvas gestures are handled by the renderer. Overlays keep single-finger page scrolling.
+  let distance=0
+  function pinch(e){
+    if(e.touches.length!==2){distance=0;return}
+    e.preventDefault()
+    const [a,b]=e.touches
+    if(a.target===root.querySelector('.earth-overlay')&&b.target===a.target)return
+    const next=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)
+    if(distance&&next&&e.type==='touchmove')renderer?.zoom(Math.log(distance/next)*2600)
+    distance=next
+  }
+  for(const type of ['touchstart','touchmove','touchend','touchcancel']){
+    root.addEventListener(type,pinch,{capture:true,passive:false})
+  }
+  for(const type of ['gesturestart','gesturechange']){
+    root.addEventListener(type,e=>e.preventDefault(),{capture:true,passive:false})
   }
   root.addEventListener('click',e=>{
     const op=e.target.closest('[data-city]')?.dataset.city
-    if(op==='download')loadCity()
+    if(op==='download'||e.target.closest('#ov-earth-retry')&&retry.dataset.failed)loadCity()
     if(op==='cancel')staging?.abort('cancel')
     if(op==='program')start()
     if(op==='mask')mask()
@@ -898,7 +963,7 @@ function makeGlobe(root){
   return {root,update(payload,flat,space){
     const styleChanged=state.flat!==flat||state.space!==space
     state.flat=flat;state.space=space
-    if(payload){lastRows=JSON.parse(payload);retry.hidden=lastRows[3]||!!lastRows[1];locate()}
+    if(payload){lastRows=JSON.parse(payload);retry.hidden=(lastRows[3]||!!lastRows[1])&&!retry.dataset.failed;locate()}
     updateView();if(styleChanged)sky()
   },close(){
     disposed=true;skyId++;reading?.stop();clearTimeout(boot);for(const timer of timers.values())clearTimeout(timer)
@@ -998,9 +1063,14 @@ window.nkTopology=(json,labels)=>{
     const frame=el.parentElement,tip=frame.lastElementChild,card=frame.parentElement
     const ctx=el.getContext('2d'),colors=['#6a6fc5','#a8d4a0','#fddb8a','#f2a0a0'],light=['#747ad8','#b8e9b0','#fff097','#ffb0b0']
     const words=labels.split('|')
-    let selected,graph,pending,current,raf
+    let selected,graph,pending,current,raf,since=0,fade
+    const seen=new WeakMap()
     function draw(){
+      cancelAnimationFrame(fade)
       if(!graph||document.hidden)return
+      const part=matchMedia('(prefers-reduced-motion:reduce)').matches?1:Math.min(1,(performance.now()-since)/300)
+      const eased=(o,to)=>{const s=seen.get(o)??{from:to,to};if(s.to!==to){s.from=s.now??s.to;s.to=to}s.now=s.from+(to-s.from)*part;seen.set(o,s);return s.now}
+      if(part<1)fade=requestAnimationFrame(draw)
       const {nodes,edges,cols,dx}=graph
       const w=el.clientWidth,h=el.clientHeight
       const font=innerWidth<=768?10:12,limit=card.hasAttribute('data-full')?45:font===10?20:30
@@ -1015,11 +1085,11 @@ window.nkTopology=(json,labels)=>{
       for(const e of edges){
         const g=ctx.createLinearGradient(e.a.x+15,0,e.b.x,0)
         g.addColorStop(0,color(e.a));g.addColorStop(1,color(e.b))
-        ctx.fillStyle=g;ctx.globalAlpha=selected===e ? .5 : selected&&!keep.has(e) ? .02 : .2
+        ctx.fillStyle=g;ctx.globalAlpha=eased(e,selected===e ? .5 : selected&&!keep.has(e) ? .02 : .2)
         ctx.fill(e.path)
       }
       for(const n of nodes){
-        ctx.globalAlpha=selected&&!keep.has(n)?.1:1
+        ctx.globalAlpha=eased(n,selected&&!keep.has(n)?.1:1)
         ctx.fillStyle=color(n);ctx.beginPath();ctx.rect(n.x,n.y,15,n.h);ctx.fill()
       }
       ctx.font=font+'px '+getComputedStyle(el).fontFamily;ctx.textBaseline='middle'
@@ -1031,12 +1101,13 @@ window.nkTopology=(json,labels)=>{
           if(ys.some(v=>Math.abs(y-v)<font))continue
           ys.push(y)
           const max=col===cols.at(-1)?w*.2-7:dx-24
-          const chars=Array.from(n.name)
+          const chars=Array.from(n.name),part=()=>(n.layer<2?chars.slice(-k):chars.slice(0,k)).join('')
           let text=n.name,k=Math.min(chars.length,limit)
-          while(k&&(chars.length>limit&&text===n.name||ctx.measureText(text).width>max)){
-            text=n.layer<2?'...'+chars.slice(-k).join(''):chars.slice(0,k).join('')+'...';k--
+          while(k&&part().length>limit)k--
+          while(k&&(k<chars.length&&text===n.name||ctx.measureText(text).width>max)){
+            text=n.layer<2?'...'+part():part()+'...';k--
           }
-          ctx.globalAlpha=selected&&!keep.has(n)?.1:1
+          ctx.globalAlpha=seen.get(n).now
           if(ctx.measureText(text).width<=max)ctx.fillText(text,n.x+20,y)
         }
       }
@@ -1048,7 +1119,9 @@ window.nkTopology=(json,labels)=>{
       const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
       el.width=w*d;el.height=h*d;ctx.setTransform(d,0,0,d,0,0)
       frame.toggleAttribute('data-empty',!current?.length)
+      const first=!graph
       graph=current?.length?flowLayout(current,w,h):null;draw()
+      if(first&&graph)for(const a of el.getAnimations()){a.cancel();a.play()}
     }
     function pointer(e){
       const x=e.offsetX,y=e.offsetY,old=selected
@@ -1056,7 +1129,7 @@ window.nkTopology=(json,labels)=>{
       if(graph&&['pointermove','pointerdown'].includes(e.type)){
         selected=graph.nodes.find(n=>x>=n.x&&x<n.x+15&&y>=n.y&&y<=n.y+n.h)||graph.edges.findLast(v=>ctx.isPointInPath(v.path,x*devicePixelRatio,y*devicePixelRatio))
       }
-      if(old!==selected){if(!selected&&pending)refresh();else draw()}
+      if(old!==selected){since=performance.now();if(!selected&&pending)refresh();else draw()}
       tip.hidden=!selected
       if(!selected)return
       const n=selected
@@ -1067,7 +1140,10 @@ window.nkTopology=(json,labels)=>{
     for(const type of ['pointermove','pointerdown','pointercancel','pointerleave','pointerup'])el.addEventListener(type,pointer)
     const observer=new ResizeObserver(()=>{selected=null;tip.hidden=true;refresh()})
     observer.observe(el)
-    flowView={el,close(){observer.disconnect();cancelAnimationFrame(raf)},set(rows){pending=rows;if(!selected){cancelAnimationFrame(raf);raf=requestAnimationFrame(refresh)}}}
+    const theme=new MutationObserver(()=>draw())
+    theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','style']})
+    document.fonts.addEventListener('loadingdone',draw)
+    flowView={el,close(){observer.disconnect();theme.disconnect();document.fonts.removeEventListener('loadingdone',draw);cancelAnimationFrame(raf)},set(rows){pending=rows;if(!selected){cancelAnimationFrame(raf);raf=requestAnimationFrame(refresh)}}}
   }
   flowView.set(JSON.parse(json))
 }

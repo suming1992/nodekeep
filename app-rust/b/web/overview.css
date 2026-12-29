@@ -197,3 +197,255 @@
 @container(max-width:270px){.earth-tools{gap:2px}}
 .earth-names{position:absolute;inset:0;pointer-events:none}
 .earth-names span{position:absolute;top:0;left:0;white-space:nowrap;line-height:10px;font-size:10px;font-weight:600;padding:4px 6px;border-radius:6px;backdrop-filter:blur(8px);box-shadow:0 1px 2px #0001;background:color-mix(in srgb,var(--panel) 80%,transparent)}
+
+/* ===== 概览和设置页 · 返修样式合并（113，对 322bf1b9）· 47～86 =====
+   整块贴在 app-rust/b/web/overview.css 最后面，只贴这一处。它最后加载，贴 controls.css 会被盖住。
+   47～50 设置页几处小补；51～63 流量、网络、页顶、卡片设置、内嵌、侧栏；71～86 拓扑、连接统计、地球。 */
+
+/* 47 “概览”分组：内嵌的卡和“分离概览页”之间不画线，这一行高 48，同原版 */
+#settings article #ov-embed+.st-row{border-top:0;min-height:48px}
+/* 48 检测中藏起来的“重试”不把弹窗撑高 4 像素 */
+.be-card #be-state:not(:empty,:has(*))~[data-action=be-retry]{margin-block:-2px}
+/* 49 桌面切换提示里的灰字，深色同原版；浅色不变 */
+@media(min-width:769px){
+ #ui-messages :is(.switch-title,.switch-address),#ui-messages [data-key=switch] .switch-state small{color:light-dark(var(--theme-meta),color-mix(in srgb,var(--text) 50%,transparent))}
+ #ui-messages .switch-state .switch-version{color:light-dark(var(--theme-meta),color-mix(in srgb,var(--text) 60%,transparent))}
+}
+/* 50 有背景图时，连接按来源分组的卡片，“源IP”那行小字跟第 41 段同一种灰 */
+[data-wall] #connections[data-layout=card] .cn-group small{color:var(--wall-sub)}
+
+/* 51 灰字和延迟颜色跟着主题走（定稿 §3.3～§3.5）。只给流量卡、网络卡、侧栏 */
+:root{--ov-g:62%}[data-theme='dark'],[data-theme='dark-daisyui5']{--ov-g:49%}[data-theme='light-neutral'],[data-theme='light-monet']{--ov-g:66%}[data-theme='dark-neutral']{--ov-g:54%}[data-theme='halloween']{--ov-g:58%}[data-theme='forest']{--ov-g:60%}[data-theme='dracula']{--ov-g:51%}[data-theme='night']{--ov-g:59%}[data-theme='dim']{--ov-g:69%}[data-theme='nord']{--ov-g:71%}[data-theme='sunset']{--ov-g:68%}[data-theme='abyss']{--ov-g:55%}[data-theme='cupcake']{--ov-g:63%}[data-theme='dark-monet']{--ov-g:75%}
+:root,[data-theme='cupcake']{--ov-t:61%}[data-theme='dark']{--ov-t:48%}[data-theme='light-neutral']{--ov-t:65%}[data-theme='dark-neutral']{--ov-t:54%}[data-theme='halloween']{--ov-t:58%}[data-theme='forest'],[data-theme='night']{--ov-t:59%}[data-theme='dracula']{--ov-t:51%}[data-theme='dim']{--ov-t:69%}[data-theme='nord']{--ov-t:70%}[data-theme='sunset']{--ov-t:68%}[data-theme='abyss']{--ov-t:55%}[data-theme='dark-daisyui5']{--ov-t:49%}[data-theme='light-monet']{--ov-t:64%}[data-theme='dark-monet']{--ov-t:75%}
+.charts-card,.network-card,#ov-stats,#ov-foot{
+ --ov-dim:color-mix(in oklab,var(--text) max(60%,var(--ov-g)),transparent);--ov-meta:color-mix(in oklab,var(--text) max(50%,var(--ov-g)),transparent)}
+.ov-avg{color:color-mix(in oklab,var(--text) max(40%,var(--ov-g)),transparent)}
+#ov-sites{--fast:var(--theme-tone0,light-dark(#2a7d57,#55a57d));--mid:var(--theme-tone1,light-dark(#ac5900,#ffc504));--slow:var(--theme-tone2,light-dark(#ca384a,#f4606c))}
+
+/* 52 页顶：竖线 1×14 在 149，标志 163，版本 183，API 336；字的粗细和颜色；按钮图标用正文色 */
+#overview .ctrls-bar span{line-height:20px}
+#ov-name{flex:0 .69 auto;min-width:0;border:0;padding-right:14px;background:linear-gradient(currentColor,currentColor) right center/1px 14px no-repeat}
+#overview .ctrls-bar>svg{margin-left:5px}
+#ov-version{flex:0 1 auto;min-width:0;margin-left:-4px;color:color-mix(in srgb,var(--text) 60%,transparent)}
+#ov-api,#ov-sapi{flex:none;font-weight:400;padding:0 8px;color:color-mix(in srgb,var(--text) 70%,transparent)}
+#ov-api{margin-left:-4px}
+#overview .ctrls-bar button,.ov-head button,#ov-dialog header button{color:inherit}
+
+/* 53 流量卡：后端不给流量时，“不可用”高 28、不加细，说明字 45% */
+.ov-unit[data-missing] .ov-big{height:28px;line-height:28px;font-weight:400;color:var(--ov-meta)}
+.ov-unit[data-missing] .ov-big span+span{display:none}
+.ov-unit[data-missing] .ov-plot span{color:color-mix(in srgb,var(--text) 45%,transparent)}
+
+/* 54 网络卡：第一组往上 1.76，没查过时也留 4；下拉不加底色；min 和数字间隔 4（悬停底色在 71 段） */
+.ov-address{display:flow-root;margin-top:13.77px}
+.ov-address+.ov-address{padding-top:13.77px}
+.ov-address>div,.ov-address>div:not(:empty){margin-top:4px}
+:is(#overview,#ov-embed) .ov-address .ui-select:not(:focus,[aria-expanded=true]){background:transparent;border-color:color-mix(in srgb,var(--text) 8%,transparent)}
+.ov-avg b{margin-left:.8px}
+
+/* 55 卡片设置：每行只画一条线，行高 48，叉离右边 8，下面留 24，手机加安全区 */
+#ov-dialog header{padding:8px 8px 8px 16px;border-bottom-color:color-mix(in srgb,var(--text) 10%,transparent)}
+#ov-dialog .dialog-body{padding:16px 16px 24px}
+#ov-dialog .dialog-body>div{border-top:0;min-height:0}
+#ov-dialog .dialog-body>div:not(:last-of-type){border-bottom-color:color-mix(in srgb,var(--text) 8%,transparent)}
+#ov-dialog [data-sort-handle]{flex:none;display:block;width:20px;height:20px}
+#ov-dialog [data-sort-handle] svg{display:block;width:20px;height:20px}
+#ov-dialog label{line-height:20px}
+#ov-dialog input.ui-switch{margin-left:auto}
+@media(max-width:768px){#ov-dialog .dialog-body{padding-bottom:calc(24px + env(safe-area-inset-bottom))}}
+
+/* 56 曲线的竖线和提示框（和 要改代码.md 第 1 条一起上） */
+.ov-cross{z-index:2;bottom:auto;background:repeating-linear-gradient(to top,#b7b9be 0 4px,transparent 4px 6px)}
+.ov-hint{position:absolute;z-index:3;box-sizing:border-box;white-space:nowrap;padding:0 5px;border:1px solid light-dark(#ffffffb3,#1d1d1fb3);border-radius:4px;background:light-dark(#ffffffb3,#1d1d1fb3);color:light-dark(#1d1d1f,#f5f5f7);font-size:11px;font-weight:400;line-height:17px;box-shadow:1px 2px 10px #0003;transition:left .4s cubic-bezier(.23,1,.32,1),top .4s cubic-bezier(.23,1,.32,1),opacity .2s}
+.ov-hint.gone{opacity:0}
+.ov-hint div{display:flex;align-items:center;margin:8px 0}
+.ov-hint i{width:16px;height:16px;margin-right:4px;border-radius:50%;flex:none;background:light-dark(#1d1d1f99,#f5f5f799)}
+.ov-hint i[data-series="0"]{background:light-dark(#51688bbf,#94a3b8c7)}
+#ov-side .ov-hint{padding:0 3px;border-radius:8px}
+#ov-side .ov-hint i{width:16px;height:16px}
+#ov-side .ov-cross{width:1px}
+@media(prefers-reduced-motion:reduce){.ov-hint{transition:none}}
+
+/* 57 设置里嵌着的两张：IP 不换行，行高和间距同原版，下面留 12（那条线由 47 去掉） */
+#settings #ov-embed{margin-bottom:12px}
+#settings #ov-embed small{display:inline;margin:0;font-size:12px;line-height:16px}
+#settings #ov-embed .ov-avg{line-height:15.714px}
+#settings #ov-embed .ov-address{margin-top:12px}
+#settings #ov-embed .ov-address+.ov-address{padding-top:12px}
+
+@media(min-width:769px){
+/* 58 侧栏收起的统计：数字 88%，线和描边 8%，“—”45% */
+#rail:not([data-expanded]) #ov-stats{color:color-mix(in srgb,var(--text) 88%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent),var(--ov-shadow)}
+#rail:not([data-expanded]) #ov-stats>div:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
+#ov-stats>div+div{border-top-color:color-mix(in srgb,var(--text) 8%,transparent)}
+#ov-stats svg{color:var(--text)}
+#ov-stats small:last-child{letter-spacing:0;color:color-mix(in srgb,var(--text) var(--ov-t),transparent)}
+#ov-stats :is(#ov-g1,#ov-g2):has(small:nth-of-type(1):empty) span{color:color-mix(in srgb,var(--text) 45%,transparent)}
+
+/* 58 补：提示框接进侧栏后（Rust O12、P1、V1），不要被统计格的样式改掉 */
+#ov-stats [data-tip]>*{pointer-events:none}
+#rail #ov-stats #ui-tip:not(#a){white-space:normal;display:block;overflow:visible;margin:0;padding:5px 9px;border:0;font-size:14px;line-height:1.4;font-weight:400;color:var(--color-neutral-content,#f5f5f7)}
+
+/* 59 侧栏展开的统计和后端按钮：数值 85%，“不可用”45%，卡片阴影，名字和箭头的位置 */
+#rail[data-expanded] #rail-actions{box-shadow:0 1px 2px #0000000d}
+#rail[data-expanded] #ov-stats{background:light-dark(color-mix(in srgb,var(--background) 45%,var(--panel)),color-mix(in srgb,var(--background) 80%,var(--panel)))}
+#rail[data-expanded] #ov-stats,#ov-foot{color:color-mix(in srgb,var(--text) 60%,transparent)}
+#ov-stats>div>div{color:color-mix(in srgb,var(--text) 85%,transparent)}
+#ov-stats>div>div:is([title],[data-tip]){color:color-mix(in srgb,var(--text) 45%,transparent)}
+/* 标志、版本这一行跟着内容滚，不再浮在统计上面 */
+#rail[data-expanded] #ov-foot{position:static;order:1;align-self:stretch;margin:-34px 0 6px 40px}
+#rail[data-expanded] #backend-toggle{gap:6px;line-height:20px}
+#rail[data-expanded] #backend-toggle i:last-child{width:16px;height:16px;opacity:.5}
+#rail[data-expanded] #backend-toggle i:last-child svg{display:block;opacity:1}
+
+/* 60 侧栏展开的小图表：图例的颜色、粗细、位置，暂停按钮 14，“不可用” */
+#ov-side>div{color:color-mix(in srgb,var(--text) 70%,transparent)}
+#ov-side>div+div{border-top-color:color-mix(in srgb,var(--text) 8%,transparent)}
+#ov-side header{padding-right:36px}
+#ov-side header span{font-weight:400}
+#ov-side header span:before,#ov-side header span:first-child:before{vertical-align:1px;background:light-dark(#1d1d1f99,#f5f5f799)}
+#ov-side header span:first-child:before{background:light-dark(#51688bbf,#94a3b8c7)}
+#ov-side button{padding:1px;opacity:1;color:color-mix(in srgb,var(--text) 45%,transparent);transition:opacity .15s,color .15s}
+#ov-side button:hover{color:var(--text)}
+#ov-side button svg{display:block;width:14px;height:14px}
+@media(hover:hover){#ov-side>div:not(:hover,[data-paused]):has(button:focus:not(:focus-visible)) button{opacity:0}}
+#ov-side center{height:94px;font-size:12px;line-height:94px;color:color-mix(in srgb,var(--text) 45%,transparent)}
+
+/* 61 侧栏里弹出的后端下拉：贴着后端按钮往上开，圆点不变淡。“后端”设置页上它跟着按钮定位，不动 */
+#app:not(:has(.st-backend))>#rail:not([data-expanded])~#backend-menu{left:20px;bottom:92px;max-height:calc(100dvh - 100px)!important}
+#app:not(:has(.st-backend))>#rail[data-expanded]~#backend-menu{bottom:92px;max-height:calc(100dvh - 100px)!important}
+#backend-menu{line-height:20px}
+#backend-menu .be-dot{opacity:1}
+}
+
+/* 62 有背景图：页顶条不减半，小块不再叠厚，卡片后面的图模糊 */
+/* 小块、拓扑图框、数字块、地球画面共用：用不随背景图变的底色混 30%（原 62、72、74、79） */
+.ov-unit,#ov-frame,#ov-boxes>div,#ov-earth:not([data-sky]){background:color-mix(in srgb,var(--color-base-200) 30%,transparent)}
+[data-wall] #overview .ctrls-bar{background:var(--panel)}
+[data-wall] #overview .ov-card:not([data-full]){backdrop-filter:blur(var(--wall-blur))} /* 五张卡片（原 62、71） */
+[data-wall] :is(#overview,#ov-embed) .ov-address .ui-select:not(#a){background:var(--panel)}
+
+/* 63 窗口矮：先压小图表，压没了再滚下面的统计；导航和统计之间收起时多留 8、展开时多留 4，同原版 */
+@media(min-width:769px){
+#rail[data-expanded] #ov-side{flex-shrink:9999}
+#rail[data-expanded] #primary-nav{padding-bottom:4px}
+#rail:not([data-expanded]):has(#ov-stats:not(:empty)) #primary-nav{padding-bottom:8px}
+}
+
+/* 71 三张卡共用：灰字、按钮图标、下拉的字、开关；有背景图时的模糊在 62 段 */
+#ov-flow,.history-card,.earth-card{--ov-dim:color-mix(in srgb,var(--text) 60%,transparent)}
+#overview :where(#ov-flow,.history-card,.earth-card) button{color:var(--text)}
+#overview :is(.ov-summary,.earth-card) .ui-select{color:var(--text)}
+:is(.ov-head,#overview .ov-toolbar,#overview .earth-tools,#overview .ov-summary header div)>button:not(.ui-select):hover{background:light-dark(color-mix(in srgb,var(--text) 13%,transparent),#000)} /* 五张卡片的图标按钮（原 54、71） */
+@media(hover:none){:is(.ov-head,#overview .ov-toolbar,#overview .earth-tools,#overview .ov-summary header div)>button:not(.ui-select):hover{background:none}}
+#overview .ov-toolbar input.ui-switch{color:var(--text)}
+
+/* 72 拓扑：提示框同原版（图框的底在 62 段） */
+#ov-frame>div{color:light-dark(#1d1d1f,#f5f5f7);background:light-dark(#ffffffb3,#1d1d1fb3);border-color:light-dark(#1d1d1f4d,#f5f5f74d);box-shadow:1px 2px 10px #0003}
+#ov-frame>span{line-height:24px}
+
+/* 73 拓扑、地球全屏：没有影子；有背景图时直接露出背景图，图框一层半透明的底，后面的页面和侧栏藏起来 */
+#overview :is(#ov-flow,.earth-card)[data-full]{box-shadow:none}
+[data-wall] #overview :is(#ov-flow,.earth-card)[data-full]{background:none}
+[data-wall] #ov-flow[data-full] #ov-frame{background:var(--panel);backdrop-filter:blur(var(--wall-blur))}
+[data-wall] #app:has(.ov-card[data-full]) :is(#rail,#primary-nav,.ctrls-bar,.ov-card:not([data-full])){visibility:hidden}
+
+/* 74 连接统计：标题行、问号、手机上的间距 */
+#overview .ov-summary header #ov-help{width:14px;padding:0;color:inherit}
+#overview .ov-summary header #ov-help:hover{background:none}
+@media(max-width:639px){#overview .ov-summary header{gap:8px}#overview .ov-summary header>div:first-child{height:24px}}
+
+/* 75 连接统计的表：表头灰字、没有横线；隔行底色跟主题和背景图走 */
+#ov-scroll :is(th,td){border:0}
+#overview #ov-scroll th button{color:var(--ov-dim)}
+.ov-row[data-alt="0"]{background:color-mix(in srgb,var(--text) 3%,transparent)}
+#overview #ov-scroll .ov-row:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}
+
+/* 76 域名规则在下载时：共用转圈，不是箭头在转 */
+#overview #ov-reload:disabled{animation:none;display:grid;place-items:center;padding:0;opacity:1}
+#overview #ov-reload:disabled svg{display:none}
+#ov-reload:disabled::before,#earth-flags .ui-spin,#earth-center .ui-spin{content:"";box-sizing:border-box;flex:none;width:16px;height:16px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:ov-spin .8s linear infinite}
+
+/* 77 右键复制后的提示：叉不要方块 */
+#ov-copy:not(:empty){display:flex;align-items:center;gap:8px}
+#overview .history-card #ov-copy button{display:grid;place-items:center;width:24px;height:24px;min-height:0;padding:0;border:0;border-radius:50%;background:none;color:inherit}
+
+/* 78 地球标题行：分段切换的选中块会滑，有背景图时选中块不透 */
+.earth-tools>div{position:relative;background:color-mix(in srgb,var(--text) 6%,transparent)}
+.earth-tools>div::before{content:"";position:absolute;left:3px;top:3px;width:39px;height:26px;border-radius:8px;background:var(--theme-solid,var(--color-primary));transition:translate .24s cubic-bezier(.32,.72,0,1)}
+.earth-card:has([data-map="2d"]) .earth-tools>div::before{translate:40px 0}
+#overview .earth-card .earth-tools>div button{position:relative;background:none;color:color-mix(in srgb,var(--text) 55%,transparent)}
+#overview .earth-card:has([data-map="3d"]) .earth-tools #ov-earth-3d,#overview .earth-card:has([data-map="2d"]) .earth-tools #ov-earth-2d{font-weight:500;color:var(--color-primary-content,var(--panel))}
+@media(prefers-reduced-motion:reduce){.earth-tools>div::before{transition:none}}
+#ov-earth-labels[data-off]{opacity:1}
+#ov-earth-labels[data-off] svg{opacity:.4}
+
+/* 79 地球：拖动的光标（底在 62 段） */
+.earth-overlay{cursor:grab}.earth-overlay:active{cursor:grabbing}
+
+/* 79 补：浮在球上的小框，底不随背景图变薄（本机 IP、提示条、图例 75%，城市名 80%） */
+.earth-top>div,#earth-flags>div,.earth-legend{background:color-mix(in srgb,var(--color-base-100) 75%,transparent)}
+.earth-names span{background:color-mix(in srgb,var(--color-base-100) 80%,transparent)}
+
+/* 80 地球左上角：网站下拉按字的宽，写得全；重试按钮同原版 */
+#overview #ov-ip2-trigger{width:max-content;padding:0 28px 0 12px;border-radius:8px;background:color-mix(in srgb,var(--panel) 75%,transparent)}
+#overview #ov-ip2-trigger::after{right:13px}
+#overview #ov-style-trigger::after{right:13px}
+#overview #ov-earth-retry{border-radius:10px;background:var(--background);box-shadow:none;backdrop-filter:none}
+
+/* 81 来源说明、图例；很窄时各占一半，不互相盖住 */
+.earth-links{bottom:7px;line-height:17px;color:color-mix(in srgb,var(--text) 55%,transparent)}
+[data-sky] .earth-links{color:#ffffffa6}
+.earth-legend{color:color-mix(in srgb,var(--text) 70%,transparent)}
+.earth-legend span:before{box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 20%,transparent)}
+@container(max-width:300px){.earth-links{max-width:112px;line-height:15px;bottom:8px}.earth-legend{max-width:128px;flex-wrap:wrap;justify-content:flex-end;gap:4px 10px}}
+
+/* 82 地球中间的框：一句话的、下载前、下载中、失败，四种排法同原版 */
+#earth-center{padding:12px 16px;background:color-mix(in srgb,var(--color-base-100) 85%,transparent);box-shadow:0 20px 25px -5px #0000001a,0 8px 10px -6px #0000001a}
+#earth-center strong{font-weight:600}
+#overview .earth-card #earth-center button{color:var(--color-primary-content,var(--panel));height:32px;min-height:0;padding:0 12px;font-weight:600;line-height:20px;cursor:pointer}
+#earth-center:has(p,progress,.error){padding:16px;background:color-mix(in srgb,var(--color-base-100) 90%,transparent)}
+#earth-center:has(p){text-align:left}
+#earth-center p{margin:6px 0 12px;color:color-mix(in srgb,var(--text) 70%,transparent)}
+#earth-center p+.warn{margin-top:-6px;font-size:12px;line-height:16px}
+#earth-center:has(p) a{margin-left:4px;font-size:12px;text-decoration:underline}
+#earth-center:has(progress){display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 12px;width:min(320px,100% - 32px);box-sizing:border-box;text-align:left}
+#earth-center small{font-size:12px;line-height:16px;color:color-mix(in srgb,var(--text) 60%,transparent)}
+#earth-center progress{grid-column:1/-1;margin:12px 0 5px;appearance:none;border:0;border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--color-primary) 20%,transparent)}
+#earth-center progress::-webkit-progress-bar{background:none}
+#earth-center progress::-webkit-progress-value{border-radius:10px;background:var(--color-primary)}
+#earth-center progress::-moz-progress-bar{border-radius:10px;background:var(--color-primary)}
+#overview .earth-card #earth-center:has(progress) button{justify-self:start;margin-top:8px;background:none;color:var(--text)}
+#earth-center .error{display:block;color:var(--color-error,light-dark(#ff3b30,#ff453a))}
+#overview .earth-card #earth-center .error~button{margin-top:12px;background:var(--background);color:var(--text)}
+@media(hover:hover){#overview .earth-card #earth-center:has(progress) button:hover,#overview .earth-card #earth-center .error~button:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}}
+
+/* 83 点上的提示框（排法配合 要改代码.md C9） */
+#overview #earth-tip{position:fixed;inset:auto;margin:0;max-width:min(272px,100vw - 16px);box-sizing:border-box;color:var(--text);font-size:12px;line-height:16px;border-color:var(--color-base-300,var(--edge));background:var(--color-base-100,var(--panel));box-shadow:0 20px 25px -5px #0000001a,0 8px 10px -6px #0000001a}
+#earth-tip strong{display:block;font-weight:600}
+#earth-tip p{margin:4px 0 0;color:color-mix(in srgb,var(--text) 65%,transparent)}
+#earth-tip small{font-size:12px;color:color-mix(in srgb,var(--text) 55%,transparent)}
+#earth-tip>div{margin-top:8px;padding-top:6px;border-top:1px solid var(--color-base-300,var(--edge))}
+#earth-tip>div>small{display:block;margin-bottom:4px}
+#earth-tip>div>div{display:flex;justify-content:space-between;gap:12px;line-height:20px}
+#earth-tip code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+#earth-tip div small{flex:none}
+
+/* 84 滚轮提示 */
+.earth-wheel{background:#00000073;font-size:14px;line-height:20px;font-weight:500}
+
+/* 85 地球左上角的提示条（配合 要改代码.md D1）：图标 16，重试 24 圆 */
+#earth-flags .bad{width:16px;height:16px;flex:none;color:var(--color-error,light-dark(#ff3b30,#ff453a))}
+#overview .earth-card #earth-flags button{height:24px;min-height:0;padding:0 8px;border-radius:8px;border:0;background:var(--background);color:inherit;font-size:11px;line-height:16.5px;font-weight:600}
+#overview .earth-card #earth-flags button.again{display:grid;place-items:center;width:24px;padding:0;border-radius:50%;background:none}
+#overview .earth-card #earth-flags button.again svg{width:14px;height:14px}
+@media(hover:hover){#overview .earth-card #earth-flags button:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}}
+#earth-center .ui-spin{display:inline-block;vertical-align:-3px;margin-right:8px}
+
+/* 86 统计表：排序图标、空表（配合 要改代码.md R5、R6） */
+#overview #ov-scroll th button{display:flex;align-items:center;gap:4px}
+#overview #ov-scroll th svg{width:16px;height:16px}
+#ov-scroll th span:empty{display:none}
+#ov-scroll .ov-none td{height:360px;color:color-mix(in srgb,var(--text) 50%,transparent)}
+#ov-scroll .ov-none div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-size:16px;line-height:24px}
+#ov-scroll .ov-none svg{width:40px;height:40px;opacity:.6}

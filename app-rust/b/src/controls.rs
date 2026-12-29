@@ -81,7 +81,7 @@ impl Floating {
         let root = self.anchor.owner_document().and_then(|doc| doc.document_element()).ok_or("detached")?;
         let (mut left,mut top,mut right,mut bottom) = (8.,8.,root.client_width() as f64-8.,root.client_height() as f64-8.);
         if self.tip {
-            let mut parent = self.anchor.parent_element();
+            let mut parent = if self.anchor.closest("#rail")?.is_some() { None } else { self.anchor.parent_element() };
             while let Some(el) = parent {
                 if el.scroll_height() > el.client_height() || el.tag_name() == "DIALOG" {
                     let bounds = el.get_bounding_client_rect();
