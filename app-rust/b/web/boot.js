@@ -661,3 +661,162 @@ try {
 } catch {
   fail('load')
 }
+
+// Canvas layout uses the same 32 alternating relaxation passes as the design fixture.
+function flowLayout(rows,w,h){
+  const nodes=[],edges=[],ids=new Map(),counts=new Map()
+  function node(layer,name){
+    const key=layer+':'+name
+    if(!ids.has(key)){
+      const n={layer,name,in:[],out:[],id:nodes.length}
+      ids.set(key,n);nodes.push(n)
+    }
+    return ids.get(key)
+  }
+  function link(a,b){
+    const key=a.id+':'+b.id
+    if(!counts.has(key)){
+      const edge={a,b,count:0}
+      counts.set(key,edge);edges.push(edge);a.out.push(edge);b.in.push(edge)
+    }
+    counts.get(key).count++
+  }
+  for(const [src,rule,entry,exit] of rows){
+    const a=node(0,src),b=node(1,rule),d=node(3,exit)
+    link(a,b)
+    if(entry===exit)link(b,d)
+    else{const c=node(2,entry);link(b,c);link(c,d)}
+  }
+  nodes.sort((a,b)=>a.layer-b.layer||a.name.localeCompare(b.name))
+  const cols=[],sum=arr=>arr.reduce((t,e)=>t+e.value,0)
+  for(const e of edges)e.value=10*Math.log10(e.count+1)
+  for(const n of nodes){
+    n.depth=n.in.reduce((d,e)=>Math.max(d,e.a.depth+1),0)
+    n.value=Math.max(sum(n.in),sum(n.out))
+    ;(cols[n.depth]??=[]).push(n)
+  }
+  const height=h*.9,gap=Math.min(4,...cols.map(c=>height*.75/c.length))
+  const scale=Math.min(...cols.map(c=>(height-gap*(c.length-1))/sum(c)))
+  const dx=(w*.75-15)/(cols.length-1)
+  for(const col of cols)col.forEach((n,i)=>{n.y=i;n.h=n.value*scale;n.x=.05*w+n.depth*dx})
+  function separate(){
+    for(const col of cols){
+      col.sort((a,b)=>a.y-b.y)
+      let end=0
+      for(const n of col){n.y=Math.max(end,n.y);end=n.y+n.h+gap}
+      if(end-gap>height){
+        end=height
+        for(let i=col.length-1;i>=0;i--){const n=col[i];n.y=Math.min(n.y,end-n.h);end=n.y-gap}
+      }
+    }
+  }
+  const mid=n=>n.y+n.h/2
+  separate()
+  for(let i=0,alpha=1;i<32;i++){
+    alpha*=.99
+    for(const [list,side,to] of [[cols.slice().reverse(),'out','b'],[cols,'in','a']]){
+      for(const col of list)for(const n of col){
+        const links=n[side]
+        if(links.length)n.y+=alpha*(links.reduce((v,e)=>v+e.value*mid(e[to]),0)/sum(links)-mid(n))
+      }
+      separate()
+    }
+  }
+  for(const n of nodes)n.y+=h*.05
+  for(const n of nodes){
+    for(const [links,to,key] of [[n.in,'a','end'],[n.out,'b','start']]){
+      let y=n.y
+      for(const e of links.sort((a,b)=>a[to].y-b[to].y)){e[key]=y;y+=e.value*scale}
+    }
+  }
+  for(const e of edges){
+    const x=e.a.x+15,r=e.b.x,m=(x+r)/2,y=e.start,z=e.end,t=Math.max(1,e.value*scale)
+    const p=e.path=new Path2D()
+    p.moveTo(x,y);p.bezierCurveTo(m,y,m,z,r,z);p.lineTo(r,z+t);p.bezierCurveTo(m,z+t,m,y+t,x,y+t);p.closePath()
+  }
+  return {nodes,edges,cols,dx}
+}
+let flowView
+window.nkTopology=(json,labels)=>{
+  const el=document.getElementById('ov-sankey')
+  if(!el)return
+  if(flowView?.el!==el){
+    flowView?.close()
+    const frame=el.parentElement,tip=frame.lastElementChild,card=frame.parentElement
+    const ctx=el.getContext('2d'),colors=['#6a6fc5','#a8d4a0','#fddb8a','#f2a0a0'],light=['#747ad8','#b8e9b0','#fff097','#ffb0b0']
+    const words=labels.split('|')
+    let selected,graph,pending,current,raf
+    function draw(){
+      if(!graph||document.hidden)return
+      const {nodes,edges,cols,dx}=graph
+      const w=el.clientWidth,h=el.clientHeight
+      const font=innerWidth<=768?10:12,limit=card.hasAttribute('data-full')?45:font===10?20:30
+      const keep=new Set()
+      function walk(n,side,key){
+        keep.add(n)
+        for(const e of n[side])if(!keep.has(e)){keep.add(e);walk(e[key],side,key)}
+      }
+      if(selected){keep.add(selected);walk(selected.a||selected,'in','a');walk(selected.b||selected,'out','b')}
+      const color=n=>(n===selected||selected?.a===n||selected?.b===n?light:colors)[n.layer]
+      ctx.clearRect(0,0,w,h)
+      for(const e of edges){
+        const g=ctx.createLinearGradient(e.a.x+15,0,e.b.x,0)
+        g.addColorStop(0,color(e.a));g.addColorStop(1,color(e.b))
+        ctx.fillStyle=g;ctx.globalAlpha=selected===e ? .5 : selected&&!keep.has(e) ? .02 : .2
+        ctx.fill(e.path)
+      }
+      for(const n of nodes){
+        ctx.globalAlpha=selected&&!keep.has(n)?.1:1
+        ctx.fillStyle=color(n);ctx.beginPath();ctx.rect(n.x,n.y,15,n.h);ctx.fill()
+      }
+      ctx.font=font+'px '+getComputedStyle(el).fontFamily;ctx.textBaseline='middle'
+      ctx.fillStyle=darkCharts()?'#f5f5f7':'#1d1d1f'
+      for(const col of cols){
+        const ys=[]
+        for(const n of col.slice().sort((a,b)=>b.h-a.h||a.y-b.y)){
+          const y=n.y+n.h/2
+          if(ys.some(v=>Math.abs(y-v)<font))continue
+          ys.push(y)
+          const max=col===cols.at(-1)?w*.2-7:dx-24
+          const chars=Array.from(n.name)
+          let text=n.name,k=Math.min(chars.length,limit)
+          while(k&&(chars.length>limit&&text===n.name||ctx.measureText(text).width>max)){
+            text=n.layer<2?'...'+chars.slice(-k).join(''):chars.slice(0,k).join('')+'...';k--
+          }
+          ctx.globalAlpha=selected&&!keep.has(n)?.1:1
+          if(ctx.measureText(text).width<=max)ctx.fillText(text,n.x+20,y)
+        }
+      }
+      ctx.globalAlpha=1
+    }
+    function refresh(){
+      if(!el.isConnected||document.hidden||!el.clientWidth||!el.clientHeight)return
+      if(!selected&&pending!==undefined){current=pending;pending=undefined}
+      const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
+      el.width=w*d;el.height=h*d;ctx.setTransform(d,0,0,d,0,0)
+      frame.toggleAttribute('data-empty',!current?.length)
+      graph=current?.length?flowLayout(current,w,h):null;draw()
+    }
+    function pointer(e){
+      const x=e.offsetX,y=e.offsetY,old=selected
+      selected=null
+      if(graph&&['pointermove','pointerdown'].includes(e.type)){
+        selected=graph.nodes.find(n=>x>=n.x&&x<n.x+15&&y>=n.y&&y<=n.y+n.h)||graph.edges.findLast(v=>ctx.isPointInPath(v.path,x*devicePixelRatio,y*devicePixelRatio))
+      }
+      if(old!==selected){if(!selected&&pending)refresh();else draw()}
+      tip.hidden=!selected
+      if(!selected)return
+      const n=selected
+      tip.textContent=n.a?n.a.name+' → '+n.b.name+'\n'+words[5]+': '+n.count:n.name+'\n'+words[4]+': '+words[n.layer]
+      tip.style.left=Math.max(0,x+(x+20+tip.offsetWidth>el.clientWidth?-20-tip.offsetWidth:20))+'px'
+      tip.style.top=Math.max(0,y+(y+20+tip.offsetHeight>el.clientHeight?-20-tip.offsetHeight:20))+'px'
+    }
+    for(const type of ['pointermove','pointerdown','pointercancel','pointerleave','pointerup'])el.addEventListener(type,pointer)
+    const observer=new ResizeObserver(()=>{selected=null;tip.hidden=true;refresh()})
+    observer.observe(el)
+    flowView={el,close(){observer.disconnect();cancelAnimationFrame(raf)},set(rows){pending=rows;if(!selected){cancelAnimationFrame(raf);raf=requestAnimationFrame(refresh)}}}
+  }
+  flowView.set(JSON.parse(json))
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('#ov-flow[data-full] #ov-full')?.click()})
+new MutationObserver(()=>{if(flowView&&!flowView.el.isConnected){flowView.close();flowView=null}}).observe(document.body,{subtree:true,childList:true})

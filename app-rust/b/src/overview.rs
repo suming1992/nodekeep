@@ -3,6 +3,8 @@ use crate::{icons,proxies::setting};
 type Result<T=()>=std::result::Result<T,JsValue>;
 #[wasm_bindgen]
 extern "C"{
+    #[wasm_bindgen(js_name=nkTopology)]
+    fn topology_draw(json:&str,labels:&str);
     #[wasm_bindgen(js_name=nkCurves)]
     fn curves(json:&str,live:bool);
 }
@@ -10,6 +12,8 @@ extern "C"{
 pub(super) struct Dashboard{
     pub drag:Option<crate::controls::SortDrag>,
     pub reveal:bool,
+    flow:Option<(u64,u64,bool,bool)>,
+    geo:crate::geo::Geo,
     network:Option<(u64,bool,u32,u32)>,
     pub revision:Option<(u64,u64,bool)>,
 }
@@ -72,6 +76,7 @@ impl App{
                 for (i,visible) in order(){if visible{match i{
                     0=>html+=&chart_card(l),
                     1=>html+=&network(l),
+                    3=>html+=&self.flow_card(),
                     _=>{}
                 }}}
                 list.set_inner_html(&html);
@@ -86,6 +91,17 @@ impl App{
         if doc.get_element_by_id("ov-ping").is_some(){self.refresh_network()?}
         let doc=&self.document;
         let session=self.session.borrow();
+        if let Some(flow)=doc.get_element_by_id("ov-flow"){
+            let enabled=self.flag("topology-apply-connection-filter",true);
+            let mobile=self.window.inner_width()?.as_f64().unwrap_or_default()<=768.;
+            let k=(session.generation,session.data.revisions[2],enabled,mobile);
+            if mounted{self.ov.flow=None}
+            if !flow.has_attribute("data-paused")&&(self.ov.flow!=Some(k)||self.ov.geo.dirty()){
+                let cfg=crate::connection_page::saved_options(self.storage.as_ref());
+                topology_draw(&crate::connection_page::topology(&session,&cfg,l,enabled,mobile,&mut self.ov.geo),l.text("Source IP|Rule match|Chain entry|Chain exit|Node type|Connections","源 IP|规则匹配|链入口|链出口|节点类型|连接数"));
+                self.ov.flow=Some(k);
+            }
+        }
         let m=&session.data.metrics;
         if let Some(b)=session.profile.as_ref(){update(doc,"ov-name",&backend::name(b))}
         if let Some(v)=&session.data.version{
@@ -232,6 +248,16 @@ impl App{
                 btn.set_inner_html(if paused{icons::PLAY_CIRCLE}else{icons::PAUSE_CIRCLE});
                 btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves("",true);
             },
+            "ov-filter"=>self.save_ov("topology-apply-connection-filter",if self.flag("topology-apply-connection-filter",true){"false"}else{"true"})?,
+            "ov-stop"|"ov-full"=>{
+                let root=element(&self.document,"ov-flow")?;
+                let btn=element(&self.document,op)?;
+                let l=self.prefs.language;
+                let (icon,label)=if op=="ov-stop"{
+                    if root.toggle_attribute("data-paused")?{(icons::PLAY,l.text("Resume topology","继续拓扑更新"))}else{(icons::PAUSE,l.text("Pause topology","暂停拓扑更新"))}
+                }else if root.toggle_attribute("data-full")?{(icons::ARROWS_POINTING_IN,l.text("Restore topology","还原拓扑画面"))}else{(icons::ARROWS_POINTING_OUT,l.text("Fullscreen","全屏"))};
+                btn.set_inner_html(icon);btn.set_attribute("title",label)?;btn.set_attribute("aria-label",label)?;
+            }
             "ov-eye"=>self.ov.reveal=!self.ov.reveal,
             "ov-ping"=>checks::measure(),
             "ov-refresh"=>{let a=checks::source(0);let b=checks::source(1);checks::lookup(a,true);if a!=b{checks::lookup(b,true)}},
@@ -338,5 +364,15 @@ impl App{
             }
         }
         Ok(changed)
+    }
+}
+
+impl App{
+    fn flow_card(&self)->String{
+        let l=self.prefs.language;
+        let filter=l.text("Apply connection filter","应用连接筛选");
+        let pause=l.text("Pause topology","暂停拓扑更新");
+        let full=l.text("Fullscreen","全屏");
+        format!("<div id=ov-flow class=ov-card><header class=ov-toolbar><span class=ov-title>{}</span><label title='{filter}'><span>{filter}</span><input type=checkbox role=switch class=ui-switch data-action=ov-filter {}></label><button id=ov-stop data-action=ov-stop title='{pause}' aria-label='{pause}'>{}</button><button id=ov-full data-action=ov-full title='{full}' aria-label='{full}'>{}</button></header><div id=ov-frame><canvas id=ov-sankey></canvas><span>{}</span><div hidden></div></div></div>",l.text("Connection topology","连接拓扑"),if self.flag("topology-apply-connection-filter",true){"checked"}else{""},icons::PAUSE,icons::ARROWS_POINTING_OUT,l.text("No data","暂无数据"))
     }
 }

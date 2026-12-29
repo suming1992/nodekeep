@@ -575,6 +575,7 @@ impl App{
         self.listeners.push(Listener::new(host,"keydown",|e|{
             let k=e.unchecked_ref::<web_sys::KeyboardEvent>();
             if k.key()!="Enter"{return}
+            if k.repeat()&&e.target().is_some_and(|t|t.unchecked_into::<Element>().closest("#backend-form button").ok().flatten().is_some()){e.prevent_default();return}
             if e.target().is_some_and(|t|{let t=t.unchecked_into::<Element>();t.tag_name()=="INPUT"&&t.closest("#be-start #backend-form").ok().flatten().is_some()}){
                 e.prevent_default(); // 不走浏览器自带的提交，不然分不清是格子里的回车还是点按钮
                 if k.is_composing()||k.key_code()==229||k.repeat(){return}

@@ -105,3 +105,20 @@
 #ov-sapi{font-size:10px;line-height:16px;flex:none;border-radius:8px;background:var(--background);padding:0 7px}
 }
 @media(max-width:768px){#ov-side{display:none}}
+#ov-flow{padding:16px}
+.ov-toolbar{display:flex;gap:4px;align-items:center;color:var(--ov-dim);font-size:12px;line-height:16px}
+.ov-toolbar .ov-title{margin-right:auto}
+.ov-toolbar label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.ov-toolbar button{width:32px;height:32px;min-height:0;border:0;border-radius:10px;padding:8px;background:none;flex:none}
+.ov-toolbar button:hover{background:#8882}
+#ov-frame{overflow:hidden;position:relative;border-radius:12px;margin-top:16px;height:384px;background:light-dark(#fcfcfd,#141415)}
+#ov-sankey{width:100%;height:100%;cursor:default;animation:ov-reveal 1s cubic-bezier(.215,.61,.355,1)}
+@keyframes ov-reveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
+@media(prefers-reduced-motion:reduce){#ov-sankey{animation:none}}
+#ov-frame>span{position:absolute;inset:0;display:grid;place-items:center;font-size:16px;opacity:.5;pointer-events:none}
+#ov-frame:not([data-empty])>span{display:none}
+#ov-frame>div{position:absolute;white-space:pre-line;font-size:14px;line-height:21px;padding:10px;border-radius:4px;background:var(--panel);border:1px solid #8885;pointer-events:none;box-shadow:0 4px 20px #0002}
+#ov-flow[data-full]{position:fixed;inset:0;z-index:200;border-radius:0}
+#ov-flow[data-full] #ov-frame{height:calc(100dvh - 72px);margin-top:8px;background:none}
+@media(max-width:639px){#ov-flow label span{display:none}}
+@media(max-width:768px) and (orientation:portrait){#ov-flow[data-full] #ov-frame{width:calc(100dvh - 72px);height:calc(100vw - 32px);transform-origin:top left;transform:translateX(calc(100vw - 32px)) rotate(90deg)}}

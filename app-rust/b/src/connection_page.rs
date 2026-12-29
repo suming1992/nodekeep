@@ -910,3 +910,40 @@ fn field(k: &str, v: &str, closed: bool, marks: &[js_sys::RegExp], lang: Languag
     h += "</span>";
     Ok(h)
 }
+
+pub(crate) fn saved_options(storage:Option<&Storage>)->Options{
+    let mut cfg:Options=storage.and_then(|s|crate::migration::read(s,KEY)).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_default();
+    cfg.migrate_labels();
+    cfg
+}
+
+// 拓扑使用同一份来源标签、运行时筛选和字段匹配，忽略连接页暂停快照。
+pub(crate) fn topology(session:&Session,cfg:&Options,lang:Language,apply:bool,mobile:bool,geo:&mut crate::geo::Geo)->String{
+    let f=&session.connection_filters;
+    let data=&session.data.connections.live;
+    let backend=session.profile.as_ref().map_or("",|b|&b.id);
+    let card=cfg.mode=="card"||cfg.mode=="auto"&&mobile;
+    let search=words(&f.search,"i");
+    let exclude=if cfg.quick{words(&cfg.exclude,"i")}else{vec![]};
+    let enabled=apply&&(!search.is_empty()||!exclude.is_empty())&&if card{
+        cfg.card_group=="geo"||cfg.lines.iter().flatten().any(|k|k=="geo")
+    }else{cfg.columns.iter().any(|k|k=="geo")};
+    geo.sync(enabled,session.generation,lang,data);
+    let display=Display{geo,cfg,card,backend,lang};
+    let mut paths=Vec::new();
+    for id in &data.order{
+        let Some(r)=data.active.get(id)else{continue};
+        let Some(exit)=r.chain_list.first()else{continue};
+        let source=cfg.label(address(&r.source).0,backend);
+        if apply{
+            match &f.source{
+                SourceFilter::Invalid=>continue,
+                SourceFilter::Address(ip) if cfg.label(ip,backend)!=source=>continue,
+                _=>{}
+            }
+            if !matches_filters(&display,r,false,enabled,&search,&exclude,None){continue}
+        }
+        paths.push((source,&r.rule,r.chain_list.last().unwrap(),exit));
+    }
+    serde_json::to_string(&paths).unwrap()
+}

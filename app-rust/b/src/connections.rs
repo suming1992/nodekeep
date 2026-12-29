@@ -4,7 +4,7 @@ use std::{collections::{BTreeMap, VecDeque}, rc::Rc};
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub active: BTreeMap<String, Rc<Row>>,
-    order: Vec<String>,
+    pub(crate) order: Vec<String>,
     pub closed: VecDeque<Rc<Row>>,
 }
 
