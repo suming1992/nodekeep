@@ -268,8 +268,7 @@ fn seed(s:&Storage)->Result<(),()>{
 fn inherit(s:&Storage)->Result<Map,()>{
     let read=|k:&str|s.get_item(k).map_err(|_|());
     let stable=read("nodekeep-beta/reset")?.is_none();
-    let old=|k:&str|->Result<Option<String>,()>{let own=read(&format!("nodekeep-beta/{k}"))?;
-        if own.is_none()&&stable&&!k.starts_with("cache/"){read(k)}else{Ok(own)}};
+    let old=|k:&str|crate::legacy::read(read,stable,k);
     let mut m=Map::new();let mut changes=Map::new();
     for k in [C,L,P]{if let Some(v)=read(k)?{m.insert(k.into(),v);}}
     isolate(&mut m);
@@ -307,11 +306,15 @@ fn inherit(s:&Storage)->Result<Map,()>{
     if p["backends_imported"]!=true&&let Some(raw)=old("setup/api-list")?{
         let list=serde_json::from_str::<Vec<V>>(&raw).unwrap_or_else(|_|{skip();vec![]});
         let active=old("setup/active-uuid")?;
+        // Nested channels are an older stable format, not beta profiles.
+        let channels=if read("nodekeep-beta/setup/api-list")?.is_none(){
+            crate::legacy::channels(&list)
+        }else{Vec::new()};
         if p["backends"].is_null(){p["backends"]=json!([])}
-        for entry in &list{
+        for entry in list.iter().chain(&channels){
             let Some(b)=settings::import_backend(entry)else{skip();continue};
-            if list.iter().filter(|v|v["uuid"]==b.id).count()!=1{skip();continue}
-            if p["active_id"].is_null()&&active.as_ref()==Some(&b.id){p["active_id"]=json!(b.id)}
+            if list.iter().chain(&channels).filter(|v|v["uuid"]==b.id).count()!=1{skip();continue}
+            if p["active_id"].is_null()&&active.as_ref()==Some(&b.id)&&list.iter().any(|v|v["uuid"]==b.id){p["active_id"]=json!(b.id)}
             if p["backends"].as_array().ok_or(())?.iter().any(|v|v["id"]==b.id){continue}
             p["backends"].as_array_mut().ok_or(())?.push(json!(b));
         }
