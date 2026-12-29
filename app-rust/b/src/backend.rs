@@ -49,7 +49,7 @@ pub(crate) fn name(b:&Backend)->String{
     })
 }
 fn switch_notice(b:&Backend,status:&str,kind:&str){
-    let address=Some(b.endpoint.as_str());
+    let address=b.label.as_deref().filter(|v|!v.is_empty()).map(|_|b.endpoint.as_str());
     ui::switch_notice(&name(b),address,status,kind)
 }
 fn field(doc:&Document,id:&str)->Res<HtmlInputElement>{
@@ -189,7 +189,7 @@ impl App{
         self.manager.pending=Some(ctrl.clone());
         let w=self.window.clone();
         set_text(&self.document,"be-state",self.prefs.language.text("Checking…","检查中..."));
-        element(&self.document,"be-save")?.toggle_attribute_with_force("disabled",true)?;
+        element(&self.document,"be-save")?.toggle_attribute_with_force("disabled",mode!=Check::Preview)?;
         let start=monotonic_ms();
         spawn_local(async move{
             let password=(mode!=Check::Preview).then_some(b.password.as_str());
@@ -205,7 +205,8 @@ impl App{
                 state.remove_attribute("data-badge")?;state.set_attribute("data-phase",if result.is_ok(){"online"}else{"failed"})?;
                 match result{
                     Ok(_)=>{
-                        state.set_inner_html(&format!("{}{}<span> · {:.0} ms</span>",icons::CHECK_CIRCLE,t("Connected","连接正常"),monotonic_ms()-start));
+                        set_text(doc,"be-state",&format!("{} · {:.0} ms",t("Connected","连接正常"),monotonic_ms()-start));
+                        state.insert_adjacent_html("afterbegin",icons::CHECK_CIRCLE)?;
                         if matches!(mode,Check::Save|Check::Login(_)){a.save_backend(b)?}
                     }
                     Err(err)=>{
@@ -214,26 +215,16 @@ impl App{
                             return a.check_form(Check::Login(false))
                         }
                         let auth=matches!(err.as_str(),"GetVersion HTTP status 401"|"GetVersion HTTP status 403"|"GetVersion gRPC status 16"|"GetVersion gRPC status 7");
-                        let preview=auth&&mode==Check::Preview;
-                        let timeout=monotonic_ms()-start>=7900.&&err.contains("failed");
-                        let protocol=err.ends_with("status 404")||err.ends_with("status 12")||err=="invalid GetVersion response";
-                        let reason=if preview{t("Password required. Save or retry to authenticate.","需要密码，请保存或立即重试以验证")}
+                        let reason=if auth&&mode==Check::Preview{t("Password required. Save or retry to authenticate.","需要密码，请保存或立即重试以验证")}
                             else if auth{t("Authentication failed","密码不对，后端拒绝了这次请求")}
                             else if !w.navigator().on_line(){t("Offline","浏览器当前处于离线状态，请检查网络连接")}
-                            else if timeout{t("Timed out","连接超时，后端没有在规定时间内响应")}
-                            else if protocol{t("Check the protocol and secondary path.","请检查协议和二级路径是否正确")}
+                            else if monotonic_ms()-start>=7900.{t("Timed out","连接超时，后端没有在规定时间内响应")}
+                            else if err.contains("404")||err.ends_with("status 12"){t("Incorrect protocol or path","协议或路径不符")}
                             else{t("Cannot connect. Check host and port.","后端连不上，请检查地址与端口是否正确、内核是否在运行")};
                         element(doc,"be-save")?.toggle_attribute_with_force("disabled",!auth)?;
                         if auth&&mode==Check::Preview{state.set_attribute("data-phase","password")?}
-                        let badge=if preview{t("Password required","需要密码")}
-                            else if auth{t("Authentication failed","认证失败")}
-                            else if protocol{t("Incorrect protocol or path","协议或路径不符")}
-                            else if timeout{t("Connection timed out","连接超时")}
-                            else{t("Unavailable","无法连接")};
-                        state.set_attribute("data-badge",badge)?;
-                        // Only locally generated error categories and numeric codes, never response bodies.
-                        let detail=if protocol{format!("{err} · {reason}")}else{reason.into()};
-                        set_text(doc,"be-state",&detail);
+                        state.set_attribute("data-badge",if auth{t("Password","需要密码")}else{t("Unavailable","无法连接")})?;
+                        set_text(doc,"be-state",reason);
                         state.insert_adjacent_html("afterbegin",&format!("<b>{}{}</b>",icons::EXCLAMATION_TRIANGLE,state.get_attribute("data-badge").unwrap_or_default()))?;
                         if auth&&mode!=Check::Preview{element(doc,"token")?.set_attribute("data-invalid","")?}
                     }
@@ -427,7 +418,6 @@ impl App{
             "be-add"=>self.show_form(None,false),
             "be-close"=>{self.dialog("be-manager")?.close();Ok(())},
             "be-retry"=>self.check_form(Check::Retry),
-            "be-submit" if self.manager.pending.is_some()||element(&self.document,"be-save")?.has_attribute("disabled")=>Ok(()),
             "be-submit"=>self.check_form(Check::Save),
             "be-try"=>{self.change_connection(self.prefs.active_backend().cloned());self.refresh()},
             "be-race"=>{self.race();Ok(())},
@@ -488,7 +478,7 @@ impl App{
         }
         html.push_str(&format!("<button data-action=be-list>{}</button>",t("Manage backends","管理后端")));
         fail.set_inner_html(&html);
-        if !fail.open(){fail.show_modal()?;fail.focus()?}
+        if !fail.open(){fail.show_modal()?}
         Ok(())
     }
     pub(super) fn install(&mut self,host:&HtmlElement)->Res{
