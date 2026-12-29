@@ -3,7 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
 
 # Avoid host zlib versions, local times, directory order, umask and extra fields.
-with ZipFile("dist.zip", "x") as archive:
+with ZipFile("nodekeep-dist.zip", "x") as archive:
     for path in sorted(Path("dist").rglob("*")):
         if path.is_symlink():
             raise ValueError(f"Unexpected symlink {path}")

@@ -5,7 +5,7 @@
 // decompressed/extracted. See docs/release-process.md for the policy contract.
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
@@ -488,7 +488,7 @@ export { MAX_NOTES_BYTES, OUTER_ARTIFACT_FILES, gitBlobSha1, sha256 }
 
 function parseCli(argv) {
   const [command, ...rest] = argv
-  if (command !== 'verify-dist')
+  if (!['verify-dist', 'verify-dashboard'].includes(command))
     fail(
       'usage: nk-archive-verify.mjs verify-dist --zip <file> --sha256-file <file> [--expected-dir <dir>] --license <file> --notices <file> [--print-manifest-sha]',
     )
@@ -517,12 +517,17 @@ function parseCli(argv) {
 
 export function runArchiveCli(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
   try {
-    const { opts } = parseCli(argv)
+    const { command, opts } = parseCli(argv)
+    const name = command === 'verify-dashboard' ? 'nodekeep-dist.zip' : 'dist.zip'
+    if (command === 'verify-dashboard' &&
+        (basename(opts.zip) !== name || basename(opts['sha256-file']) !== name + '.sha256')) {
+      fail('expected nodekeep-dist.zip and nodekeep-dist.zip.sha256')
+    }
     const zip = readFileSync(opts.zip)
     const shaBuf = readFileSync(opts['sha256-file'])
-    const declared = validateSha256File(shaBuf, 'dist.zip')
+    const declared = validateSha256File(shaBuf, name)
     const actual = sha256(zip)
-    if (actual !== declared) fail(`dist.zip SHA-256 ${actual} differs from sha256 file ${declared}`)
+    if (actual !== declared) fail(`${name} SHA-256 ${actual} differs from sha256 file ${declared}`)
     const license = readFileSync(opts.license)
     const notices = readFileSync(opts.notices)
     const info = validateDistZip(zip, {

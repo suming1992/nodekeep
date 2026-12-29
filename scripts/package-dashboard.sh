@@ -41,10 +41,10 @@ for name in MiSans-License.pdf sing-box-LICENSE.txt; do
 done
 sha() { node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"; }
 python3 -B "$root/scripts/dashboard-zip.py"
-digest=$(sha dist.zip)
-printf '%s  dist.zip\n' "$digest" > dist.zip.sha256
-manifest=$(node "$root/scripts/nk-archive-verify.mjs" verify-dist --zip dist.zip \
-    --sha256-file dist.zip.sha256 --expected-dir dist --license "$root/LICENSE" \
+digest=$(sha nodekeep-dist.zip)
+printf '%s  nodekeep-dist.zip\n' "$digest" > nodekeep-dist.zip.sha256
+manifest=$(node "$root/scripts/nk-archive-verify.mjs" verify-dashboard --zip nodekeep-dist.zip \
+    --sha256-file nodekeep-dist.zip.sha256 --expected-dir dist --license "$root/LICENSE" \
     --notices expected-notices.md --print-manifest-sha)
 rm expected-notices.md
 cat >dist-build-info.txt <<INFO
@@ -61,6 +61,7 @@ dist_file_count=$(find dist -type f | wc -l | tr -d ' ')
 license_sha256=$(sha dist/LICENSE)
 third_party_notices_sha256=$(sha dist/THIRD_PARTY_NOTICES.md)
 dist_manifest_sha256=$manifest
+dist_zip_name=nodekeep-dist.zip
 dist_zip_sha256=$digest
 distributable=false
 distribution_channel=stable
