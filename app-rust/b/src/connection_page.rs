@@ -123,12 +123,12 @@ impl Page {
         page.root.set_attribute("data-control-host", "")?;
         page.root.set_inner_html(&format!(r#"<div class="cn-tools"><div class="cn-tabs"><button data-op="active"></button><button id="cn-tab-all" data-op="all" aria-haspopup="listbox"></button><select id="cn-closed" data-field="closed" hidden></select></div>
  <div id="cn-order"><select id="cn-sort" data-field="sort"></select><button id="cn-direction" data-op="direction"></button></div><select id="cn-source" data-field="source"></select><div id="cn-search-box">{}<input class="ui-input" id="cn-search" type="text" role="combobox" aria-haspopup="listbox" aria-expanded="false" autocomplete="off" placeholder="{}">{}</div>
- <div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
- <button id="cn-geo-retry" hidden data-op="geo-retry">重试归属查询 / Retry GeoIP</button><div id="cn-settings"></div><div id="cn-notice" class="ui-notice" role="status"></div><div id="cn-message" role="status"></div>
+ <button id="cn-geo-retry" hidden data-op="geo-retry" title="{retry}" aria-label="{retry}">{}<span>{retry}</span></button><div class="cn-actions"><button id="cn-groups" data-op="toggle-groups" hidden></button>{}{}{}{}</div></div>
+ <div id="cn-settings"></div><div id="cn-notice" class="ui-notice" role="status"></div>
  <div id="cn-scroll"><div id="cn-list"></div></div><div id="cn-detail"></div>"#,
         button("scope", t("Search displayed columns", "仅搜索展示的列"), icons::FUNNEL),
-        t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK),
-        button("settings", t("Settings", "设置"), icons::WRENCH_SCREWDRIVER), button("quick", t("Quick filter", "快速过滤"), icons::LINK), button("pause", t("Pause", "暂停"), icons::PAUSE), button("batch", t("Close connections", "断开连接"), icons::X_MARK)));
+        t("Search | Regex", "搜索 | Regex"), button("clear", t("Clear", "清空"), icons::X_MARK), icons::ARROW_PATH,
+        button("settings", t("Settings", "设置"), icons::WRENCH_SCREWDRIVER), button("quick", t("Quick filter", "快速过滤"), icons::LINK), button("pause", t("Pause", "暂停"), icons::PAUSE), button("batch", t("Close connections", "断开连接"), icons::X_MARK), retry=t("Retry GeoIP", "重试归属查询")));
         page.find("#cn-search")?.unchecked_ref::<HtmlInputElement>().set_value(&page.state.borrow().search);
         for name in ["pointermove","mouseover","mouseout","focusin","touchstart","touchmove","touchend","touchcancel","mousedown","focusout","compositionstart","compositionend","pointerdown", "click", "input", "change", "contextmenu", "keydown"]{
             let weak = Rc::downgrade(&page);
@@ -330,7 +330,7 @@ impl Page {
                 "direction" => s.cfg.desc = !s.cfg.desc,
                 "active" => s.all = false,
                 "all" => s.all = true,
-                "geo-retry"=>s.geo=Default::default(),
+                "geo-retry"=>{s.geo=Default::default();s.revision=None;drop(s);return self.refresh()},
                 "pause" => self.session.borrow_mut().data.connections.toggle(),
                 "quick" => s.cfg.quick = !s.cfg.quick,
                 "more" => {
@@ -397,8 +397,7 @@ impl Page {
         let card = s.cfg.mode == "card" || (s.cfg.mode == "auto" && web_sys::window().unwrap().inner_width()?.as_f64().unwrap_or(1024.)<=768.);
         let rev = (session.generation, if c.paused() {u64::MAX} else {session.data.revisions[2]}, card);
         if s.revision.is_some_and(|r|r.0 != session.generation) {self.proxy.take();self.find("#cn-detail")?.set_text_content(None);
-            s.busy.clear();
-            self.find("#cn-message")?.set_text_content(None);}
+            s.busy.clear();}
         if self.proxy.borrow().is_some(){
             if self.find("#cn-detail dialog[open]").is_err(){self.proxy.take();}
             else if self.find("#cn-proxies:not([hidden])").is_ok() && let Some(p)=self.proxy.borrow().as_ref(){p.refresh(false)?;}
@@ -419,7 +418,7 @@ impl Page {
         batch.set_attribute("title",label)?;
         batch.set_attribute("aria-label",label)?;
         batch.toggle_attribute_with_force("disabled",s.blocked||s.busy.contains("")||session.phase!=crate::session::Phase::Online||s.all&&s.cfg.closed_only)?;
-        self.find("#cn-geo-retry")?.toggle_attribute_with_force("hidden",!s.geo.failed)?;
+        self.find("#cn-geo-retry")?.toggle_attribute_with_force("hidden",!s.geo.retryable())?;
         let backend = session.profile.as_ref().map(|b|b.id.as_str()).unwrap_or("");
         if s.backend != backend {
             s.card_open.clear();
@@ -561,7 +560,7 @@ impl Page {
             if let Some(p) = weak.upgrade() && p.session.borrow().generation == generation {
                 p.state.borrow_mut().busy.remove(&token);
                 let _ = node.remove_attribute("disabled");
-                if let Ok(el) = p.find("#cn-message") {el.set_text_content(failed.then( || p.lang.text("Some connections could not be closed", "部分连接未能断开")))}
+                crate::ui::notice("close",if failed {p.lang.text("Some connections could not be closed", "部分连接未能断开")} else {""},"failure");
             }
         });
         Ok(())

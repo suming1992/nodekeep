@@ -186,6 +186,8 @@ impl Geo{
         let p=self.pending.borrow();
         p.revision!=self.revision||p.failed&&monotonic_ms()>=p.due
     }
+    // Stays true while a background retry runs, so the button does not blink.
+    pub fn retryable(&self)->bool{self.pending.borrow().failed}
     pub fn resolved(&self,s:&str)->bool{
         self.failed||s.parse::<IpAddr>().ok().is_none_or(|ip|self.values.contains_key(&ip))
     }

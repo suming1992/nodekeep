@@ -108,7 +108,7 @@
 .ui-number{transition:--value 1s ease-out;font-size:0;counter-reset:delay var(--value)}
 .ui-number:after{content:counter(delay);font-size:12px}
 #ui-messages{position:fixed;inset:44px 16px auto auto;width:384px;max-width:calc(100vw - 32px);border:0;background:none;color:var(--text);margin:0;padding:0;pointer-events:none;overflow:visible}
-#ui-messages>div{--accent:var(--color-info,#5ac8fa);display:flex;align-items:center;gap:10px;pointer-events:auto;border-radius:12px;overflow:hidden;position:relative;border:1px solid #8883;box-shadow:0 6px 24px #0002;background:color-mix(in srgb,var(--panel) 95%,transparent);backdrop-filter:blur(18px);padding:12px 12px 12px 20px;font-size:14px;line-height:1.4;white-space:pre-line;margin-bottom:10px;animation:ui-content .22s}
+#ui-messages>div{--accent:var(--color-info,#5ac8fa);display:flex;align-items:center;gap:10px;pointer-events:auto;border-radius:12px;overflow:hidden;position:relative;border:1px solid #8883;box-shadow:0 6px 24px #0002;background:var(--panel);padding:12px 12px 12px 20px;font-size:14px;line-height:1.4;white-space:pre-line;margin-bottom:10px;animation:ui-content .22s}
 #ui-messages .ok{--accent:var(--color-success,#34c759)}#ui-messages .failure{--accent:var(--color-error,#ff453a)}#ui-messages .warn{--accent:var(--color-warning,#ff9500)}
 #ui-messages>div:not(.info):after{content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--accent);transform-origin:left;animation:ui-countdown 3s linear forwards}
 #ui-messages>div:hover:after{animation-play-state:paused!important}

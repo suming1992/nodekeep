@@ -725,7 +725,7 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
 [data-wall] .cn-chips i{opacity:.7}
 
 /* 45 提示：底和字都不跟着变透明 */
-[data-wall] #ui-messages>div{background:color-mix(in srgb,var(--color-base-100) 95%,transparent)}
+[data-wall] #ui-messages>div{background:var(--color-base-100)}
 [data-wall] .ui-notice:not(:empty){color:var(--color-base-100)}
 
 /* 46 手机底部导航：底和原版一样厚，新版原来又打了两折。外层的毛玻璃、光边、影子不动；

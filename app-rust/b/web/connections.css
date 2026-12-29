@@ -239,3 +239,19 @@
 [data-theme=dark-monet] #cn-list :not(.dim)>td .unit{color:color-mix(in oklab,var(--text) 76%,transparent)}
 [data-theme=light-neutral] #cn-list :not(.dim)>td .unit{color:color-mix(in oklab,var(--text) 65%,transparent)}
 [data-theme=light-monet] #cn-list :not(.dim)>td .unit{color:color-mix(in oklab,var(--text) 65%,transparent)}
+#connections #cn-geo-retry:not([hidden]){display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:auto;border:0;padding:0 12px 0 10px;background:var(--background)}
+@container(min-width:721px){#cn-geo-retry:not([hidden])+.cn-actions{margin-left:0}}
+@media(hover:hover){#connections #cn-geo-retry:hover{background:var(--theme-hover,light-dark(#dfdfe0,#000))}}
+@container(max-width:860px){
+ #connections[data-layout=card] #cn-geo-retry{grid-row:1;grid-column:1/-1;justify-self:end}
+ #connections[data-layout=table] #cn-geo-retry{width:32px;padding:0 8px}
+ #connections[data-layout=table] #cn-geo-retry span{display:none}
+}
+@container(max-width:374px){
+ #connections[data-layout=card] #cn-geo-retry{width:32px;padding:0 8px}
+ #connections[data-layout=card] #cn-geo-retry span{display:none}
+}
+@container(max-width:720px){
+ #connections[data-layout=table] #cn-geo-retry{order:3;margin-left:0}
+ #connections[data-layout=table]:has(#cn-geo-retry:not([hidden])) #cn-search-box{flex-basis:calc(100% - 216px)}
+}

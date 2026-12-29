@@ -21,6 +21,11 @@ case "$NODEKEEP_FONT_ARCHIVE" in
     *) NODEKEEP_FONT_ARCHIVE="$PWD/$NODEKEEP_FONT_ARCHIVE" ;;
 esac
 export NODEKEEP_FONT_ARCHIVE
+changes=$(git -C "$root" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
+if [ -n "$changes" ]; then
+    echo 'Dashboard packaging requires a clean checkout, including untracked files.' >&2
+    exit 1
+fi
 head=$(git -C "$root" rev-parse HEAD)
 short=$(git -C "$root" rev-parse --short=7 HEAD)
 ref=$(git -C "$root" symbolic-ref -q HEAD || printf '%s' "${GITHUB_REF:-HEAD}")
