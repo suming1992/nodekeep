@@ -138,7 +138,7 @@ impl Model{
             "config"=>format!("<button id=config aria-label='{name}' data-open-dialog=st-config>{}</button>",icons::COG6_TOOTH),
             "updates"=>{
                 extra="wrap";
-                note=t("Updates are not checked automatically. Replace the dashboard files manually from a NodeKeep release. The dashboard does not upgrade the core.","默认不检查更新，面板也不会触发内核升级。请自行下载 NodeKeep 发布包并替换静态文件（目标 Releases 地址以仓库迁移上线后为准）。");
+                note=t("Updates are not checked automatically. Replace the dashboard files manually from a NodeKeep release. The dashboard does not upgrade the core.","默认不检查更新，面板也不会触发内核升级。请自行下载 NodeKeep 发布包并替换静态文件。");
                 format!(concat!("<a id=updates target=_blank rel=noreferrer href='https://github.com/",include_str!("../repository"),"/releases'>{}</a>"),t("View releases","查看发布"))
             },
             "low-latency"|"medium-latency"|"proxy-group-icon-size"|"proxy-group-icon-margin"=>{

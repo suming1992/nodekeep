@@ -162,8 +162,7 @@ In-memory log history is volatile and may be lost.
 
 The build verifies the complete beta.14 archive before extracting the
 font files and stylesheets. The package includes MiSans VF subsets under
-Xiaomi's agreement (see `licenses/MiSans-License.pdf`). The agreement does
-not explicitly address web distribution of these subsets. Twemoji Mozilla
+Xiaomi's agreement (see `licenses/MiSans-License.pdf`). Twemoji Mozilla
 ships as flag-only WOFF2. Its font code uses Apache 2.0 and the artwork
 uses CC BY 4.0. It excludes PingFang files. Font subsets load on
 demand and use the browser HTTP cache. Without a cached font or network,
