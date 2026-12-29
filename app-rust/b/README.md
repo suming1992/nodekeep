@@ -178,3 +178,13 @@ overview link and the collapsed desktop sidebar use the keys
 `nodekeep-rust-b/config/is-sidebar-collapsed` (default true). Missing values
 fall back to the corresponding read-only Vue keys, respecting the beta
 reset marker. The mobile dock does not change the desktop preference.
+
+## 正式版构建和本机复核
+
+仓库名和不带 v 的版本号分别保存在 app-rust/b/repository 和 app-rust/b/version，各为单行纯文本，不加末尾换行。设置页的“查看发布”打开发布列表，不检查更新。
+
+本机预备 Rust 1.101.0、wasm32-unknown-unknown、锁文件对应的 Cargo 缓存、wasm-bindgen 0.2.130、Python 3.10+、Node.js 24 和 Git。将 NODEKEEP_FONT_ARCHIVE 指向已有的 v4.0.0-beta.14 正式 dist.zip。在干净提交执行 `sh scripts/package-dashboard.sh 新目录` 和 `node scripts/dashboard-selftest.mjs 新目录`。本机始终不可分发。解压目录 dist/、符号目录 app-rust/b/target/symbols/ 不上传。ZIP 按路径排序、时间与权限固定、不压缩，避免系统压缩库差异。字体按需加载，苹方仅用设备已有字体。
+
+仅在目标仓库 main 上手动运行 dashboard-local.yml。GitHub 托管机器准备工具与依赖后离线测试和打包。流程只读仓库，上传 nodekeep-dist.zip、nodekeep-dist.zip.sha256、dist-build-info.txt 三件制品。正式渠道标记不代替独立核验和发布批准。不得用 Vue 的 verify.yml 制品发布 v4。release.yml 保持发布锁定。
+
+字体只取本仓 v4.0.0-beta.14 的 dist.zip，读取前按 app-rust/b/package.py 中 BETA_SHA 核整包 SHA256。若迁仓，新仓没有该附件将直接失败。须先确认授权并在新仓提供同一份已核验附件，或另行审查并修改工作流的来源仓库、标签及附件名。若换包，须重核完整摘要、许可、字体清单和 CSS 提取规则，禁止跳过核验。

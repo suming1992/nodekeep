@@ -1,28 +1,30 @@
-# NodeKeep 同址换版和退回
+# Upgrading and rolling back NodeKeep at the same URL
 
-部署前保留当前整套目录和已验证的上一版安装包。新版必须保留 HTML 根元素的 data-release、内容相同的 sw.js 和 nodekeep-beta-sw.js，以及本版完整的 assets 目录。勿把脚本请求改写为 HTML。目录地址（如 /panel/）须直接返回入口。入口和离线脚本应允许重新验证，版本资源按原路径提供。
+[简体中文](offline-switch.zh-CN.md)
 
-建议在另一目录备齐并检查后，原子切换到原网址。若只能分批，先放资源，再放两个脚本和入口，保留仍有窗口使用的旧资源。保留协议、主机、端口和目录。退回时务必原子切换整个目录到对应原包。缺失的脚本必须返回 404，不能返回网页，否则 beta.14 可能把网页当作脚本缓存，导致后续打开失败。不要清理站点数据，旧设置和密码仍在，换版后的修改不会回写旧版。新版地球需要时手动下载城市库，旧库保留。
+## Server requirements
 
-换上新版后联网打开，停几秒再刷新，通常刷新 1 至 2 次即可。代理或 CDN 不得改写网页或插入脚本，否则内容核验失败，浏览器会继续使用旧版。新版之间先核对完整的必需资源，再切换缓存。退回旧版时，入口和主脚本可用即可直接显示。入口检查超过两秒或断网时继续用已装副本。其他窗口不会自动重载。多次连续更新达到缓存上限时，关闭原有标签和独立应用窗口再打开。已安装应用的设置页刷新会在线查更新，断网只重载。它不会注销离线程序。
+Use HTTPS for offline startup. Serve JavaScript, CSS and WebAssembly (application/wasm) with the correct content types.
 
-## 八项限制
+Keep the current directory and a verified copy of the previous package. Preserve the HTML root's `data-release`, both identical scripts (`sw.js` and `nodekeep-beta-sw.js`) and the complete `assets` directory. Serve the entry page directly at the directory URL, such as `/panel/`. Allow browsers to revalidate the entry page and both scripts. Keep versioned assets at their original paths.
 
-1. 已装旧版的首次打开仍可能显示旧版。新版下载完成前刷新可能仍是旧版，等待完成再刷新，没有固定次数保证。换版后不要连续快刷，停两三秒再刷新一次。
-2. 从 v3.32.5 升级后跨版本退到 beta.14，联网可见 beta.14，断网可能仍是新版。beta.14 不接手另一个脚本名。
-3. 退到 beta.14 后只开一次就断网，仍可能打开新版。联网再刷新一次，确认旧版接管后再离线。
-4. 退回后未关的新版窗口首次请求地球等按需文件可能失败，刷新该窗口。
-5. 旧入口和主脚本已就绪而其他文件缺失，旧页面可能缺内容。完整目录一次切换可避免这个混版窗口。
-6. 网址含密码时，旧页面自己的同站资源请求可能在来源信息里携带密码。避免使用含密码的网址。
-7. 上级目录已有旧版离线程序时可能拦截下级目录，需同步处理上级部署。不要自行注销同站其他应用。
-8. 普通局域网 HTTP 地址没有离线程序，换包后刷新即可，无法依靠上述离线缓存启动。
+## Upgrade and rollback
 
-## 正式版构建和本机复核
+Prepare and check the new directory separately, then switch the whole directory in one operation. Keep the protocol, host, port and path unchanged. If you must upgrade in stages, upload assets first, then both scripts and the entry page. Keep old assets while windows still use them. Always roll back by switching the entire directory to the previous package at once.
 
-仓库名和不带 v 的版本号分别保存在 app-rust/b/repository 和 app-rust/b/version，各为单行纯文本，不加末尾换行。设置页的“查看发布”打开发布列表，不检查更新。
+Return 404 for missing scripts. If you serve HTML instead, beta.14 may cache it as code and fail to start later. Keep site data so the previous version retains its settings and passwords. Changes made in the new version do not sync back. Download the new globe's city database manually if needed. The previous database stays in place.
 
-本机预备 Rust 1.101.0、wasm32-unknown-unknown、锁文件对应的 Cargo 缓存、wasm-bindgen 0.2.130、Python 3.10+、Node.js 24 和 Git。将 NODEKEEP_FONT_ARCHIVE 指向已有的 v4.0.0-beta.14 正式 dist.zip。在干净提交执行 `sh scripts/package-dashboard.sh 新目录` 和 `node scripts/dashboard-selftest.mjs 新目录`。本机始终不可分发。解压目录 dist/、符号目录 app-rust/b/target/symbols/ 不上传。ZIP 按路径排序、时间与权限固定、不压缩，避免系统压缩库差异。字体按需加载，苹方仅用设备已有字体。
+After either change, open the original URL online. **Wait a few seconds before each refresh. One or two refreshes usually suffice.** Disable proxy or CDN rewriting and script injection. Altered content fails verification and the browser keeps the previous version.
 
-仅在目标仓库 main 上手动运行 dashboard-local.yml。GitHub 托管机器准备工具与依赖后离线测试和打包。流程只读仓库，上传 nodekeep-dist.zip、nodekeep-dist.zip.sha256、dist-build-info.txt 三件制品。正式渠道标记不代替独立核验和发布批准。不得用 Vue 的 verify.yml 制品或 release.yml 发布 v4。
+Between new versions, the browser checks all required assets before switching caches. During rollback it can show the old page as soon as the entry page and main script are available. If the entry check takes over two seconds or the network is down, the installed copy keeps running. Other windows do not reload automatically. If successive updates fill the cache, close old tabs and standalone app windows and reopen. Refresh in the installed app's settings checks for updates online and only reloads offline. It keeps the service worker registered.
 
-字体只取本仓 v4.0.0-beta.14 的 dist.zip，读取前按 app-rust/b/package.py 中 BETA_SHA 核整包 SHA256。若迁仓，新仓没有该附件将直接失败。须先确认授权并在新仓提供同一份已核验附件，或另行审查并修改工作流的来源仓库、标签及附件名。若换包，须重核完整摘要、许可、字体清单和 CSS 提取规则，禁止跳过核验。
+## Known limitations
+
+1. The first visit may still show the installed version. Wait for the download to finish and pause a few seconds between attempts. There is no guaranteed refresh count.
+2. After upgrading from v3.32.5 and rolling back to beta.14, you may see beta.14 online and the newer version offline. Beta.14 does not take over the other script name.
+3. Going offline after just one visit following rollback to beta.14 may still open the newer version. Refresh again online and confirm the old version has taken over first.
+4. After rollback, an open window running the newer version may fail to load optional files such as the globe for the first time. Refresh that window.
+5. If only the old entry page and main script are ready, parts of the page may be missing. Switch the complete directory at once.
+6. Avoid passwords in URLs. The old page may send them in the referrer when requesting same-origin resources.
+7. A service worker in a parent directory can intercept requests below it. Coordinate the parent deployment too. Leave other apps' registrations alone.
+8. Plain HTTP on a LAN does not support this offline startup. Refresh after replacing the files.
