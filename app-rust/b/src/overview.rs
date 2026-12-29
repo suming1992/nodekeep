@@ -65,6 +65,8 @@ impl App{
                 root.set_inner_html(&format!("<header class=ctrls-bar><span id=ov-name></span>{}<span id=ov-version></span><small id=ov-api></small><button data-action=ov-cards aria-label='{}'>{}</button></header><div id=ov-list></div><dialog class=ui-dialog id=ov-dialog></dialog>",include_str!("sing-box.svg"),l.text("Card Settings","卡片设置"),icons::COG6_TOOTH));
             }
             let list=element(doc,"ov-list")?;
+            let canonical=save_rows(&order());
+            if !list.has_attribute("data-ready")&&setting("overview-card-order").is_some_and(|v|v!=canonical){self.save_ov("overview-card-order",&canonical)?}
             if !list.has_attribute("data-ready"){
                 let mut html=String::new();
                 for (i,visible) in order(){if visible{match i{
@@ -91,6 +93,7 @@ impl App{
             update(doc,"ov-api",&format!("API v{}",v.api));
         }
         let active=session.data.connections.live.active.len();
+        mounted|=self.sidebar_metrics(&session,active)?;
         let unavailable=l.text("Unavailable","不可用");
         if doc.get_element_by_id("ov-num0").is_some(){
             for i in 0..3{
@@ -223,6 +226,12 @@ impl App{
     }
     pub(super) fn ov_action(&mut self,op:&str)->Result{
         match op{
+            _ if op.starts_with("ov-pause-")=>{
+                let btn=element(&self.document,op)?;
+                let paused=btn.parent_element().unwrap().toggle_attribute("data-paused")?;
+                btn.set_inner_html(if paused{icons::PLAY_CIRCLE}else{icons::PAUSE_CIRCLE});
+                btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves("",true);
+            },
             "ov-eye"=>self.ov.reveal=!self.ov.reveal,
             "ov-ping"=>checks::measure(),
             "ov-refresh"=>{let a=checks::source(0);let b=checks::source(1);checks::lookup(a,true);if a!=b{checks::lookup(b,true)}},
@@ -262,5 +271,72 @@ impl App{
             })?);
         }
         Ok(())
+    }
+}
+
+impl App{
+    fn sidebar_metrics(&self,session:&Session,active:usize)->Result<bool>{
+        let doc=&self.document;
+        let Some(side)=doc.get_element_by_id("ov-side")else{return Ok(false)};
+        let stats=element(doc,"ov-stats")?;
+        let foot=element(doc,"ov-foot")?;
+        let l=self.prefs.language;
+        let m=&session.data.metrics;
+        let expanded=element(doc,"rail")?.has_attribute("data-expanded");
+        let desktop=self.window.inner_width()?.as_f64().unwrap_or(0.)>768.;
+        let display=desktop&&(expanded||self.flag("show-statistics-when-sidebar-collapsed",true));
+        let mode=format!("{display}{expanded}{}{}",m.available,l.text("en","zh"));
+        let changed=stats.get_attribute("data-mode").as_deref()!=Some(&mode);
+        let titles=[l.text("Connections","连接"),l.text("Memory usage","内存使用"),l.text("Download","下载"),l.text("Upload","上传"),l.text("Download speed","下载速度"),l.text("Upload speed","上传速度")];
+        if changed{
+            stats.set_attribute("data-mode",&mode)?;
+            side.set_inner_html("");foot.set_inner_html("");stats.set_inner_html("");
+            if display&&expanded{
+                let mut plots=String::new();
+                for (i,(name,series)) in [(l.text("Traffic","流量"),"0,1"),(titles[1],"2"),(titles[0],"3")].iter().enumerate(){
+                    plots+=&format!("<div><header>{name}");
+                    if i==0&&!m.available{plots+=&format!("</header><center>{}</center></div>",l.text("Unavailable","不可用"));continue}
+                    if i==0{plots+=&format!("<span>{}</span><span>{}</span>",titles[5],titles[4])}
+                    plots+=&format!("</header><button id=ov-pause-{i} data-action=ov-pause-{i} aria-label='{} {name}' aria-pressed=false>{}</button><div class=ov-plot><canvas role=img aria-label='{name}' data-series='{series}'></canvas></div></div>",l.text("Pause","暂停"),icons::PAUSE_CIRCLE);
+                }
+                side.set_inner_html(&plots);
+                foot.set_inner_html(&format!("{}<span id=ov-sver></span><small id=ov-sapi></small>",include_str!("sing-box.svg")));
+                stats.set_inner_html(&titles.iter().enumerate().map(|(i,t)|format!("<div>{t}<div id=ov-v{i}></div></div>")).collect::<String>());
+            }else if display{
+                stats.set_inner_html(&[icons::ARROWS_RIGHT_LEFT,icons::ARROW_DOWN,icons::ARROW_UP,icons::CPU_CHIP].iter().enumerate().map(|(i,svg)|format!("<div id=ov-g{i}>{svg}<span id=ov-v{i}></span><small id=ov-u{i}></small><small id=ov-t{i}></small></div>")).collect::<String>());
+            }
+        }
+        if !display{return Ok(changed)}
+        let speed=|i|units(m.speed[i],false,true,true);
+        let values=[(active.to_string(),String::new()),units(m.memory,true,false,true),units(m.totals[1],false,false,true),units(m.totals[0],false,false,true),speed(1),speed(0)];
+        let full=|i:usize|format!("{} {}",values[i].0,values[i].1).trim_end().to_string();
+        if expanded{
+            let count=setting("number-of-charts-in-sidebar").and_then(|s|s.parse::<usize>().ok()).unwrap_or(1).clamp(1,3);
+            side.set_attribute("style",&format!("height:{}px",count*120))?;
+            let mut ver=String::new();let mut api=String::new();
+            if session.phase==Phase::Online&&let Some(v)=&session.data.version{ver=format!("sing-box {}",v.version);api=format!("API v{}",v.api)}
+            update(doc,"ov-sver",&ver);update(doc,"ov-sapi",&api);
+            element(doc,"ov-sver")?.set_attribute("title",&ver)?;
+            foot.toggle_attribute_with_force("hidden",ver.is_empty())?;
+            for i in 0..6{
+                let id=format!("ov-v{i}");
+                if i>=2&&!m.available{
+                    update(doc,&id,l.text("Unavailable","不可用"));
+                    element(doc,&id)?.set_attribute("title",l.text("Traffic statistics unavailable on this backend","当前后端未提供流量统计"))?;
+                }else{update(doc,&id,&full(i))}
+            }
+        }else{
+            for (i,n) in [0,4,5,1].into_iter().enumerate(){
+                let missing=n>1&&!m.available;
+                let total=if n>1&&!missing{full(n-2)}else{String::new()};
+                let tip=if missing{format!("{} · {}",titles[n],l.text("Unavailable","不可用"))}else if n>1{format!("{} · {} {total}",titles[n],titles[n-2])}else{titles[n].into()};
+                let g=element(doc,&format!("ov-g{i}"))?;
+                g.set_attribute("aria-label",&tip)?;g.set_attribute("title",&tip)?;
+                update(doc,&format!("ov-v{i}"),if missing{"—"}else{&values[n].0});
+                update(doc,&format!("ov-u{i}"),if missing{""}else{&values[n].1});
+                update(doc,&format!("ov-t{i}"),&total);
+            }
+        }
+        Ok(changed)
     }
 }

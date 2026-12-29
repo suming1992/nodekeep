@@ -47,7 +47,7 @@ pub fn shell() -> impl IntoView {
                     </a>
                 }).collect_view()}
             </nav>
-            <div id="rail-actions">
+            <div id="ov-side"></div><div id="rail-actions"><div id="ov-stats"></div><div id="ov-foot"></div>
                 <button id="backend-toggle">
                     <i inner_html=icons::SERVER></i><span class="phase-dot"></span>
                     <span id="backend-name"></span><i inner_html=icons::CHEVRON_UP_DOWN></i>
