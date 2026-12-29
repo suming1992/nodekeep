@@ -48,10 +48,11 @@ fn children(parent:&Element, stage:&Node)->Result {
 pub fn notice(id:&str,text:&str,kind:&str){
     render_notice(id,text,kind,None)
 }
-pub fn switch_notice(name:&str,address:Option<&str>,status:&str,kind:&str){
-    render_notice("switch",status,kind,Some((name,address)))
+pub struct Switched<'a>{pub title:&'a str,pub name:&'a str,pub address:Option<&'a str>,pub latency:Option<String>,pub version:Option<String>}
+pub fn switch_notice(s:&Switched,status:&str,kind:&str){
+    render_notice("switch",status,kind,Some(s))
 }
-fn render_notice(id:&str,text:&str,kind:&str,switch:Option<(&str,Option<&str>)>){
+fn render_notice(id:&str,text:&str,kind:&str,switch:Option<&Switched>){
     let Some(doc)=web_sys::window().and_then(|w|w.document()) else{return};
     let Some(host)=doc.get_element_by_id("ui-messages") else{return};
     let mut current=host.first_element_child();
@@ -73,18 +74,16 @@ fn render_notice(id:&str,text:&str,kind:&str,switch:Option<(&str,Option<&str>)>)
     let icon=match kind{"ok"=>icons::CHECK,"info"=>icons::INFORMATION_CIRCLE,_=>icons::EXCLAMATION_TRIANGLE};
     el.set_inner_html(&format!(r#"<i>{icon}</i><span></span><button aria-label="关闭 / Close">{}</button>"#,icons::X_MARK));
     let Ok(Some(label))=el.query_selector("span") else{return};
-    if let Some((name,address))=switch{
-        let part=|class:&str,value:&str|{
-            if let Ok(node)=doc.create_element("span"){
-                node.set_class_name(class);
-                node.set_text_content(Some(value));
-                let _=label.append_child(&node);
-            }
-        };
-        part("switch-name",name);
-        if let Some(url)=address{part("switch-address",&format!(" · {url}"))}
-        part("switch-state",&format!(" · {text}"));
-    }else{label.set_text_content(Some(text))}
+if let Some(s)=switch{
+    let busy=kind=="info";
+    let mark=match kind{"info"=>"<span class=ui-spin></span>","ok"=>icons::CHECK_CIRCLE,_=>icons::EXCLAMATION_TRIANGLE};
+    let dots=if busy{"<span class=switch-dots>...</span>"}else{""}; // 桌面是“正在连接...”，手机不带点
+    let address=s.address.map(|v|format!("<span class=switch-address><b> · </b>{}</span>",escape(v))).unwrap_or_default();
+    let latency=s.latency.as_ref().filter(|_|!busy).map(|v|format!("<small><b> · </b>{v}</small>")).unwrap_or_default();
+    let version=s.version.as_ref().filter(|_|!busy).map(|v|format!("<span class=switch-version>sing-box {}</span>",escape(v))).unwrap_or_default();
+    label.set_inner_html(&format!("<span class=switch-title>{}{}</span><span class=switch-name>{}</span>{address}<span class=switch-state>{mark}<b> · </b><span>{}{dots}</span>{latency}{version}</span>",
+        icons::ARROWS_RIGHT_LEFT,escape(s.title),escape(s.name),escape(text)));
+}else{label.set_text_content(Some(text))}
     let _=host.insert_before(&el,host.first_child().as_ref());
     if kind!="info" && reduced_motion() && let Some(w)=web_sys::window(){
         let done=wasm_bindgen::closure::Closure::once_into_js(move ||el.remove());

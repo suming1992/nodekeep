@@ -4,8 +4,11 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController,HtmlInputElement,HtmlDialogElement,PointerEvent,Url};
 type Res<T=()> = Result<T,JsValue>;
 
+#[derive(Clone,Copy,Default,PartialEq)]
+enum Wait { #[default] No, Auto, Sent }
 #[derive(Default)]
 pub(super) struct Manager {
+    wait:Wait,
     serial:u64,
     pending:Option<AbortController>,
     checks:Vec<AbortController>,
@@ -48,9 +51,9 @@ pub(crate) fn name(b:&Backend)->String{
         let f=Fields::new(Some(b));format!("{}:{}",f.host,f.port)
     })
 }
-fn switch_notice(b:&Backend,status:&str,kind:&str){
+fn switch_notice(b:&Backend,status:&str,kind:&str,title:&str,latency:Option<String>,version:Option<String>){
     let address=b.label.as_deref().filter(|v|!v.is_empty()).map(|_|b.endpoint.as_str());
-    ui::switch_notice(&name(b),address,status,kind)
+    ui::switch_notice(&ui::Switched{title,name:&name(b),address,latency,version},status,kind)
 }
 fn field(doc:&Document,id:&str)->Res<HtmlInputElement>{
     element(doc,id)?.dyn_into().map_err(Into::into)
@@ -62,6 +65,7 @@ impl App{
     fn cancel_probe(&mut self){
         for check in self.manager.checks.drain(..){check.abort()}
         self.manager.serial+=1;
+        self.manager.wait=Wait::No;
         if let Some(c)=self.manager.pending.take(){c.abort()}
     }
     pub(super) fn reset_manager(&mut self){
@@ -168,12 +172,45 @@ impl App{
     fn legacy_blocked(&self)->bool{
         self.storage.as_ref().is_some_and(|s|s.get_item("setup/api-list").ok().flatten().is_some_and(|v|v!="[]")&&self.prefs.backends.is_empty())
     }
+    fn waiting(&mut self,w:Wait)->Res{
+        self.manager.wait=w;
+        let save=element(&self.document,"be-save")?;
+        if w==Wait::No{save.remove_attribute("aria-disabled")}else{save.set_attribute("aria-disabled","true")}
+    }
+    fn probe_error(&self,badge:&str,detail:&str,password:bool)->Res{
+        let state=element(&self.document,"be-state")?;
+        state.set_attribute("data-phase",if password{"password"}else{"failed"})?;
+        state.set_attribute("data-badge",badge)?;
+        state.set_text_content(Some(detail));
+        state.insert_adjacent_html("afterbegin",&format!("<b>{}{}</b>",icons::EXCLAMATION_TRIANGLE,escape(badge)))
+    }
+    fn edited(&mut self,id:&str)->Res{
+        if self.manager.wait==Wait::No{
+            if id=="be-label"{return Ok(())}
+            if id=="token"{
+                let phase=element(&self.document,"be-state")?.get_attribute("data-phase");
+                let refused=phase.as_deref()==Some("failed")&&element(&self.document,"token")?.has_attribute("data-invalid");
+                if refused||phase.as_deref()==Some("password"){
+                    self.values(false)?;
+                    if refused{
+                        let l=self.prefs.language;
+                        self.probe_error(l.text("Password","需要密码"),l.text("Password required. Save or retry to authenticate.","需要密码，请保存或立即重试以验证"),true)?;
+                    }
+                    return Ok(())
+                }
+            }
+        }
+        self.schedule()
+    }
     pub(super) fn schedule(&mut self)->Res{
         self.cancel_probe();
         let serial=self.manager.serial;
-        self.values(false)?;
-        element(&self.document,"be-state")?.remove_attribute("data-badge")?;
-        set_text(&self.document,"be-state","");
+        let ready=self.values(false)?.is_some();
+        let state=element(&self.document,"be-state")?;
+        state.remove_attribute("data-badge")?;
+        state.remove_attribute("data-phase")?;
+        state.set_text_content(Some(if ready{self.prefs.language.text("Checking…","检查中...")}else{""}));
+        self.waiting(if ready{Wait::Auto}else{Wait::No})?;
         let cb=Closure::once_into_js(move||run(|a|{
             if a.manager.serial==serial{a.check_form(Check::Preview)?}
             Ok(())
@@ -182,14 +219,16 @@ impl App{
         Ok(())
     }
     fn check_form(&mut self,mode:Check)->Res{
+        if self.manager.wait==Wait::Sent&&matches!(mode,Check::Save|Check::Retry){return Ok(())}
         self.cancel_probe();
-        let Some(b)=self.values(true)?else{return Ok(())};
+        let Some(b)=self.values(true)?else{return self.waiting(Wait::No)};
         let serial=self.manager.serial;
         let ctrl=AbortController::new()?;
         self.manager.pending=Some(ctrl.clone());
         let w=self.window.clone();
         set_text(&self.document,"be-state",self.prefs.language.text("Checking…","检查中..."));
-        element(&self.document,"be-save")?.toggle_attribute_with_force("disabled",mode!=Check::Preview)?;
+        element(&self.document,"be-state")?.remove_attribute("data-phase")?;
+        self.waiting(if mode==Check::Save{Wait::Sent}else{Wait::Auto})?;
         let start=monotonic_ms();
         spawn_local(async move{
             let password=(mode!=Check::Preview).then_some(b.password.as_str());
@@ -197,16 +236,25 @@ impl App{
             run(move|a|{
                 if a.manager.serial!=serial{return Ok(())}
                 a.manager.pending=None;
-                let t=|e,c|a.prefs.language.text(e,c);
+                let lang=a.prefs.language;
+                let t=|e,c|lang.text(e,c);
+                if a.values(true)?.as_ref()!=Some(&b){return a.schedule()}
+                a.waiting(Wait::No)?;
                 let doc=&a.document;
-                if a.values(true)?.as_ref()!=Some(&b){return Ok(())}
                 let state=element(doc,"be-state")?;
-                element(doc,"backend-form")?.query_selector("[data-action=be-retry]")?.unwrap().toggle_attribute_with_force("hidden",result.is_ok())?;
-                state.remove_attribute("data-badge")?;state.set_attribute("data-phase",if result.is_ok(){"online"}else{"failed"})?;
+                let retry=element(doc,"backend-form")?.query_selector("[data-action=be-retry]")?.ok_or("Missing retry")?;
+                let save=element(doc,"be-save")?;
+                if result.is_ok()&&doc.active_element().is_some_and(|v|v==retry){
+                    save.unchecked_ref::<HtmlElement>().focus()?
+                }
+                retry.toggle_attribute_with_force("hidden",result.is_ok())?;
                 match result{
                     Ok(_)=>{
-                        set_text(doc,"be-state",&format!("{} · {:.0} ms",t("Connected","连接正常"),monotonic_ms()-start));
+                        state.remove_attribute("data-badge")?;
+                        state.set_attribute("data-phase","online")?;
+                        set_text(doc,"be-state",&format!("{} ",t("Connected","连接正常")));
                         state.insert_adjacent_html("afterbegin",icons::CHECK_CIRCLE)?;
+                        state.insert_adjacent_html("beforeend",&format!("<small class=be-latency>· {:.0} ms</small>",monotonic_ms()-start))?;
                         if matches!(mode,Check::Save|Check::Login(_)){a.save_backend(b)?}
                     }
                     Err(err)=>{
@@ -215,17 +263,27 @@ impl App{
                             return a.check_form(Check::Login(false))
                         }
                         let auth=matches!(err.as_str(),"GetVersion HTTP status 401"|"GetVersion HTTP status 403"|"GetVersion gRPC status 16"|"GetVersion gRPC status 7");
-                        let reason=if auth&&mode==Check::Preview{t("Password required. Save or retry to authenticate.","需要密码，请保存或立即重试以验证")}
-                            else if auth{t("Authentication failed","密码不对，后端拒绝了这次请求")}
-                            else if !w.navigator().on_line(){t("Offline","浏览器当前处于离线状态，请检查网络连接")}
-                            else if monotonic_ms()-start>=7900.{t("Timed out","连接超时，后端没有在规定时间内响应")}
-                            else if err.contains("404")||err.ends_with("status 12"){t("Incorrect protocol or path","协议或路径不符")}
-                            else{t("Cannot connect. Check host and port.","后端连不上，请检查地址与端口是否正确、内核是否在运行")};
-                        element(doc,"be-save")?.toggle_attribute_with_force("disabled",!auth)?;
-                        if auth&&mode==Check::Preview{state.set_attribute("data-phase","password")?}
-                        state.set_attribute("data-badge",if auth{t("Password","需要密码")}else{t("Unavailable","无法连接")})?;
-                        set_text(doc,"be-state",reason);
-                        state.insert_adjacent_html("afterbegin",&format!("<b>{}{}</b>",icons::EXCLAMATION_TRIANGLE,state.get_attribute("data-badge").unwrap_or_default()))?;
+                        let late=monotonic_ms()-start>=7900.;
+                        let wrong=err.contains("404")||err.ends_with("status 12")||err=="invalid GetVersion response";
+                        let (badge,text)=if auth&&mode==Check::Preview{
+                            (t("Password","需要密码"),t("Password required. Save or retry to authenticate.","需要密码，请保存或立即重试以验证").to_owned())
+                        }else if auth{
+                            (t("Auth failed","认证失败"),t("Wrong password: the backend rejected the credentials.","密码不对，后端拒绝了这次请求").to_owned())
+                        }else if !w.navigator().on_line(){
+                            (t("Unreachable","无法连接"),t("The browser is offline; check your network connection.","浏览器当前处于离线状态，请检查网络连接").to_owned())
+                        }else if late{
+                            (t("Timed out","连接超时"),t("The backend did not respond in time.","后端没有在规定时间内响应").to_owned())
+                        }else if wrong{
+                            let raw=err.replace("GetVersion HTTP status","HTTP").replace("GetVersion gRPC status","gRPC");
+                            (t("Protocol mismatch","协议或路径不符"),format!("{raw} — {}",t("the address is reachable but is not this API, or the path is wrong.","地址能连上，但对面不是这个 API，或者路径写错了")))
+                        }else{
+                            (t("Unreachable","无法连接"),t("The backend is unreachable; check that the address and port are correct and that the core is running.","后端连不上，请检查地址与端口是否正确、内核是否在运行").to_owned())
+                        };
+                        a.probe_error(badge,&text,auth&&mode==Check::Preview)?;
+                        if !auth&&doc.active_element().is_some_and(|v|v==save){
+                            retry.unchecked_ref::<HtmlElement>().focus()?
+                        }
+                        save.toggle_attribute_with_force("disabled",!auth)?;
                         if auth&&mode!=Check::Preview{element(doc,"token")?.set_attribute("data-invalid","")?}
                     }
                 }
@@ -300,7 +358,7 @@ impl App{
             if self.route==Some(Route::Setup){self.window.location().set_hash("/proxies")?}
             self.manager.switching=true;
             self.phase=None;
-            if let Some(target)=self.prefs.active_backend(){switch_notice(target,self.prefs.language.text("Connecting","正在连接"),"info")}
+            if let Some(target)=self.prefs.active_backend(){switch_notice(target,self.prefs.language.text("Connecting","正在连接"),"info",self.prefs.language.text("Backend switched","已切换后端"),None,None)}
         }
         Ok(())
     }
@@ -418,7 +476,8 @@ impl App{
             "be-add"=>self.show_form(None,false),
             "be-close"=>{self.dialog("be-manager")?.close();Ok(())},
             "be-retry"=>self.check_form(Check::Retry),
-            "be-submit"=>self.check_form(Check::Save),
+            "be-submit" if self.manager.wait==Wait::Auto=>Ok(()),
+            "be-submit"|"be-enter"=>self.check_form(Check::Save),
             "be-try"=>{self.change_connection(self.prefs.active_backend().cloned());self.refresh()},
             "be-race"=>{self.race();Ok(())},
             _=>{
@@ -447,8 +506,11 @@ impl App{
         if self.manager.switching&&phase!=Phase::Connecting&&let Some(b)=self.prefs.active_backend(){
             self.manager.switching=false;
             let l=self.prefs.language;
-            let (msg,kind)=if phase==Phase::Online{(format!("{} · {:.0} ms",l.text("Connected","连接正常"),self.session.borrow().data.probe_ms),"ok")}else{(l.text("Unavailable","无法连接").into(),"failure")};
-            switch_notice(b,&msg,kind);
+            let (msg,kind,latency,version)=if phase==Phase::Online{
+                let session=self.session.borrow();
+                (l.text("Connected","连接正常"),"ok",Some(format!("{:.0} ms",session.data.probe_ms)),session.data.version.as_ref().map(|v|v.version.clone()))
+            }else{(l.text("Unavailable","无法连接"),"failure",None,None)};
+            switch_notice(b,msg,kind,l.text("Backend switched","已切换后端"),latency,version);
         }
         if let Some(b)=self.prefs.active_backend(){
             set_text(&self.document,"be-current",&name(b));
@@ -478,7 +540,7 @@ impl App{
         }
         html.push_str(&format!("<button data-action=be-list>{}</button>",t("Manage backends","管理后端")));
         fail.set_inner_html(&html);
-        if !fail.open(){fail.show_modal()?}
+        if !fail.open(){fail.show_modal()?;fail.focus()?}
         Ok(())
     }
     pub(super) fn install(&mut self,host:&HtmlElement)->Res{
@@ -508,7 +570,16 @@ impl App{
             if e.target().is_some_and(|t|t.unchecked_into::<Element>().matches(":popover-open").unwrap_or(false)){run(|a|a.list(false))}
         })?);
         self.listeners.push(Listener::new(host,"input",|e|{
-            if e.target().is_some_and(|t|t.unchecked_into::<Element>().closest("#backend-form").ok().flatten().is_some()){run(|a|a.schedule())}
+            if let Some(t)=e.target().and_then(|v|v.dyn_into::<Element>().ok())&&t.closest("#backend-form").ok().flatten().is_some(){run(|a|a.edited(&t.id()))}
+        })?);
+        self.listeners.push(Listener::new(host,"keydown",|e|{
+            let k=e.unchecked_ref::<web_sys::KeyboardEvent>();
+            if k.key()!="Enter"{return}
+            if e.target().is_some_and(|t|{let t=t.unchecked_into::<Element>();t.tag_name()=="INPUT"&&t.closest("#be-start #backend-form").ok().flatten().is_some()}){
+                e.prevent_default(); // 不走浏览器自带的提交，不然分不清是格子里的回车还是点按钮
+                if k.is_composing()||k.key_code()==229||k.repeat(){return}
+                run(|a|a.backend_action("be-enter"))
+            }
         })?);
         self.listeners.push(Listener::new(&dialog,"keydown",|e|{
             if e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Enter"&&e.target().is_some_and(|t|t.unchecked_into::<Element>().tag_name()=="INPUT"){e.prevent_default()}

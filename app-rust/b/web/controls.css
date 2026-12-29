@@ -731,3 +731,37 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
 /* 46 手机底部导航：底和原版一样厚，新版原来又打了两折。外层的毛玻璃、光边、影子不动；
    去掉里面那层重复的毛玻璃，不然会叠出一块方角的深底 */
 @media(max-width:768px){[data-wall] #rail{background:var(--background)}[data-wall] #primary-nav{backdrop-filter:none}}
+/* 和代码一起加。单独加，桌面的切换提示会排乱 */
+/* 等结果时的“保存”“提交”：样子和不能点一样，但焦点还在 */
+:is(#be-manager,#be-start) .be-primary[aria-disabled=true]:is(*,:hover,:active){opacity:1;cursor:default;background:color-mix(in srgb,var(--text) 10%,transparent);color:color-mix(in srgb,var(--text) 20%,transparent)}
+/* 延迟数字 */
+.be-card #be-state .be-latency{display:inline;font-size:inherit;line-height:inherit;color:var(--theme-meta)}
+/* “后端”那一行 */
+#settings .st-backend a b{font-weight:600}
+#settings .st-backend .st-version{white-space:nowrap;color:color-mix(in srgb,var(--text) 60%,transparent)}
+#settings .st-backend #be-version{margin-left:0}
+/* 连接失败页，焦点在弹窗上时不画圈 */
+#be-failure:focus{outline:0}
+/* 切换后端的提示：手机不变，新加的几样先藏起来；桌面分行 */
+@media(max-width:768px){#ui-messages :is(.switch-title,.switch-version,.switch-dots,.switch-state>svg,.switch-state>.ui-spin){display:none}}
+#ui-messages .switch-state :is(b,small){font:inherit}
+@media(min-width:769px){
+ #ui-messages [data-key=switch]{align-items:flex-start;padding:12px 12px 12px 28px}
+ #ui-messages [data-key=switch]:before{left:12px}
+ #ui-messages [data-key=switch]:after{background:none}
+ #ui-messages [data-key=switch]>i,#ui-messages :is(.switch-address,.switch-state) b{display:none}
+ #ui-messages [data-key=switch]>span{display:grid;gap:4px;flex:1;min-width:0;white-space:nowrap}
+ #ui-messages :is(.switch-title,.switch-state){display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px}
+ #ui-messages .switch-title{min-height:20px}
+ #ui-messages :is(.switch-title,.switch-address,.switch-state){color:var(--theme-meta)}
+ #ui-messages [data-key=switch].info{--accent:var(--color-primary)}
+ #ui-messages .switch-name{display:block;line-height:20px}
+ #ui-messages .switch-address{font-size:12px;line-height:16px;overflow:hidden;text-overflow:ellipsis}
+ #ui-messages .switch-state{margin-top:4px}
+ #ui-messages .ok .switch-state{color:light-dark(#218447,var(--color-success,#30d158))}
+ #ui-messages .switch-state :is(small,.switch-version){color:var(--theme-meta)}
+ #ui-messages .switch-state>svg{display:block}
+ #ui-messages .switch-state>.ui-spin{display:inline-flex;color:var(--color-primary)}
+ #ui-messages .switch-version{display:inline;margin-left:auto}
+ #ui-messages [data-key=switch]>button{width:24px;height:24px;margin:-2px -4px 0 0;border-radius:50%}
+}

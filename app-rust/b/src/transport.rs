@@ -127,7 +127,7 @@ async fn probe_inner(
             Ok(true)
         }).is_err() {
             controller.abort();
-            return Err(failed.into());
+            return Err("invalid GetVersion response".into());
         }
     }
     match (status, version, reader.partial()) {
