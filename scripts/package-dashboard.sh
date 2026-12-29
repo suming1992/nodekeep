@@ -40,7 +40,7 @@ for name in MiSans-License.pdf sing-box-LICENSE.txt; do
     cmp "$root/app-rust/b/licenses/$name" "dist/licenses/$name"
 done
 sha() { node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex"))' "$1"; }
-zip -Xqr dist.zip dist
+python3 -B "$root/scripts/dashboard-zip.py"
 digest=$(sha dist.zip)
 printf '%s  dist.zip\n' "$digest" > dist.zip.sha256
 manifest=$(node "$root/scripts/nk-archive-verify.mjs" verify-dist --zip dist.zip \
@@ -54,7 +54,7 @@ short_sha=$short
 event_sha=$head
 pr_head=
 ref=$ref
-event_name=${GITHUB_EVENT_NAME:-local}
+event_name=local
 repository=$repository
 version=$version
 dist_file_count=$(find dist -type f | wc -l | tr -d ' ')
@@ -63,6 +63,6 @@ third_party_notices_sha256=$(sha dist/THIRD_PARTY_NOTICES.md)
 dist_manifest_sha256=$manifest
 dist_zip_sha256=$digest
 distributable=false
-distribution_channel=local
+distribution_channel=stable
 distribution_note=Internal verification only
 INFO
