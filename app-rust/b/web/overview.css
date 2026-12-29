@@ -195,3 +195,5 @@
 .earth-card[data-full]{position:fixed;inset:0;z-index:200;border-radius:0;display:flex;flex-direction:column}
 .earth-card[data-full] #ov-earth{flex:1}
 @container(max-width:270px){.earth-tools{gap:2px}}
+.earth-names{position:absolute;inset:0;pointer-events:none}
+.earth-names span{position:absolute;top:0;left:0;white-space:nowrap;line-height:10px;font-size:10px;font-weight:600;padding:4px 6px;border-radius:6px;backdrop-filter:blur(8px);box-shadow:0 1px 2px #0001;background:color-mix(in srgb,var(--panel) 80%,transparent)}

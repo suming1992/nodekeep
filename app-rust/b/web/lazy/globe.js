@@ -91,10 +91,111 @@ export async function mount(root,wasm,outline,notify){
     }
     ctx.clearRect(0,0,width,height)
     phase=(now-updated)/850
+    names.hidden=moving||!points.length
+    if(names.hidden){hits=[];if(tip)tip.hidden=true;pin=false}
     if(!moving&&points.length)routes(az,tilt,d,stars,dark,now)
     if(drag||mix!==Number(flat)||!reduced.matches&&(rotating&&!flat||stars||points.length&&phase<1))request()
   }
-  function routes(){}
+  const names=document.createElement('div')
+  names.className='earth-names';overlay.after(names)
+  const tip=root.querySelector('#earth-tip'),zh=document.documentElement.lang.startsWith('zh')
+  const t=(en,cn)=>zh?cn:en
+  const wheel=root.querySelector('.earth-wheel')
+  if(wheel)wheel.textContent=t('Hold {k} and scroll to zoom the map','按住 {k} 并滚动以缩放地图').replace('{k}',/Mac/.test(navigator.platform)?'⌘':'Ctrl')
+  let hits=[],pin=false,down
+  function routes(az,tilt,d,stars,dark,now){
+    hits=[]
+    const lines=[],dots=[],origin=points[0]
+    const project=(pt,v)=>{
+      const at=m.project(m.angle(pt.lng*rad-home),pt.lat*rad,homeLat,v,flat,az,tilt,d,width,height,panX,panY)
+      return Array.from(new Float64Array(m.memory.buffer,at,4))
+    }
+    const start=project(origin,0)
+    for(const [index,pt] of points.entries()){
+      const coords=index?project(pt,1):start
+      if(coords[3]&&coords[0]>=0&&coords[0]<=width&&coords[1]>=0&&coords[1]<=height){
+        const color=pt.direct?'#ff9f43':index?'#79d8ff':'white'
+        const dot={pt,x:coords[0],y:coords[1],r:.011*coords[2]*(index?1:1.18),color,index}
+        dots.push(dot);hits.push(dot)
+      }
+      if(!index)continue
+      const path=new Path2D(),flow=new Path2D()
+      let last,inside=false
+      const progress=phase*1.14
+      for(let j=0;j<=36;j++){
+        const v=j/36,next=j===36?coords:project(pt,v)
+        if(next[3]){
+          if(last?.[3])path.lineTo(next[0],next[1]);else path.moveTo(next[0],next[1])
+          const lit=!reduced.matches&&phase>=0&&phase<1&&((pt.up&&v<=progress&&v>=progress-.14)||(pt.down&&1-v<=progress&&1-v>=progress-.14))
+          if(lit){if(inside)flow.lineTo(next[0],next[1]);else flow.moveTo(next[0],next[1])}
+          inside=lit
+        }else inside=false
+        last=next
+      }
+      const gradient=ctx.createLinearGradient(start[0],start[1],coords[0],coords[1])
+      gradient.addColorStop(0,pt.direct?'#ffd09a':'#b8f7ff');gradient.addColorStop(1,pt.direct?'#ff7a1a':'#4f9dff')
+      lines.push({path,flow,gradient,shine:pt.direct?'#ff9f43':stars||dark?'white':'#5ad9ef'})
+    }
+    ctx.lineCap='round';ctx.lineJoin='round'
+    function strokes(lit,w,opacity,add){
+      ctx.globalCompositeOperation=add?'lighter':'source-over';ctx.globalAlpha=opacity;ctx.lineWidth=w
+      for(const l of lines){ctx.strokeStyle=lit?l.shine:l.gradient;ctx.stroke(lit?l.flow:l.path)}
+    }
+    if(stars)strokes(false,5.5,.26,true)
+    strokes(false,1.45,.96,false)
+    if(stars)strokes(true,9,.3,true)
+    strokes(true,2.6,.96,stars)
+    ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
+    for(const dot of dots){
+      ctx.fillStyle=dot.color;ctx.beginPath();ctx.arc(dot.x,dot.y,dot.r,0,pi*2);ctx.fill()
+      if(stars){
+        const radius=dot.r*2.91,g=ctx.createRadialGradient(dot.x,dot.y,0,dot.x,dot.y,radius)
+        g.addColorStop(0,!dot.index?'#a9e9ff':dot.pt.direct?'#ff7a1a':'#3fa8ff');g.addColorStop(1,'transparent')
+        ctx.globalAlpha=.82+.18*Math.sin(.0021*now);ctx.globalCompositeOperation='lighter';ctx.fillStyle=g
+        ctx.fillRect(dot.x-radius,dot.y-radius,2*radius,2*radius);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
+      }
+    }
+    const scale=1-(flat?(d/base-.35)/.8:(d-2.65)/4.85)
+    const max=Math.round(3+(Math.max(3,Math.min(64,Math.floor(width*height/5500)))-3)*scale*scale)
+    const used=[]
+    ctx.font='600 10px '+getComputedStyle(root).fontFamily
+    if(labels)for(const dot of dots){
+      const city=dot.pt.city
+      if(!city||used.length>=max)continue
+      const w=12+ctx.measureText(city).width,x=dot.x-w/2,y=dot.y-27
+      if(used.some(b=>Math.abs(b.y-y)<22&&b.x<x+w+4&&x<b.x+b.w+4))continue
+      let label=names.children[used.length]
+      if(!label){label=document.createElement('span');names.append(label)}
+      if(label.textContent!==city)label.textContent=city
+      label.style.transform='translate('+x+'px,'+y+'px)'
+      used.push({x,y,w})
+    }
+    while(names.children.length>used.length)names.lastChild.remove()
+  }
+  function details(e){
+    if(!tip)return
+    const x=e.offsetX,y=e.offsetY,dot=hits.find(a=>Math.hypot(a.x-x,a.y-y)<=Math.max(6,a.r))
+    overlay.style.cursor=dot?'pointer':'default'
+    tip.hidden=!dot
+    if(!dot)return
+    const {pt,index}=dot
+    const title=document.createElement('strong')
+    title.textContent=[pt.city,pt.country].filter(Boolean).join(' · ')
+    tip.replaceChildren(title)
+    tip.append(t('\nRole: ','\n角色：')+(!index?t('Local','本机'):pt.direct?t('Direct','直连'):t('Proxied','经代理'))+t('\nConnections: ','\n连接数：')+pt.count)
+    if(pt.hosts?.length){
+      tip.append(document.createElement('hr'),t('Top 5 hosts by download','下载量 Top 5 Host'))
+      for(const [host,n] of pt.hosts){
+        const line=document.createElement('code')
+        let v=n,i=0;while(v>=1000&&i<6){v/=1000;i++}
+        line.textContent='\n'+host+'  '+Number(v.toPrecision(3))+' '+['B','kB','MB','GB','TB','PB','EB'][i]
+        tip.append(line)
+      }
+    }
+    const place=(x,n,w)=>Math.max(8,Math.min(w-n-8,x+n+20>w?x-n-12:x+12))
+    tip.style.left=place(x,tip.offsetWidth,width)+'px';tip.style.top=place(y,tip.offsetHeight,height)+'px'
+  }
+
   function zoom(delta){
     if(mix!==Number(flat))return
     if(flat)mapDistance=m.zoom(mapDistance,delta,base)
@@ -103,6 +204,10 @@ export async function mount(root,wasm,outline,notify){
   }
   const listeners=new AbortController(),signal=listeners.signal
   function on(el,event,cb){el.addEventListener(event,cb,{signal,passive:false})}
+  on(overlay,'pointerdown',e=>{down=[e.clientX,e.clientY]})
+  on(overlay,'pointermove',e=>{if(!pin&&!fingers.size)details(e)})
+  on(overlay,'pointerleave',()=>{if(!pin&&tip)tip.hidden=true})
+  on(overlay,'pointerup',e=>{if(tip&&down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<5){details(e);pin=!tip.hidden}})
   on(overlay,'wheel',e=>{
     e.preventDefault()
     if(e.ctrlKey||e.metaKey)zoom(e.deltaY*(e.ctrlKey&&Math.abs(e.deltaY)<20?10:1))
