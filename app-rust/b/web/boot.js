@@ -625,43 +625,6 @@ window.nkThemePreset=name=>{
   return JSON.stringify(values)
 }
 
-try {
-  const { default: init, connect_setup } = await import('./dashboard.js')
-  if (login) app.dataset.login = ''
-  await init()
-  if (login) {
-    const local = !query.has('hostname')
-    connect_setup(JSON.stringify({
-      protocol: local ? location.protocol.slice(0,-1) : query.get('protocol') || 'http',
-      host: local ? location.hostname : query.get('hostname'),
-      port: local ? location.port || (location.protocol === 'https:' ? '443' : '80') : query.get('port') ?? '9090',
-      path: query.get('secondaryPath') || '', password: query.get('secret') || '',
-      label: query.get('label') || '', local,
-    }))
-    query.delete('secret')
-    fragment.delete('secret')
-  }
-  app.hidden = false
-  recovery.hidden = true
-  const root = document.documentElement
-  if (window.isSecureContext && 'serviceWorker' in navigator) {
-    try {
-      const registration = await navigator.serviceWorker.register('./sw.js', {
-        scope: './',
-        updateViaCache: 'none',
-      })
-      if (registration.active) void registration.update().catch(() => {})
-      root.dataset.offline = 'registered'
-    } catch {
-      root.dataset.offline = 'registration-failed'
-    }
-  } else {
-    root.dataset.offline = 'unavailable'
-  }
-} catch {
-  fail('load')
-}
-
 // Canvas layout uses the same 32 alternating relaxation passes as the design fixture.
 function flowLayout(rows,w,h){
   const nodes=[],edges=[],ids=new Map(),counts=new Map()
@@ -820,3 +783,41 @@ window.nkTopology=(json,labels)=>{
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('#ov-flow[data-full] #ov-full')?.click()})
 new MutationObserver(()=>{if(flowView&&!flowView.el.isConnected){flowView.close();flowView=null}}).observe(document.body,{subtree:true,childList:true})
+
+try {
+  const { default: init, connect_setup } = await import('./dashboard.js')
+  if (login) app.dataset.login = ''
+  await init()
+  if (login) {
+    const local = !query.has('hostname')
+    connect_setup(JSON.stringify({
+      protocol: local ? location.protocol.slice(0,-1) : query.get('protocol') || 'http',
+      host: local ? location.hostname : query.get('hostname'),
+      port: local ? location.port || (location.protocol === 'https:' ? '443' : '80') : query.get('port') ?? '9090',
+      path: query.get('secondaryPath') || '', password: query.get('secret') || '',
+      label: query.get('label') || '', local,
+    }))
+    query.delete('secret')
+    fragment.delete('secret')
+  }
+  app.hidden = false
+  recovery.hidden = true
+  const root = document.documentElement
+  if (window.isSecureContext && 'serviceWorker' in navigator) {
+    try {
+      const registration = await navigator.serviceWorker.register('./sw.js', {
+        scope: './',
+        updateViaCache: 'none',
+      })
+      if (registration.active) void registration.update().catch(() => {})
+      root.dataset.offline = 'registered'
+    } catch {
+      root.dataset.offline = 'registration-failed'
+    }
+  } else {
+    root.dataset.offline = 'unavailable'
+  }
+} catch {
+  fail('load')
+}
+
