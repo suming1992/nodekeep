@@ -28,6 +28,8 @@ pub struct Record {
     pub groups:[Group;5],
     pub started:i64,
     pub revision:u64,
+    #[serde(default)]
+    pub recent:std::collections::VecDeque<String>,
 }
 impl Record {
     pub fn append(&mut self,r:&Row){
@@ -72,8 +74,22 @@ mod database {
         #[wasm_bindgen(catch,js_name=nkHistory)]
         async fn transact(id:&str,mode:&str,body:&str)->Result<JsValue,JsValue>;
     }
+    #[derive(Clone,Serialize)]
+    struct Delta(String,[String;5],u64,u64);
+    impl Delta{
+        fn apply(&self,r:&mut Record){
+            if r.recent.contains(&self.0){return}
+            r.recent.push_back(self.0.clone());
+            if r.recent.len()>4000{r.recent.pop_front();}
+            for (i,k) in self.1.iter().enumerate(){
+                let key=if i==1{crate::suffix::domain(k)}else{k.clone()};
+                add(&mut r.groups[i],&key,[self.2,self.3,1])
+            }
+        }
+    }
     #[derive(Default)]
     pub struct History{
+        pending:Vec<Delta>,clear_to:Option<(usize,i64)>,reading:bool,
         pub id:String,
         pub data:Record,
         pub loaded:bool,
@@ -86,7 +102,10 @@ mod database {
     pub type Shared=Rc<RefCell<History>>;
     impl History{
         pub fn append(&mut self,r:&Row){
-            self.data.append(r);
+            if self.data.recent.contains(&r.id){return}
+            let delta=Delta(r.id.clone(),keys(r).map(str::to_owned),r.downlink_total.max(0) as u64,r.uplink_total.max(0) as u64);
+            delta.apply(&mut self.data);
+            self.pending.push(delta);
             self.changed();
         }
         pub fn changed(&mut self){
@@ -95,47 +114,61 @@ mod database {
             self.serial+=1;
         }
     }
+    fn restore(x:&mut History,mut saved:Record){
+        saved.regroup();
+        for delta in &x.pending{delta.apply(&mut saved)}
+        saved.trim(crate::suffix::ready());
+        x.data=saved;x.serial+=1;x.failed=false;
+    }
     pub fn open(h:&Shared,id:&str){
-        if h.borrow().id==id{return}
-        h.borrow_mut().id=id.into();
+        let mut x=h.borrow_mut();
+        if x.reading||x.loaded||id.is_empty(){return}
+        x.reading=true;x.id=id.into();
         let h=h.clone();
         let id=id.to_owned();
         spawn_local(async move{
             let result=transact(&id,"open","").await;
             let mut x=h.borrow_mut();
-            let Some(mut saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok()) else{
-                x.failed=true;return
+            x.reading=false;
+            let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
+                x.failed=true;x.due=js_sys::Date::now()+30000.;return
             };
-            saved.merge(std::mem::take(&mut x.data));
-            x.data=saved;
-            x.loaded=true;
-            x.serial+=1;
+            restore(&mut x,saved);x.loaded=true;
             drop(x);
             if Rc::strong_count(&h)==1{flush(&h,true)}
         });
     }
     pub fn flush(h:&Shared,force:bool){
         let mut x=h.borrow_mut();
-        if !x.loaded||!x.dirty||x.writing||(!force && x.due>js_sys::Date::now()){return}
-        let Ok(body)=serde_json::to_string(&x.data) else{return};
+        if !x.loaded{
+            if x.failed&&!x.reading&&js_sys::Date::now()>=x.due{let id=x.id.clone();drop(x);open(h,&id)}
+            return
+        }
+        if x.writing||!x.dirty||(!force&&x.due>js_sys::Date::now()){return}
+        let clear=x.clear_to;
+        let count=clear.map_or(x.pending.len(),|c|c.0);
+        let Ok(body)=serde_json::to_string(&(&x.pending[..count],crate::suffix::ready(),clear.map(|v|v.1)))else{return};
         let id=x.id.clone();
         let serial=x.serial;
         x.writing=true;
         let h=h.clone();
         spawn_local(async move{
-            let result=transact(&id,"save",&body).await;
+            let result=transact(&id,if clear.is_some(){"clear"}else{"save"},&body).await;
             let mut x=h.borrow_mut();
             x.writing=false;
-            if result.is_err(){
-                x.failed=true;
-                x.due=js_sys::Date::now()+30000.;
-                return
-            }
-            x.failed=false;
-            x.data.revision+=1;
-            x.dirty=x.serial!=serial;
+            let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
+                x.failed=true;x.due=js_sys::Date::now()+30000.;return
+            };
+            x.pending.drain(..count);
+            if x.clear_to==clear{
+                x.clear_to=None;
+                let dirty=x.serial!=serial;
+                restore(&mut x,saved);
+                x.dirty=dirty;
+            }else if let Some((n,_))=&mut x.clear_to{*n=n.saturating_sub(count)}
+            let again=x.clear_to.is_some()||Rc::strong_count(&h)==1;
             drop(x);
-            if Rc::strong_count(&h)==1{flush(&h,true)}
+            if again{flush(&h,true)}
         });
     }
     pub fn clear(h:&Shared){
@@ -143,8 +176,8 @@ mod database {
         if !x.loaded{return}
         x.data.groups=Default::default();
         x.data.started=js_sys::Date::now() as i64;
-        x.changed();
-        x.due=0.;
+        x.clear_to=Some((x.pending.len(),x.data.started));
+        x.changed();x.due=0.;
         drop(x);
         flush(h,true)
     }
@@ -176,3 +209,7 @@ fn five_groups_and_trim(){
     assert_eq!(record.groups[1].len(),1500);
     assert_eq!(record.groups[4]["group"][2],2001);
 }
+
+#[cfg(target_arch="wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn history_domain(host:&str)->String{crate::suffix::domain(host)}
