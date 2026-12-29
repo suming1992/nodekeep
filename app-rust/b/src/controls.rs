@@ -133,8 +133,9 @@ impl Floating {
         if self.tip {
             let cx = rect.left()+rect.width()/2.;
             let cy = rect.top()+rect.height()/2.;
-            let side = if self.anchor.has_attribute("data-tip-right") && right-rect.right() >= w+8. {
-                x=rect.right()+8.;
+            let gap = if self.anchor.id().starts_with("ov-g") { 10. } else { 8. };
+            let side = if self.anchor.has_attribute("data-tip-right") && right-rect.right() >= w+gap {
+                x=rect.right()+gap;
                 y=cy-h/2.;
                 "right"
             } else {
