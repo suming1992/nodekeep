@@ -45,3 +45,10 @@ fn reference_cases(){
         assert_eq!(domain(expected),expected);
     }
 }
+
+#[cfg(target_arch="wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn asset_digest(bytes:&[u8])->Vec<u8>{
+    use sha2::{Digest,Sha256};
+    Sha256::digest(bytes).to_vec()
+}

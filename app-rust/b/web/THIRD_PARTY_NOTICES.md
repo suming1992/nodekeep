@@ -69,3 +69,35 @@ https://publicsuffix.org/list/public_suffix_list.dat. No tldts library code is s
 地球的日间、夜间、表面与星空贴图来自 [Solar System Scope](https://www.solarsystemscope.com/textures/)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。原始四图未改动。扁平地图轮廓由表面图的绿、蓝通道差计算，二值化并逐行异或压缩。着色思路参考 Three.js webgpu_tsl_earth 示例，未引入 Three.js 运行库。
 
 [DB-IP City Lite](https://db-ip.com/db/lite.php) 数据由 [DB-IP](https://db-ip.com/) 提供，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。用户选择后获取 dbip-city-lite 当前版本并在本机解压，未随安装包分发。
+
+## RustCrypto sha2 0.10.9
+
+https://crates.io/crates/sha2/0.10.9 （MIT 或 Apache-2.0，按 MIT 使用）。普通 HTTP 无 SubtleCrypto 时计算同一 SHA-256 摘要。
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

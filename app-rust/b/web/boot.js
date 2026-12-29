@@ -2,7 +2,7 @@
 // generation before it becomes visible to subsequent page loads.
 // The database is separate from settings and from the beta history store.
 // Merge closed connections atomically across tabs. Keep IDs across clears.
-let historyDomain
+let historyDomain,assetDigest
 let historyQueue = Promise.resolve()
 window.nkHistory = (id, mode, body) => {
   const job = historyQueue.then(() => new Promise((resolve, reject) => {
@@ -153,8 +153,9 @@ window.nkAsset = file => {
   async function verified(response) {
     if(!response?.ok) throw Error('Missing asset')
     const bytes=await response.arrayBuffer()
-    const digest=await crypto.subtle.digest('SHA-256',bytes)
-    if(length!==bytes.byteLength||Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')!==hash) throw Error('Invalid asset')
+    if(length!==bytes.byteLength)throw Error("Invalid asset length")
+    const digest=crypto.subtle?await crypto.subtle.digest('SHA-256',bytes):assetDigest(new Uint8Array(bytes))
+    if(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')!==hash) throw Error('Invalid asset')
     signal.throwIfAborted()
     return bytes
   }
@@ -811,8 +812,8 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelect
 new MutationObserver(()=>{if(flowView&&!flowView.el.isConnected){flowView.close();flowView=null}}).observe(document.body,{subtree:true,childList:true})
 
 try {
-  const { default: init, connect_setup, history_domain } = await import('./dashboard.js')
-  historyDomain=history_domain
+  const { default: init, connect_setup, history_domain, asset_digest } = await import('./dashboard.js')
+  historyDomain=history_domain;assetDigest=asset_digest
   if (login) app.dataset.login = ''
   await init()
   if (login) {
