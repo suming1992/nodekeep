@@ -1,31 +1,65 @@
 """Package versioned assets before publishing the HTML and service worker."""
 
 import hashlib
-import html
+import zipfile
 import json
 import os
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+
+BETA_SHA = "7dbb7342e5d3f64c87e0a95413a47b9bb665cfe4432c6479cb600b7a3290918b"
+FONT_EXTENSIONS = {".woff", ".woff2", ".ttf", ".otf", ".ttc"}
 
 
-def vue_return_path() -> str:
-    path = os.environ.get("NODEKEEP_VUE_PATH", "../vue/")
-    try:
-        address = urlsplit(path)
-    except ValueError:
-        raise SystemExit("NODEKEEP_VUE_PATH must be a same-origin relative path") from None
-    if (
-        not address.path
-        or path.startswith("/")
-        or address.scheme
-        or address.netloc
-        or ":" in address.path.partition("/")[0]
-        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch == "\\" for ch in path)
-    ):
-        raise SystemExit("NODEKEEP_VUE_PATH must be a same-origin relative path")
-    return path
+def beta_fonts() -> dict[Path, bytes]:
+    source = os.environ.get("NODEKEEP_FONT_ARCHIVE")
+    if not source:
+        raise SystemExit("Set NODEKEEP_FONT_ARCHIVE to the local beta.14 dist.zip")
+    with open(source, "rb") as handle:
+        if hashlib.sha256(handle.read()).hexdigest() != BETA_SHA:
+            raise SystemExit("Unexpected beta.14 font archive")
+        with zipfile.ZipFile(handle) as archive:
+            fonts = {}
+            for filename in archive.namelist():
+                path = Path(filename)
+                if path.parent != Path("dist/assets") or path.name.startswith("PingFangSC"):
+                    continue
+                if path.suffix in FONT_EXTENSIONS or path.name in {
+                    "MiSans-VF-CLK-r3pe.css", "SarasaUiSC-Regular-BpZRJMzz.css", "fira-sans-CYjKTHss.css"
+                }:
+                    fonts[Path("fonts") / path.name] = archive.read(filename)
+            # Preserve the original flag declarations and limit fallback to
+            # regional indicators so ordinary Latin text never pulls a flag font.
+            rules = re.findall(rb"@font-face\{font-family:(?:NotoEmoji|Twemoji);[^}]+\}",
+                               archive.read("dist/assets/index-D0UDUJ36.css"))
+            if len(rules) != 2 or len(fonts) != 204:
+                raise SystemExit("Incomplete beta.14 fonts")
+            fonts[Path("fonts/flags.css")] = b"\n".join(
+                rule[:-1] + b";font-display:swap;unicode-range:U+1F1E6-1F1FF}" for rule in rules
+            )
+            return fonts
+
+
+def verify_fonts(output: Path, assets: Path, fonts: dict[Path, bytes]) -> None:
+    # The allowlist covers the exact sheet bytes, including inline subsets.
+    for path in output.rglob("*"):
+        if not path.is_file():
+            continue
+        if "pingfang" in path.name.lower():
+            raise SystemExit("Forbidden font file")
+        if path.is_relative_to(assets / "fonts"):
+            if fonts.get(path.relative_to(assets)) != path.read_bytes():
+                raise SystemExit("Unexpected font asset")
+        elif path.suffix.lower() in FONT_EXTENSIONS:
+            raise SystemExit("Unexpected font outside fonts/")
+        elif path.suffix.lower() == ".css" and re.search(
+            rb"pingfang|@font-face|data:(?:font|application/(?:x-font|font))", path.read_bytes(), re.I
+        ):
+            raise SystemExit("Unexpected font in stylesheet")
+    for name in fonts:
+        if not (assets / name).is_file():
+            raise SystemExit("Missing font asset")
 
 
 def write_entry(output: Path, name: str, contents: bytes) -> None:
@@ -98,7 +132,9 @@ def verify_entries(output: Path, release: str) -> None:
 
 
 def package(bindings: Path, output: Path) -> None:
-    vue_path = vue_return_path()
+    if output.exists() and any(output.iterdir()):
+        raise SystemExit("Use an empty output directory to avoid stale assets")
+    fonts = beta_fonts()
     web = Path(__file__).resolve().parent / "web"
     files = {
         path.relative_to(base): path
@@ -116,17 +152,15 @@ def package(bindings: Path, output: Path) -> None:
     if missing := required - files.keys():
         raise SystemExit("Missing Rust app files: " + ", ".join(sorted(map(str, missing))))
     digest = hashlib.sha256()
-    digest.update(b"vue-return-path\0" + vue_path.encode() + b"\0")
     contents = {name: source.read_bytes() for name, source in sorted(files.items())}
-    # For local comparison only. A normal build ships no unverified fonts or imports.
-    if directory := os.environ.get("NODEKEEP_LOCAL_FONT_DIR"):
-        fonts = Path(directory)
-        ranges = fonts / "fonts.css"
-        binaries = sorted(fonts.glob("*.woff2"))
-        if ranges.is_file() and binaries:
-            contents[Path("style.css")] = b"@import './fonts/fonts.css';\n" + contents[Path("style.css")]
-            for source in [ranges, *binaries]:
-                contents[Path("fonts") / source.name] = source.read_bytes()
+    root_files = {
+        Path("THIRD_PARTY_NOTICES.md"): contents.pop(Path("THIRD_PARTY_NOTICES.md")),
+        Path("LICENSE"): (web.parents[2] / "LICENSE").read_bytes(),
+    }
+    for filename in ("MiSans-License.pdf", "sing-box-LICENSE.txt"):
+        name = Path("licenses") / filename
+        root_files[name] = (web.parent / name).read_bytes()
+    contents.update(fonts)
     earth = Path("lazy/earth.wasm")
     globe = contents[earth]
     check_paths(earth, globe)
@@ -159,6 +193,11 @@ def package(bindings: Path, output: Path) -> None:
     saved.write_bytes(globe)
     assets = output / "assets" / release
     assets.mkdir(parents=True, exist_ok=True)
+    for name, data in root_files.items():
+        check_paths(name, data)
+        dest = output / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
     checksums = {}
     for name, data in contents.items():
         if name in entrypoints:
@@ -167,15 +206,15 @@ def package(bindings: Path, output: Path) -> None:
         target = assets / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        # Font binaries are optional. Keep the small range map available offline.
+        # Font stylesheets contain inline subsets and must also stay optional.
         if name.parts[0] == "lazy":
             continue
-        if name.parent == Path("fonts") and name.suffix == ".woff2":
+        if name.parts[0] == "fonts":
             continue
         checksums["./" + target.relative_to(output).as_posix()] = file_hashes[name].hexdigest()
 
     index = contents[Path("index.html")].decode().replace("@RELEASE@", release)
-    index = index.replace("@VUE_PATH@", html.escape(vue_path, quote=True)).encode()
+    index = index.encode()
     checksums["./index.html"] = hashlib.sha256(index).hexdigest()
     worker = contents[Path("sw.js")].decode().replace("@RELEASE@", release)
     if worker.count("'@OPTIONAL@'") != 1:
@@ -190,6 +229,7 @@ def package(bindings: Path, output: Path) -> None:
     write_entry(output, "index.html", index)
     write_entry(output, "sw.js", worker.encode())
     write_entry(output, "nodekeep-beta-sw.js", worker.encode())
+    verify_fonts(output, assets, fonts)
     verify_entries(output, release)
     print(f"{release} · {output}")
 

@@ -16,3 +16,9 @@
 6. 网址含密码时，旧页面自己的同站资源请求可能在来源信息里携带密码。避免使用含密码的网址。
 7. 上级目录已有旧版离线程序时可能拦截下级目录，需同步处理上级部署。不要自行注销同站其他应用。
 8. 普通局域网 HTTP 地址没有离线程序，换包后刷新即可，无法依靠上述离线缓存启动。
+
+## 内部包复核
+
+手动工作流 dashboard-local.yml 仅供已预置离线工具和依赖的专用执行器验证，不上传产物，不触发发布。原 Vue 验证、发布流程与 pnpm 构建入口保留。使用仓库指定的 Rust 工具链、wasm32 标准库、已缓存的 Cargo 依赖和 wasm-bindgen 0.2.130，并准备 Python 3.10+、Node.js、zip 和 Git。把 NODEKEEP_FONT_ARCHIVE 指向已核实的本地 beta.14 dist.zip。脚本会核对整包摘要，不从网络补文件。
+
+在干净提交上执行 `sh scripts/package-dashboard.sh 0.0.0-local 新目录`。输出解压目录 dist/、dist.zip、dist.zip.sha256 和 dist-build-info.txt。构建信息标为不可分发。符号原件只保存在 app-rust/b/target/symbols/ 对应版本目录。字体和许可文件不进离线预存，字体使用浏览器缓存，未命中时回退系统字体。苹方只用设备自带版本。

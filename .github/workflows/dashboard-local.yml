@@ -1,0 +1,19 @@
+name: Verify offline dashboard package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: [self-hosted, nodekeep-offline]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test and assemble local artifacts without publication
+        env:
+          NODEKEEP_FONT_ARCHIVE: ${{ vars.NODEKEEP_FONT_ARCHIVE }}
+        run: |
+          (cd app-rust/b && cargo test --offline --locked --lib)
+          sh scripts/package-dashboard.sh 0.0.0-local "$RUNNER_TEMP/dashboard-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
