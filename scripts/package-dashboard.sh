@@ -26,6 +26,12 @@ if [ -n "$changes" ]; then
     echo 'Dashboard packaging requires a clean checkout, including untracked files.' >&2
     exit 1
 fi
+# Everything under web/ is shipped, so ignored files there count too.
+extra=$(git -C "$root" ls-files --others -- app-rust/b/web app-rust/b/licenses)
+if [ -n "$extra" ]; then
+    printf 'Remove files that Git ignores but the package would include:\n%s\n' "$extra" >&2
+    exit 1
+fi
 head=$(git -C "$root" rev-parse HEAD)
 short=$(git -C "$root" rev-parse --short=7 HEAD)
 ref=$(git -C "$root" symbolic-ref -q HEAD || printf '%s' "${GITHUB_REF:-HEAD}")
