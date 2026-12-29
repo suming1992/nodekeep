@@ -3325,6 +3325,8 @@ async function runReleaseTests() {
           `publish env ${envKey} must consume needs.preflight.outputs.${key}`,
         )
       }
+      assert.equal(jobs.preflight.if, false, 'retired Vue publisher must remain disabled')
+      assert.equal(jobs.publish.needs, 'preflight')
       assert.equal(jobs.preflight.environment, undefined)
       assert.equal(jobs.publish.environment, 'release')
       assert.equal(jobs.publish.needs, 'preflight')

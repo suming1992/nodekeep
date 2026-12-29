@@ -57,7 +57,8 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/main'
+    # Retired Vue publisher. Skip before any job can enter the release environment.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
