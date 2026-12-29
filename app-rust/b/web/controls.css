@@ -697,3 +697,37 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
 /* 40 灰字：占位字，浅色不动，深色和别的灰字一样；有背景图时灰字用正文加透明度，跟着背景走 */
 :is(#settings,.be-card,#cn-labels) :is(input,textarea)::placeholder{color:light-dark(#757575,var(--theme-meta))}
 [data-wall] :is(#settings,.be-card,#cn-labels){--st-sub:light-dark(color-mix(in srgb,var(--text) 68%,transparent),color-mix(in srgb,var(--text) 78%,transparent));--theme-meta:var(--st-sub)}
+/* 有背景图时，代理、连接、日志三页的字 · 对 288202cc · 编号接着 设置页小样式/返修样式.css 的 29～40
+   整块贴在 controls.css 最后面，接在第 40 段之后。每条都以 [data-wall] 开头，没有背景图时不起作用 */
+
+/* 41 灰字：固定的灰换成正文加透明度，跟着背景走。只在三页里改变量，不动主题 */
+:root[data-wall] :is(#proxies,#cn-proxies,#connections,#logs){
+  --wall-sub:light-dark(color-mix(in srgb,var(--text) 68%,transparent),color-mix(in srgb,var(--text) 78%,transparent));
+  --theme-meta:var(--wall-sub);--theme-count:var(--wall-sub);--theme-speed:var(--wall-sub);--theme-section:var(--wall-sub);
+  --theme-protocol:light-dark(var(--wall-sub),color-mix(in srgb,var(--text) 68%,transparent));
+  --muted:var(--wall-sub);--num:var(--wall-sub)
+}
+[data-wall] :is(#proxies,#connections,#logs) input::placeholder{color:var(--wall-sub)}
+
+/* 42 节点里的延迟标签：选中的用不透明的底，不然和选中的底色混成灰；浅色没选中的至少九成厚，深绿深黄才压得住 */
+[data-wall] .px-node .px-pill{background:light-dark(color-mix(in srgb,var(--color-base-100) max(90%,var(--wall-opacity)),transparent),var(--panel))!important}
+[data-wall] .px-node[aria-checked=true] .px-pill{background:var(--color-base-100)!important}
+
+/* 43 页顶工具栏、文件夹条的底和原版一样厚，新版原来只有一半到八成；没有速度时箭头不再减淡 */
+[data-wall] :is(#px-top,#px-folders,#connections .cn-tools,#log-controls){background:var(--panel)}
+[data-wall] .px-speed .zero svg{opacity:1}
+
+/* 44 连接：页签的选中块用不透明的主色，没选中的字和小图标不要太淡 */
+[data-wall] #connections .cn-tools .cn-tabs::before{background:var(--theme-solid)}
+[data-wall] #cn-detail .cn-tabs button[aria-selected=true]{background:var(--theme-solid)}
+[data-wall] #connections .cn-tabs button[aria-pressed=false]{opacity:.8}
+[data-wall] #connections [data-op=scope][aria-pressed=false] svg{opacity:.7}
+[data-wall] .cn-chips i{opacity:.7}
+
+/* 45 提示：底和字都不跟着变透明 */
+[data-wall] #ui-messages>div{background:color-mix(in srgb,var(--color-base-100) 95%,transparent)}
+[data-wall] .ui-notice:not(:empty){color:var(--color-base-100)}
+
+/* 46 手机底部导航：底和原版一样厚，新版原来又打了两折。外层的毛玻璃、光边、影子不动；
+   去掉里面那层重复的毛玻璃，不然会叠出一块方角的深底 */
+@media(max-width:768px){[data-wall] #rail{background:var(--background)}[data-wall] #primary-nav{backdrop-filter:none}}
