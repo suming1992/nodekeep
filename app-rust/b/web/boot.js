@@ -540,6 +540,43 @@ if (login || query.has('secret')) {
 }
 const app = document.getElementById('app')
 const recovery = document.getElementById('recovery')
+// Installed settings refresh. Never unregister a working offline copy.
+window.nkInstalled = matchMedia('(display-mode: standalone)').matches || !!navigator.standalone
+let refreshing = false
+async function refreshInstalled() {
+  if (refreshing) return
+  refreshing = true
+  const button = document.getElementById('st-refresh')
+  if (button) {
+    button.disabled = true
+    button.innerHTML = '<i class="ui-spin"></i>'
+  }
+  let timer
+  try {
+    if (navigator.onLine && navigator.serviceWorker) {
+      const scope = new URL('./', location.href)
+      const check = async () => {
+        const registration = await navigator.serviceWorker.getRegistration(scope.href)
+        if (registration?.scope !== scope.href) return
+        const ours = ['sw.js', 'nodekeep-beta-sw.js'].map(path => new URL(path, scope).href)
+        if (!registration.active || [registration.active, registration.installing, registration.waiting]
+          .some(worker => worker && !ours.includes(worker.scriptURL))) return
+        await registration.update()
+      }
+      await Promise.race([check(), new Promise(resolve => { timer = setTimeout(resolve, 5000) })])
+    }
+  } catch {
+    // A failed update must still allow the current installation to reload.
+  } finally {
+    clearTimeout(timer)
+    location.reload()
+  }
+}
+window.addEventListener('pageshow', () => { refreshing = false })
+document.addEventListener('click', event => {
+  if (event.target.closest?.('#st-refresh')) void refreshInstalled()
+})
+
 const reload = document.getElementById('reload')
 reload.href = location.href
 reload.addEventListener('click', (event) => {

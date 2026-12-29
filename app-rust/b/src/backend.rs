@@ -10,6 +10,7 @@ enum Wait { #[default] No, Auto, Sent }
 pub(super) struct Manager {
     wait:Wait,
     serial:u64,
+    network_epoch:u64,
     pending:Option<AbortController>,
     checks:Vec<AbortController>,
     edit:Option<Backend>,
@@ -223,6 +224,7 @@ impl App{
         self.cancel_probe();
         let Some(b)=self.values(true)?else{return self.waiting(Wait::No)};
         let serial=self.manager.serial;
+        let epoch=self.manager.network_epoch;
         let ctrl=AbortController::new()?;
         self.manager.pending=Some(ctrl.clone());
         let w=self.window.clone();
@@ -251,6 +253,11 @@ impl App{
                 match result{
                     Ok(_)=>{
                         state.remove_attribute("data-badge")?;
+                        if epoch!=a.manager.network_epoch {
+                            state.set_text_content(None);
+                            if matches!(mode,Check::Save|Check::Login(_)){a.save_backend(b)?}
+                            return Ok(())
+                        }
                         state.set_attribute("data-phase","online")?;
                         set_text(doc,"be-state",&format!("{} ",t("Connected","连接正常")));
                         state.insert_adjacent_html("afterbegin",icons::CHECK_CIRCLE)?;
@@ -383,6 +390,31 @@ impl App{
         });
         Ok(())
     }
+    pub(super) fn invalidate_reachability(&mut self)->Res {
+        self.manager.network_epoch += 1;
+        for probe in self.manager.checks.drain(..) { probe.abort(); }
+        let offline = self.session.borrow().network == Network::Offline;
+        if self.manager.wait != Wait::Sent
+            && let Some(state)=self.document.query_selector("#be-manager[open] #be-state")?
+            && (!offline || state.get_attribute("data-phase").as_deref()==Some("online")) {
+            self.check_form(Check::Preview)?;
+        }
+        if let Some(ok)=self.document.query_selector("#ui-messages .ok[data-key=switch]")? { ok.remove(); }
+        let rows=self.document.query_selector_all(".be-row")?;
+        for i in 0..rows.length() {
+            let row=rows.item(i).unwrap().unchecked_into::<Element>();
+            row.set_attribute("data-phase","unknown")?;
+            if let Some(ms)=row.query_selector("button>small")? { ms.set_text_content(None); }
+        }
+        if !offline {
+            for selector in ["#be-manager[open]", "#backend-menu:popover-open"] {
+                if let Ok(Some(root))=self.document.query_selector(selector) {
+                    self.check_rows(&root)?;
+                }
+            }
+        }
+        Ok(())
+    }
     fn list(&mut self,manage:bool)->Res{
         self.cancel_probe();
         self.manager.edit=None;
@@ -427,20 +459,27 @@ impl App{
             style.set_property("max-height",&format!("{}px",(height-top-8.).max(48.)))?;
             menu
         };
+        self.check_rows(&root)
+    }
+    fn check_rows(&mut self,root:&Element)->Res {
+        let network=self.session.borrow().network;
         for (i,b) in self.prefs.backends.iter().enumerate(){
-            let row=root.query_selector(&format!("[data-sort-item='{i}']"))?.unwrap();
+            let Some(row)=root.query_selector(&format!(".be-row[data-sort-item='{i}']"))? else{continue};
             if self.prefs.active_backend()==Some(b){
+                if network!=Network::Ready {row.set_attribute("data-phase","unknown")?;continue}
                 let phase=self.session.borrow().phase;
                 row.set_attribute("data-phase",match phase{Phase::Online=>"online",Phase::Connecting=>"connecting",_=>"failed"})?;
                 if phase==Phase::Online&&let Some(ms)=row.query_selector("button>small")?{ms.set_text_content(Some(&format!("{:.0} ms",self.session.borrow().data.probe_ms)))}
             }else{
                 row.set_attribute("data-phase","connecting")?;let b=b.clone();let w=self.window.clone();
                 let c=AbortController::new()?;
+                let epoch=self.manager.network_epoch;
                 self.manager.checks.push(c.clone());
                 spawn_local(async move{
                     let start=monotonic_ms();
                     let ok=transport::probe(&w,&b.endpoint,&b.password,c).await.is_ok();
-                    let _=row.set_attribute("data-phase",if ok{"online"}else{"failed"});
+                    if !row.is_connected() || APP.with(|slot|slot.borrow().as_ref().is_none_or(|a|a.borrow().manager.network_epoch!=epoch)){return}
+                    let _=row.set_attribute("data-phase",if ok{"online"}else if network==Network::Offline{"unknown"}else{"failed"});
                     if ok&&let Ok(Some(ms))=row.query_selector("button>small"){ms.set_text_content(Some(&format!("{:.0} ms",monotonic_ms()-start)))}
                 });
             }
@@ -510,7 +549,9 @@ impl App{
                 let session=self.session.borrow();
                 (l.text("Connected","连接正常"),"ok",Some(format!("{:.0} ms",session.data.probe_ms)),session.data.version.as_ref().map(|v|v.version.clone()))
             }else{(l.text("Unavailable","无法连接"),"failure",None,None)};
-            switch_notice(b,msg,kind,l.text("Backend switched","已切换后端"),latency,version);
+            if phase!=Phase::Online || self.session.borrow().network==Network::Ready {
+                switch_notice(b,msg,kind,l.text("Backend switched","已切换后端"),latency,version);
+            } else {ui::notice("switch","","")}
         }
         if let Some(b)=self.prefs.active_backend(){
             set_text(&self.document,"be-current",&name(b));
@@ -529,7 +570,7 @@ impl App{
         let key=escape(&b.id);
         let mut html=format!("<header>{} {}</header><div>{}</div><small>{}</small><p>{}</p><footer><button class=be-primary data-action=be-try>{}</button><button data-backend='{key}' data-action=be-edit-{i}>{}</button></footer>",
             icons::EXCLAMATION_TRIANGLE,t("Connection failed","连接失败"),escape(&name(b)),escape(&b.endpoint),
-            if phase==Phase::Rejected{t("Authentication failed","认证失败")}else{t("Check host, port and running core.","后端连不上，请检查地址与端口是否正确、内核是否在运行")},
+            if phase==Phase::Rejected{t("Authentication failed","认证失败")}else if self.session.borrow().network==Network::Offline{t("The browser is offline; check your network connection.","浏览器当前处于离线状态，请检查网络连接")}else{t("Check host, port and running core.","后端连不上，请检查地址与端口是否正确、内核是否在运行")},
             if phase==Phase::Connecting{t("Connecting…","正在连接...")}else{t("Retry","重试")},t("Edit backend","修改后端配置"));
         if self.prefs.backends.len()>1{
             html.push_str(&format!("<h4>{}</h4>",t("Switch backend","切换到其他后端")));

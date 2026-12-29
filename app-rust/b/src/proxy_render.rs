@@ -203,7 +203,7 @@ impl Page {
         if let Some(b)=&s.profile{
             let name=esc(&crate::browser::backend_name(b));
             let version=s.data.version.as_ref().map(|v|format!("{} <b>sing-box {}</b><small>API v{}</small>",include_str!("sing-box.svg"),esc(&v.version),v.api)).unwrap_or_default();
-            ui::patch(&self.find("#px-back")?,&format!(r##"<button type=button data-action=be-list aria-label='{}'><i class="{}"></i><span>{name}</span>{}</button><span>{version}</span>"##,l.text("Switch backend","切换后端"),if online{"online"}else if s.phase==Phase::Connecting{"ui-spin"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
+            ui::patch(&self.find("#px-back")?,&format!(r##"<button type=button data-action=be-list aria-label='{}'><i class="{}"></i><span>{name}</span>{}</button><span>{version}</span>"##,l.text("Switch backend","切换后端"),if s.network!=crate::network::Network::Ready&&!matches!(s.phase,Phase::Idle|Phase::Rejected){"unknown"}else if online{"online"}else if s.phase==Phase::Connecting{"ui-spin"}else{"offline"},icons::CHEVRON_UP_DOWN))?;
         }
         self.root.toggle_attribute_with_force("data-bounce",flag("scroll-animation-effect",true))?;
         let mode=self.find("[data-p=mode]")?;

@@ -11,6 +11,7 @@ use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
 pub enum Phase { Idle, Connecting, Online, Retrying, Rejected }
 
 use crate::metrics::Metrics;
+use crate::network::Network;
 
 #[derive(Default)]
 pub struct Data {
@@ -20,6 +21,8 @@ pub struct Data {
     pub version:Option<wire::Version>,
     pub proxies: crate::proxies::State,
     pub metrics: Metrics,
+    pub traffic_at: Option<i64>,
+    pub offline_update: bool,
     pub history: crate::history::Shared,
     pub revisions: [u64; 5],
 }
@@ -49,6 +52,7 @@ impl Data {
             Stream::Status => {
                 let status: wire::Status = decode(bytes)?;
                 let now = js_sys::Date::now() as i64;
+                self.traffic_at = Some(now);
                 if reconnect { self.metrics.reconnect(now); }
                 self.metrics.accept(status, self.connections.live.active.len(), now);
             }
@@ -82,6 +86,7 @@ struct Active {
 
 pub struct Session {
     pub phase: Phase,
+    pub network: Network,
     pub data: Data,
     pub connection_filters: crate::connection_page::Filters,
     pub attempts: u32,
@@ -106,7 +111,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            phase: Phase::Idle, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
+            phase: Phase::Idle, network: Network::Ready, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
             in_flight:Default::default(),profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
             proxy_epoch:0, outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
@@ -144,15 +149,11 @@ impl Session {
         let Some(endpoint) = settings::endpoint(&backend.endpoint) else { self.forget(); return; };
         backend.endpoint = endpoint;
         self.data.logs.remember([backend.password.as_str()]);
-        // A foreground availability check belongs to the visible page.
-        // Switching profiles invalidates session probes, but the availability
-        // result is compared with the active UUID at completion (A-B-A).
-        let foreground = self.foreground.take();
+        // Cancel the previous availability check, including on A-B-A switches.
         self.stop();
         // stop detached all listeners and requested close. Old generations
         // need no close handshake before a new session starts.
         self.closing.clear();
-        self.foreground = foreground;
         fn identity(b: &Backend) -> (&str, &str, &str) {
             (&b.id, &b.endpoint, &b.password)
         }
@@ -219,6 +220,7 @@ impl Session {
     fn retry(&mut self, now: f64) {
         self.close_streams();
         self.phase = Phase::Retrying;
+        if self.network != Network::Offline { self.network = Network::Ready; }
         self.retry_at = now + self.delay;
         self.delay = (self.delay * 2.0).min(8_000.0);
     }
@@ -237,12 +239,34 @@ impl Session {
         self.log_retry.restart();
     }
 
+    // Browser connectivity affects presentation only. Leave local streams and
+    // their commands usable, even when the system has no Internet route.
+    pub fn network_changed(handle: &Rc<RefCell<Self>>, window: &Window, online: bool) {
+        let mut state = handle.borrow_mut();
+        let connected = state.wanted;
+        let check = state.network.change(online, connected);
+        if !online { state.data.offline_update = false; }
+        if (!online || check) && let Some(old) = state.foreground.take() { old.abort(); }
+        if check && state.streams.is_empty() {
+            state.retry_at = 0.;
+            if let Some(old) = state.probe.take() { old.abort(); }
+            drop(state);
+            Self::tick(handle, window);
+        } else if check {
+            drop(state);
+            Self::foreground(handle, window.clone());
+        }
+    }
+
     pub fn foreground(handle: &Rc<RefCell<Self>>, window: Window) {
         let mut state = handle.borrow_mut();
         if !state.wanted || state.probe.is_some() { return; }
+        if state.network == Network::Checking && state.foreground.is_some() { return; }
         let Some(profile) = state.profile.clone() else { return; };
         let Ok(controller) = AbortController::new() else { return; };
         if let Some(old) = state.foreground.replace(controller.clone()) { old.abort(); }
+        let started = crate::browser::monotonic_ms();
+        let generation = state.generation;
         let weak = Rc::downgrade(handle);
         spawn_local(async move {
             let result = transport::probe(&window, &profile.endpoint, &profile.password, controller.clone()).await;
@@ -250,6 +274,12 @@ impl Session {
                 let mut state = handle.borrow_mut();
                 if state.foreground.as_ref() != Some(&controller) { return; }
                 state.foreground = None;
+                if state.generation != generation { return; }
+                if state.network == Network::Offline { return; }
+                if result.is_ok() {
+                    state.data.probe_ms = crate::browser::monotonic_ms() - started;
+                    state.network.confirm();
+                }
                 if result.is_err() && state.wanted
                     && let Some(current) = state.profile.clone().filter(|p| p.id == profile.id) {
                     state.configure(current);
@@ -345,6 +375,7 @@ impl Session {
             let now = crate::browser::monotonic_ms();
             match result {
                 Ok(version) => {
+                    state.network.confirm();
                     state.data.probe_ms=now-started;
                     state.data.version=Some(version);
                     state.startup = Startup::new(now);
@@ -392,7 +423,7 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
             if let Some(session) = weak.upgrade() {
                 let mut session = session.borrow_mut();
                 if session.generation != generation { return; }
-                let Session { data, streams, subscribed, log_retry, .. } = &mut *session;
+                let Session { data, streams, subscribed, log_retry, network, .. } = &mut *session;
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream) {
                     let event: MessageEvent = event.unchecked_into();
                     if active.bad { return; }
@@ -400,6 +431,10 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
                             let reset = !active.seen && (matches!(stream, Stream::Connections | Stream::Status) || *subscribed);
                             data.accept(stream, payload, reset)?;
+                            if stream == Stream::Status {
+                                if *network == Network::Offline { data.offline_update = true; }
+                                network.traffic();
+                            }
                             if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
                             Ok(())

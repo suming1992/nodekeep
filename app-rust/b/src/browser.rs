@@ -2,6 +2,7 @@
 #[path="settings_page.rs"] mod settings_page;
 #[path="backend.rs"] mod backend;
 #[path="overview.rs"] mod overview;
+use crate::network::{Network, Display};
 use crate::{ session::{Phase, Session}, settings::{self, Language, Preferences}, view::{self, Route}};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
@@ -81,6 +82,7 @@ struct App {
     page: Option<Page>,
     displayed: Option<u64>,
     phase: Option<Phase>,
+    shown_network: Option<Display>,
     login_navigation: bool,
     feedback_lifetime: Cell<FeedbackLifetime>,
     listeners: Vec<Listener>,
@@ -279,7 +281,13 @@ impl App {
         if self.phase!=Some(phase){self.phase_changed(phase)?}
         let session = self.session.borrow();
         let lang = self.prefs.language;
-        if self.phase != Some(session.phase) {
+        let last = session.data.traffic_at;
+        let display = crate::network::display(session.network,
+            matches!(phase,Phase::Idle|Phase::Rejected),
+            self.manager.connected && matches!(phase,Phase::Connecting|Phase::Retrying),
+            session.data.offline_update, last.map(|ms|js_sys::Date::now() as i64-ms));
+        if self.phase != Some(session.phase) || self.shown_network != Some(display) {
+            self.shown_network = Some(display);
             self.phase = Some(session.phase);
             let (status, label) = match session.phase {
                 Phase::Idle => ("offline", lang.text("Disconnected", "已断开")),
@@ -289,9 +297,26 @@ impl App {
                 Phase::Retrying => ("retrying", lang.text("Connection interrupted. Retrying…", "连接中断，正在重连…")),
                 Phase::Rejected => ("rejected", lang.text("Authentication failed", "认证失败")),
             };
+            let (status,label) = match display {
+                Display::Normal => (status,label),
+                Display::Checking => ("unknown",lang.text("Network restored. Checking backend…","网络已恢复，正在确认后端…")),
+                Display::Updating => ("unknown",lang.text("Network offline. Backend data still updating.","网络离线，后端数据仍在更新")),
+                Display::Unreachable => ("retrying",lang.text("Network offline. Backend unreachable, retrying.","网络离线，后端连不上，正在重试")),
+                _ => ("unknown",lang.text("Network offline. Backend status unknown.","网络离线，后端待确认")),
+            };
+            let mut text=label.to_owned();
+            if matches!(display,Display::Stale|Display::Unreachable) && let Some(ms)=last {
+                let d=js_sys::Date::new(&JsValue::from_f64(ms as f64));
+                let now=js_sys::Date::new_0();
+                text.push_str(lang.text(" Data as of ","。数据停在 "));
+                if (d.get_full_year(),d.get_month(),d.get_date())!=(now.get_full_year(),now.get_month(),now.get_date()){
+                    text.push_str(&format!("{:02}-{:02} ",d.get_month()+1,d.get_date()));
+                }
+                text.push_str(&format!("{:02}:{:02}:{:02}",d.get_hours(),d.get_minutes(),d.get_seconds()));
+            }
             let indicator = element(&self.document, "connection-status")?;
             indicator.set_attribute("data-phase", status)?;
-            indicator.set_text_content(Some(label));
+            if indicator.text_content().as_deref()!=Some(&text){indicator.set_text_content(Some(&text));}
             for (id,text) in [
                 ("storage-text",lang.text("Can’t read or save settings. Back up, then allow or free up storage. Restoring may bring back deleted backends or old passwords; missing values use defaults. “Disconnect on selection” is off, even after restoring.",
                     "设置读不出或存不进去。请先备份，再允许存储或腾出空间。恢复可能带回已删的后端或旧密码，没有旧值的用默认值。“切换节点时自动断开连接”已停用，恢复后也是关的。")),
@@ -302,7 +327,20 @@ impl App {
             set_text(&self.document, "session-action", if session.wanted { lang.text("Disconnect", "断开") }
                 else { lang.text("Retry", "重试") });
             let rail = element(&self.document,"rail")?;
-            rail.set_attribute("data-phase",status)?;
+            rail.set_attribute("data-phase",if display==Display::Normal{status}else{"unknown"})?;
+            let unknown=display!=Display::Normal;
+            if let Some(dot)=self.document.query_selector("#px-back button i")? {
+                dot.set_class_name(if unknown{"unknown"}else if phase==Phase::Online{"online"}else if phase==Phase::Connecting{"ui-spin"}else{"offline"});
+            }
+            let rows=self.document.query_selector_all(".be-row[aria-current=true]")?;
+            for i in 0..rows.length(){
+                let row=rows.item(i).unwrap().unchecked_into::<Element>();
+                let online=!unknown&&phase==Phase::Online;
+                row.set_attribute("data-phase",if unknown{"unknown"}else if online{"online"}else if phase==Phase::Connecting{"connecting"}else{"failed"})?;
+                if let Some(ms)=row.query_selector("button>small")?{
+                    ms.set_text_content(online.then(||format!("{:.0} ms",session.data.probe_ms)).as_deref());
+                }
+            }
             let name = element(&self.document,"backend-name")?.text_content().unwrap_or_default();
             element(&self.document,"backend-toggle")?.set_attribute("aria-label",&format!("{name} · {label}"))?;
         }
@@ -514,7 +552,7 @@ pub fn start() -> Result<(), JsValue> {
         manager:backend::Manager::default(),
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,
-        displayed: None, phase: None, login_navigation: false, feedback_lifetime: Cell::new(FeedbackLifetime::Persistent), listeners: Vec::new(), timer: None,
+        displayed: None, phase: None, shown_network: None, login_navigation: false, feedback_lifetime: Cell::new(FeedbackLifetime::Persistent), listeners: Vec::new(), timer: None,
     }));
     let weak = Rc::downgrade(&app);
     let hash = Listener::new(&window, "hashchange", move |_| {
@@ -602,7 +640,22 @@ pub fn start() -> Result<(), JsValue> {
     });
     let timer = window.set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 250)?;
     {
+        let owner = app.clone();
         let mut app = app.borrow_mut();
+        Session::network_changed(&app.session, &window, window.navigator().on_line());
+        for (name, online) in [("offline", false), ("online", true)] {
+            let weak = Rc::downgrade(&owner);
+            app.listeners.push(Listener::new(&window, name, move |_| {
+                if let Some(app) = weak.upgrade() {
+                    guarded(&app, |a| {
+                        if (a.session.borrow().network == Network::Offline) == !online { return Ok(()); }
+                        Session::network_changed(&a.session, &a.window, online);
+                        a.invalidate_reachability()?;
+                        a.refresh()
+                    });
+                }
+            })?);
+        }
         app.listeners.extend([hash, click, change, submit, storage, visible, hide, show]);
         if let Some(media)=window.match_media("(prefers-color-scheme: dark)")?{
             app.listeners.push(Listener::new(&media,"change",|_|{

@@ -455,3 +455,9 @@
 #overview #ui-tip{white-space:pre-line}
 /* 89 延迟卡：行距从卡片宽 1132 起才加大，同原版（原来从 1100 起，窗口 1196～1227 时每行多 4） */
 @container(min-width:1100px) and (max-width:1130.99px){#ov-sites{margin-top:8px}.ov-avg{margin-top:2px}}
+/* 断网：圆点用原版“还不知道”的灰。只补两处，其余圆点遇到 data-phase=unknown 本来就是灰的 */
+#rail[data-phase=unknown] .phase-dot,#px-back i.unknown{background:color-mix(in srgb,var(--text) 25%,transparent)}
+/* 设置页“刷新”按钮 */
+#settings #st-refresh{width:32px;padding:0;border-radius:50%}
+#settings.wide:has(#st-refresh) #st-customize{margin-right:40px}
+#settings.wide #st-refresh{align-self:flex-end;margin-top:-32px}
