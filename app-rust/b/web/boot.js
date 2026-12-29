@@ -1050,4 +1050,3 @@ try {
 } catch {
   fail('load')
 }
-

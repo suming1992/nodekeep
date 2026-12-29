@@ -472,7 +472,7 @@ canvas {
     border-right-color: var(--color-neutral);
   }
 }
-@media (width>768px) and (max-height: 370px) {
+@media (width>768px) and (max-height: 299px) {
   #rail {
     overflow: auto;
   }
