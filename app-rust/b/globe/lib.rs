@@ -4,7 +4,7 @@
 use core::f64::consts::PI;
 #[panic_handler] fn fail(_: &core::panic::PanicInfo)->! { core::arch::wasm32::unreachable() }
 extern "C" { fn floor(x:f64)->f64; fn pow(x:f64,y:f64)->f64; fn sin(x:f64)->f64; fn cos(x:f64)->f64; fn acos(x:f64)->f64; }
-static mut MASK:[u8;2048*1024]=[0;2048*1024];
+
 const K:f64=0.24932800284318068;
 const VERT:&str=include_str!("earth.vert");
 const FRAG:&str=include_str!("earth.frag");
@@ -18,12 +18,6 @@ const FRAG:&str=include_str!("earth.frag");
 }
 #[no_mangle] pub extern "C" fn angle(t:f64)->f64{t-2.*PI*unsafe{floor((t+PI)/(2.*PI))}}
 #[no_mangle] pub extern "C" fn step(t:f64,dt:f64)->f64{angle(t+0.025*dt.min(0.05))}
-#[no_mangle] pub extern "C" fn expand(){
-    let bytes=unsafe{&mut *(&raw mut MASK)};
-    for i in 256..262144{bytes[i]^=bytes[i-256]}
-    for i in (0..bytes.len()).rev(){bytes[i]=if bytes[i>>3]&(128>>(i%8))!=0{255}else{0}}
-}
-#[no_mangle] pub extern "C" fn reserve()->*mut u8{(&raw mut MASK).cast()}
 // CPU projection matches the shader. The result includes hidden-side clipping.
 static mut POINT:[f64;4]=[0.;4];
 #[no_mangle]

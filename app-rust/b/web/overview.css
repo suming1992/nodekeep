@@ -68,9 +68,10 @@
 #ov-dialog [data-dragging]{opacity:.5}
 #ov-stats:empty,#ov-side:empty,#ov-foot:empty,#ov-foot[hidden]{display:none}
 @media(min-width:769px){
-#rail{overflow:auto;scrollbar-width:none;justify-content:flex-start}
-#primary-nav{margin-bottom:auto}
-#rail-actions{flex:none;position:relative}
+#rail{justify-content:flex-start}
+#primary-nav{margin-bottom:auto;flex:none}
+#rail-actions{flex:0 1 auto;min-height:0;overflow:hidden auto;scrollbar-width:none;position:relative}
+#rail-actions>*{flex:none}
 #rail:not([data-expanded]) #rail-actions:has(#ov-stats:not(:empty)){padding-bottom:8px}
 #ov-stats{border-radius:10px;background:var(--panel)}
 #rail:not([data-expanded]) #ov-stats{width:60px;box-shadow:inset 0 0 0 1px #8882,var(--ov-shadow)}

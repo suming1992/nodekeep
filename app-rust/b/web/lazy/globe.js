@@ -35,12 +35,9 @@ export async function mount(root,wasm,outline,notify){
   let width=0,height=0,ratio=1,phase=0
   const reduced=matchMedia('(prefers-reduced-motion:reduce)'),ctx=overlay.getContext('2d'),pi=Math.PI,rad=pi/180
   async function mask(bytes){
-    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))
-    const data=new Uint8Array(await new Response(stream).arrayBuffer())
-    if(data.length!==262144)throw Error('mask')
-    if(dead)return
-    const view=new Uint8Array(m.memory.buffer,m.reserve(),2097152)
-    view.set(data);m.expand();texture(0,view);request()
+    const image=await createImageBitmap(new Blob([bytes],{type:'image/webp'}))
+    if(!dead)texture(0,image)
+    image.close();request()
   }
   function request(){
     if(!raf&&!dead&&!document.hidden&&visible)raf=requestAnimationFrame(draw)

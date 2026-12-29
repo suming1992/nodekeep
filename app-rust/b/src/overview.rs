@@ -150,7 +150,7 @@ fn network(l:Language)->String{
     for i in 0..2{
         let mut opts=String::new();
         for (j,name) in checks::API.iter().enumerate(){
-            opts+=&format!("<option {}>{name}</option>",if checks::source(i)==j{"selected"}else{""});
+            opts+=&format!("<option value='{name}' {}>{name}</option>",if checks::source(i)==j{"selected"}else{""});
         }
         rows+=&format!("<div class=ov-address><select id=ov-ip{i}>{opts}</select><div id=ov-result{i}></div></div>");
     }
@@ -236,11 +236,15 @@ impl App{
         for (i,(id,v)) in order().into_iter().enumerate(){
             rows+=&format!("<div data-sort-item={i}><span data-sort-handle>{}</span><label>{}<input class=ui-switch role=switch type=checkbox data-action=ov-toggle-{i} {}></label></div>",icons::BARS3,names[id],if v{"checked"}else{""});
         }
-        element(&self.document,"ov-dialog")?.set_inner_html(&format!("<header>{}<button data-action=ov-close aria-label='{}'>{}</button></header><div class=dialog-body data-sort-host data-sort-axis=y>{rows}</div>",l.text("Card Settings","卡片设置"),l.text("Close","关闭"),icons::X_MARK));
+        element(&self.document,"ov-dialog")?.set_inner_html(&format!("<header>{}<button data-action=ov-close aria-label='{}'>{}</button></header><div class=dialog-body data-sort-list=cards data-sort-axis=y>{rows}</div>",l.text("Card Settings","卡片设置"),l.text("Close","关闭"),icons::X_MARK));
         Ok(())
     }
     fn reorder(&mut self,rows:&[(usize,bool)])->Result{
+        let visible=|i|rows.contains(&(i,true));
+        let network=visible(1)&&self.document.get_element_by_id("ov-ping").is_none();
+        let earth=visible(2)&&!order().contains(&(2,true));
         self.save_ov("overview-card-order",&save_rows(rows))?;
+        checks::auto(network,earth);
         element(&self.document,"ov-list")?.remove_attribute("data-ready")?;
         self.dashboard()
     }
@@ -271,6 +275,17 @@ impl App{
             _=>if let Some(i)=op.strip_prefix("ov-toggle-").and_then(|v|v.parse::<usize>().ok()){
                 let mut rows=order();if let Some(row)=rows.get_mut(i){row.1=!row.1;return self.reorder(&rows)}
             }
+        }
+        self.dashboard()
+    }
+    pub(super) fn ov_select(&mut self,id:&str,v:&str)->Result{
+        let sel=element(&self.document,id)?.unchecked_into::<HtmlSelectElement>();
+        sel.set_value(v);crate::controls::sync(&sel)?;
+        if id=="ov-by"||id=="ov-period"{
+            self.save_ov(if id=="ov-by"{"cache/connection-history-aggregation-type"}else{"connection-history-auto-cleanup-interval"},v)?;
+        }else if let Some(n)=id.strip_prefix("ov-ip").and_then(|s|s.parse::<usize>().ok()).filter(|i|*i<3){
+            self.save_ov(["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n],v)?;
+            checks::lookup(checks::source(n),true);
         }
         self.dashboard()
     }

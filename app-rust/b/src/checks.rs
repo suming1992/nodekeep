@@ -87,7 +87,9 @@ pub fn show(on:bool,network:bool,earth:bool){
         if !on{for i in 0..8{cancel(i)}}
         on
     });
-    if !start{return}
+    if start{auto(network,earth)}
+}
+pub fn auto(network:bool,earth:bool){
     if network&&setting("auto-connection-check").as_deref()!=Some("false")&&STATE.with_borrow(|s|s.times.iter().all(Vec::is_empty)){measure()}
     if setting("auto-ip-check").as_deref()!=Some("false"){
         if network{lookup(source(0),false);lookup(source(1),false)}

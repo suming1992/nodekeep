@@ -511,6 +511,7 @@ impl App{
                     let sel=element(&self.document,&id)?.unchecked_into::<HtmlSelectElement>();sel.set_value(&v);controls::sync(&sel)?;
                     return self.schedule()
                 }
+                if id.starts_with("ov-"){return self.ov_select(&id,&v)}
                 return self.store_setting(&id,v)
             },
             Action::Handled=>return Ok(()),
@@ -637,7 +638,7 @@ impl App{
         })?);
         for kind in ["dragover","dragleave","drop","click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
-                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#be-start,#be-manager,#cn-labels [data-suggest],#cn-labels [data-history]").ok().flatten().is_some(){
+                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#overview,#be-start,#be-manager,#cn-labels [data-suggest],#cn-labels [data-history]").ok().flatten().is_some(){
                     run(|a|a.setting_event(&e,&target))
                 }
             })?)

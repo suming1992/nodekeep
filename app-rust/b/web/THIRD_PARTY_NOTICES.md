@@ -66,7 +66,7 @@ https://publicsuffix.org/list/public_suffix_list.dat. No tldts library code is s
 
 ## 地球贴图与城市数据
 
-地球的日间、夜间、表面与星空贴图来自 [Solar System Scope](https://www.solarsystemscope.com/textures/)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。原始四图未改动。扁平地图轮廓由表面图的绿、蓝通道差计算，二值化并逐行异或压缩。着色思路参考 Three.js webgpu_tsl_earth 示例，未引入 Three.js 运行库。
+地球的日间、夜间、表面与星空贴图来自 [Solar System Scope](https://www.solarsystemscope.com/textures/)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。原始四图未改动。扁平地图轮廓由表面图的绿、蓝通道差计算，对差值应用 smoothstep(0.02, 0.16)，只保留灰度遮罩，由浏览器按 2048×1024、质量 0.8 编码为 WebP。着色思路参考 Three.js webgpu_tsl_earth 示例，未引入 Three.js 运行库。
 
 [DB-IP City Lite](https://db-ip.com/db/lite.php) 数据由 [DB-IP](https://db-ip.com/) 提供，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。用户选择后获取 dbip-city-lite 当前版本并在本机解压，未随安装包分发。
 
