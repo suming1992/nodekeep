@@ -100,7 +100,7 @@ impl App{
             let m=(js_sys::Date::now()-h.data.started as f64)/60000.;
             let hours=m/60.;let days=hours/24.;
             let many=|n:f64,en:&'static str,zh:&'static str|format!("{n:.0}{}",l.text(en,zh));
-            let ago=if m<0.75{l.text("a few seconds ago","几秒前").to_owned()}
+            let ago=if m<0.75{l.text("seconds ago","几秒前").to_owned()}
                 else if m<1.5{l.text("a minute ago","1 分钟前").to_owned()}
                 else if m<45.{many(m," minutes ago"," 分钟前")}
                 else if m<90.{l.text("an hour ago","1 小时前").to_owned()}

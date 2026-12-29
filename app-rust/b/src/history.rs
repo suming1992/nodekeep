@@ -176,7 +176,11 @@ mod database {
     }
     pub fn clear(h:&Shared,notify:Option<Box<dyn FnOnce(bool)>>){
         let mut x=h.borrow_mut();
-        if !x.loaded || x.clear_to.is_some(){
+        if x.clear_to.is_some(){
+            if x.on_clear.is_none(){x.on_clear=notify}
+            return
+        }
+        if !x.loaded{
             drop(x);
             if let Some(done)=notify{done(false)}
             return

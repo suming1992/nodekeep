@@ -634,6 +634,21 @@ impl App{
     pub(super) fn install_settings(&mut self,host:&HtmlElement)->Res{
         self.install_keys()?;
         self.install_labels()?;
+        let nav=element(&self.document,"primary-nav")?;
+        for kind in ["pointerover","pointerout","focusin","focusout","click"] {
+            self.listeners.push(Listener::new(&nav,kind,move |e| {
+                if let Some(target)=e.target().and_then(|t|t.dyn_into::<Element>().ok())
+                    && let Ok(Some(link))=target.closest("#primary-nav a") {
+                    run(|a| {
+                        if a.window.inner_width()?.as_f64().unwrap_or_default() <= 768. {
+                            a.st_controls.hide_navigation_tip();
+                            return Ok(())
+                        }
+                        a.st_controls.navigation_tip(&link,&e)
+                    })
+                }
+            })?);
+        }
         self.listeners.push(Listener::capture(host,"close",|e|{
             if let Some(t)=e.target().and_then(|t|t.dyn_into::<Element>().ok())&&t.is_connected(){run(|a|a.setting_event(&e,&t))}
         })?);
@@ -645,6 +660,7 @@ impl App{
             })?)
         }
         self.listeners.push(Listener::new(&self.window,"resize",|_|run(|a|{
+            a.st_controls.hide_navigation_tip();
             if a.route!=Some(Route::Settings){return Ok(())}
             let el=element(&a.document,"settings")?;
             let mobile=a.window.inner_width()?.as_f64().unwrap_or(1200.)<=768.;

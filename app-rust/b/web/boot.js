@@ -812,6 +812,8 @@ function makeGlobe(root){
       const reader=await cityReader(file)
       if(disposed){reader.free();return}
       replace(reader)
+      // 上次更新时别的标签页还在用旧的那份，现在没人用了就删
+      if(file.prior)database().then(db=>retireCity(db,file.prior)).catch(()=>{})
       if(Date.now()-file.updated>=2592000000)flag('db',t('City database update (61.7 MB)','城市库有更新（61.7 MB）'),'download',t('Update','更新'))
     }catch{if(!disposed)consent(true)}
   }
@@ -848,10 +850,8 @@ function makeGlobe(root){
       progress(0)
       if(typeof DecompressionStream==='undefined')throw Error('unsupported')
       const quota=await navigator.storage?.estimate?.()
-      // Reserve two generations and staging overhead, counting the existing file once.
-      const current=await transaction(await database(),'files',s=>s.get(cityKey))
-      const required=2*130200000+16000000-Math.min(current?.size||0,130200000)
-      if(quota&&quota.quota-quota.usage<required)throw Error('space')
+      // One more copy and staging overhead. An existing copy is already in usage.
+      if(quota&&quota.quota-quota.usage<146200000)throw Error('space')
       controller.signal.throwIfAborted()
       staged=await download(cityKey,{abort:controller,progress})
       controller.signal.throwIfAborted()

@@ -83,6 +83,11 @@ impl App{
         let same=self.ov.globe.key==Some(k);
         let mode=if flat{"2d"}else{"3d"};
         if same&&action.is_empty()&&root.get_attribute("data-map").as_deref()==Some(mode)&&root.has_attribute("data-space")==space{return Ok(())}
+        for projection in ["3d","2d"] {
+            element(doc,&format!("ov-earth-{projection}"))?.set_attribute(
+                "aria-pressed", if projection == mode { "true" } else { "false" }
+            )?;
+        }
         root.set_attribute("data-map",mode)?;
         root.toggle_attribute_with_force("data-space",space)?;
         self.ov.globe.key=Some(k);

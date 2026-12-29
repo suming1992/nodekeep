@@ -65,7 +65,12 @@ impl Floating {
         panel.set_id(if tip {"ui-tip"} else {"ui-menu"});
         panel.set_attribute("role",if tip {"tooltip"} else {"listbox"})?;
         if tip {
-            anchor.set_attribute("aria-describedby","ui-tip")?;
+            if anchor.matches("#primary-nav a")? {
+                // The link already has the same localized accessible name.
+                panel.set_attribute("aria-hidden","true")?;
+            } else {
+                anchor.set_attribute("aria-describedby","ui-tip")?;
+            }
         } else {
             anchor.set_attribute("aria-controls","ui-menu")?;
             anchor.set_attribute("aria-expanded","true")?;
@@ -133,7 +138,7 @@ impl Floating {
         if self.tip {
             let cx = rect.left()+rect.width()/2.;
             let cy = rect.top()+rect.height()/2.;
-            let gap = if self.anchor.id().starts_with("ov-g") { 10. } else { 8. };
+            let gap = if self.anchor.id().starts_with("ov-g") || self.anchor.matches("#primary-nav a")? { 10. } else { 8. };
             let side = if self.anchor.has_attribute("data-tip-right") && right-rect.right() >= w+gap {
                 x=rect.right()+gap;
                 y=cy-h/2.;
@@ -288,6 +293,31 @@ impl Controls {
     }
 
     pub fn dismiss(&mut self) { self.menu = None; self.tip = None; }
+
+    pub fn hide_navigation_tip(&mut self) {
+        if self.tip.as_ref().is_some_and(|tip| tip.anchor.matches("#primary-nav a").unwrap_or(false)) {
+            self.tip = None;
+        }
+    }
+
+    pub fn navigation_tip(&mut self, link: &Element, event: &Event) -> Result {
+        let show = match event.type_().as_str() {
+            "pointerover" => event.dyn_ref::<web_sys::PointerEvent>().is_some_and(|e| e.pointer_type()=="mouse"),
+            "focusin" => link.matches(":focus-visible")?,
+            _ => false,
+        };
+        if !show || !link.has_attribute("data-tip") {
+            self.hide_navigation_tip();
+            return Ok(());
+        }
+        self.tip = None;
+        let tip = Floating::new(link,true)?;
+        tip.panel.set_text_content(link.get_attribute("data-tip").as_deref());
+        tip.panel.show_popover()?;
+        tip.place()?;
+        self.tip = Some(tip);
+        Ok(())
+    }
     pub fn update_choices(&mut self,anchor:&Element,choices:&[String])->Result {
         if self.menu.as_ref().is_some_and(|m|m.floating.anchor.is_same_node(Some(anchor))&&m.values.iter().map(|v|&v.value).eq(choices)){return Ok(())}
         self.open(anchor,Some(choices),"")
