@@ -697,3 +697,17 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
 /* 40 灰字：占位字，浅色不动，深色和别的灰字一样；有背景图时灰字用正文加透明度，跟着背景走 */
 :is(#settings,.be-card,#cn-labels) :is(input,textarea)::placeholder{color:light-dark(#757575,var(--theme-meta))}
 [data-wall] :is(#settings,.be-card,#cn-labels){--st-sub:light-dark(color-mix(in srgb,var(--text) 68%,transparent),color-mix(in srgb,var(--text) 78%,transparent));--theme-meta:var(--st-sub)}
+
+#be-failure:focus{outline:0}
+#be-state[data-phase=online] span,#settings .st-backend .be-product{color:color-mix(in srgb,var(--text) 60%,transparent)}
+#settings .st-backend .be-product #be-version{margin:0}
+#settings .st-backend strong{font-weight:600}
+@media(min-width:769px){
+ #ui-messages [data-key=switch]>span{display:grid;gap:4px;line-height:19px}
+ #ui-messages .switch-title{font-weight:600}
+ #ui-messages .switch-address{color:var(--theme-meta);font-size:12px}
+}
+@media(max-width:768px){
+ #ui-messages .switch-title{display:none}
+ #ui-messages .switch-state:before{content:" · "}
+}

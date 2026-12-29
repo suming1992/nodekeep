@@ -81,9 +81,11 @@ fn render_notice(id:&str,text:&str,kind:&str,switch:Option<(&str,Option<&str>)>)
                 let _=label.append_child(&node);
             }
         };
+        let zh=doc.document_element().and_then(|e|e.get_attribute("lang")).is_some_and(|s|s.starts_with("zh"));
+        part("switch-title",if zh{"已切换后端"}else{"Backend switched"});
         part("switch-name",name);
-        if let Some(url)=address{part("switch-address",&format!(" · {url}"))}
-        part("switch-state",&format!(" · {text}"));
+        if let Some(url)=address{part("switch-address",url)}
+        part("switch-state",text);
     }else{label.set_text_content(Some(text))}
     let _=host.insert_before(&el,host.first_child().as_ref());
     if kind!="info" && reduced_motion() && let Some(w)=web_sys::window(){

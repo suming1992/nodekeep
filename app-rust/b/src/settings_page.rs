@@ -123,7 +123,7 @@ impl Model{
                 let pct=v.parse::<f64>().unwrap_or_default()*100./max as f64;
                 format!("<input type=range style='--fill:{pct}%' id='{k}' min=0 max={max} value='{v}'><output for='{k}'>{v}{unit}</output>")
             }
-            "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer>{name} {} sing-box <span id=be-version></span><small data-tip='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,include_str!("sing-box.svg"),t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
+            "backend"=>return format!("<div tabindex=-1 data-anchor='{}' class=st-backend><a href='https://github.com/SagerNet/sing-box' target=_blank rel=noreferrer><strong>{name}</strong> {} <span class=be-product>sing-box <span id=be-version></span></span><small data-tip='{}'>API v1</small></a><button popovertarget=backend-menu><i class=st-dot></i><span id=be-current></span>{}</button></div>",r.anchor,include_str!("sing-box.svg"),t("Native API v1","原生 API v1"),icons::CHEVRON_UP_DOWN),
             "source-ip-label-list"=>{
                 let n=serde_json::from_str::<Vec<crate::log_settings::Label>>(value).unwrap_or_default().len();
                 label+=&format!("<span id=cn-label-count>{}</span>",if n==0{String::new()}else{format!(" ({n})")});

@@ -58,7 +58,7 @@ pub fn shell() -> impl IntoView {
             </div>
         </aside>
         <dialog id="be-manager" class="ui-dialog be-card"></dialog>
-        <dialog id="be-failure" closedby="none" class="ui-dialog be-card"></dialog>
+        <dialog id="be-failure" tabindex="-1" closedby="none" class="ui-dialog be-card"></dialog>
         <div id="workspace">
             <div id="notices">
                 <div id="connection-status" role="status"></div>
