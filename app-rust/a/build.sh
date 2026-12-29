@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-measuring=/Users/apple/nodekeep-verify/86/MEASURING.lock
+measuring=$HOME/nodekeep-verify/86/MEASURING.lock
 check_lock() {
     if [ -e "$measuring" ]; then
         printf '%s\n' "Independent measurement in progress: $measuring" >&2

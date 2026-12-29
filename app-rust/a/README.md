@@ -17,7 +17,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory app-rust/a/dist
 ```
 
 Open `http://127.0.0.1:8765/`. Keep the build and browser idle while
-`/Users/apple/nodekeep-verify/86/MEASURING.lock` exists. You can specify an output
+`$HOME/nodekeep-verify/86/MEASURING.lock` exists. You can specify an output
 directory as the argument to `build.sh` and set `CARGO_TARGET_DIR` to keep all
 generated files outside the checkout.
 
