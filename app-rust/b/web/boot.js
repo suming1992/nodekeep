@@ -49,6 +49,56 @@ window.nkHistory = (id, mode, body) => {
   return job
 }
 
+// Active-time deadlines. A response received while hidden is delivered on resume.
+const checking = new Map()
+window.nkCancel = key => checking.get(key)?.cancel()
+window.nkCheck = (key, url, image) => new Promise((resolve,reject) => {
+  const controller = new AbortController()
+  const img = image ? new Image() : null
+  let remaining = 5000, started, timer, done = false, sent = false, pending
+  const finish = (ok,value) => {
+    if (done) return
+    done = true
+    checking.delete(key)
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', visibility)
+    if (img) { img.onload = img.onerror = null; img.removeAttribute('src') }
+    controller.abort()
+    if (ok) resolve(value)
+    else reject(Error('Check failed'))
+  }
+  const receive = (ok,value) => {
+    if (document.hidden) pending = [ok,value]
+    else finish(ok,value)
+  }
+  const visibility = () => {
+    if (document.hidden) {
+      if (timer !== undefined) remaining -= performance.now() - started
+      clearTimeout(timer)
+      timer = undefined
+      return
+    }
+    if (pending) return finish(...pending)
+    started = performance.now()
+    timer = setTimeout(() => finish(false), Math.max(0,remaining))
+    if (sent) return
+    sent = true
+    if (img) {
+      img.referrerPolicy = 'no-referrer'
+      img.onload = () => receive(true,5000-remaining+(document.hidden ? 0 : performance.now()-started))
+      img.onerror = () => receive(false)
+      img.src = url
+    } else {
+      fetch(url,{cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal})
+        .then(r => { if (!r.ok) throw Error(); return r.text() })
+        .then(t => receive(true,t),()=>receive(false))
+    }
+  }
+  checking.set(key,{cancel:()=>finish(false)})
+  document.addEventListener('visibilitychange',visibility)
+  visibility()
+})
+
 let opening
 const chunkSize = 256 * 1024
 function database() {

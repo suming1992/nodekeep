@@ -5,6 +5,8 @@ mod redaction;
 mod traffic;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+#[cfg(target_arch="wasm32")]
+mod checks;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod envelope;
 #[cfg(target_arch = "wasm32")]

@@ -314,6 +314,7 @@ impl App{
         let wanted=query.get("section").or_else(||query.get("scrollTo"));
         let requested=model.groups().find(|&i|Some(GROUP[i])==wanted.as_deref());
         let current=requested.or_else(||if model.wide{model.groups().next()}else{None});
+        crate::checks::show(current==Some(2)&&!self.flag("split-overview-page",false),true,false);
         let key=query.get("setting").unwrap_or_default();
         let anchor=ITEMS.iter().find(|r|Some(r.group)==requested&&r.anchor==key);
         let canonical=current.map_or_else(||"#/settings".to_owned(),|i|jump(i,anchor.map_or("",|r|r.anchor)));

@@ -231,6 +231,11 @@ impl App {
         if let Some(tab)=self.document.get_element_by_id("cn-tab-all"){self.label_all=tab.get_attribute("aria-pressed").as_deref()==Some("true")}
         self.page.take();
         self.route = Some(route);
+        if route!=Route::Settings {
+            let cards=crate::proxies::setting("overview-card-order").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
+            let visible=|name:&str| cards.as_ref().and_then(|v|v.as_array()).and_then(|v|v.iter().find(|c|c["card"]==name)).is_none_or(|c|c["visible"]!=false);
+            crate::checks::show(route==Route::Overview,visible("NetworkCard"),visible("EarthGlobeCard"));
+        }
         self.displayed = None;
         let name = self.prefs.active_backend().map(|b| {
             b.label.as_deref().filter(|s| !s.is_empty()).unwrap_or_else(|| b.endpoint.split_once("://").map_or(&b.endpoint, |v| v.1))
@@ -331,7 +336,6 @@ impl App {
         if let Some(backend) = backend {
             self.session.borrow_mut().configure(backend);
             Session::tick(&self.session, &self.window);
-        crate::history::flush(&self.session.borrow().data.history,false);
         } else {
             self.session.borrow_mut().forget();
         }
@@ -468,6 +472,7 @@ impl App {
             self.feedback("", "");
         }
         Session::tick(&self.session, &self.window);
+        crate::history::flush(&self.session.borrow().data.history,false);
         let phase = self.session.borrow().phase;
         if self.login_navigation && phase == Phase::Online {
             self.login_navigation = false;
