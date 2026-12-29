@@ -273,7 +273,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
 }
 pub fn notice(w:&Window,n:usize){
     if let Some(doc)=w.document()&&let Some(el)=doc.get_element_by_id("skip-notice"){
-        if let Some(msg)=doc.get_element_by_id("skip-count"){msg.set_text_content(Some(&format!("{} {n}",if zh(w){"已跳过无效设置"}else{"Invalid settings skipped:"})))}
+        if let Some(msg)=doc.get_element_by_id("skip-count"){msg.set_text_content(Some(&n.to_string()))}
         let _=el.remove_attribute("hidden");
     }
 }

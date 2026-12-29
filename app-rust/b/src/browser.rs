@@ -292,6 +292,13 @@ impl App {
             let indicator = element(&self.document, "connection-status")?;
             indicator.set_attribute("data-phase", status)?;
             indicator.set_text_content(Some(label));
+            for (id,text) in [
+                ("storage-text",lang.text("Can’t read or save settings. Back up, then allow or free up storage. Restoring may bring back deleted backends or old passwords; missing values use defaults. “Disconnect on selection” is off, even after restoring.",
+                    "设置读不出或存不进去。请先备份，再允许存储或腾出空间。恢复可能带回已删的后端或旧密码，没有旧值的用默认值。“切换节点时自动断开连接”已停用，恢复后也是关的。")),
+                ("storage-recover",lang.text("Restore and save","恢复并保存")),
+                ("skip-text",lang.text("Invalid settings skipped:","已跳过无效设置")),
+                ("skip-dismiss",lang.text("Close","关闭")),
+            ]{set_text(&self.document,id,text);}
             set_text(&self.document, "session-action", if session.wanted { lang.text("Disconnect", "断开") }
                 else { lang.text("Retry", "重试") });
             let rail = element(&self.document,"rail")?;
@@ -372,7 +379,7 @@ impl App {
                     let old=self.prefs.clone();
                     self.storage_warning()?;self.reload_preferences(false)?;
                     let lang=self.prefs.language;
-                    let mut message=lang.text("Settings restored. Missing values use defaults. Automatic disconnect is off.","已恢复设置，缺失项使用默认值。自动断开保持关闭。").to_owned();
+                    let mut message=lang.text("Settings restored. Missing values use defaults. “Disconnect on selection” is off. Turn it back on if you need it.","已恢复设置，缺的用默认值。“切换节点时自动断开连接”已关闭，需要时请重新打开。").to_owned();
                     let mut names=Vec::new();
                     for backend in &self.prefs.backends{
                         if old.backend(&backend.id).is_some(){continue}
@@ -657,3 +664,4 @@ pub async fn proxy_fixture(op:String, group:String, name:String) -> Result<bool,
 }
 
 pub(crate) use settings_page::label_editor::open as open_labels;
+pub(crate) use backend::name as backend_name;

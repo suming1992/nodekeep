@@ -93,9 +93,9 @@
 @container(max-width:720px){#px-search{max-width:none}}
 @media(max-width:768px){@container(max-width:720px){
 #px-back{display:flex;height:40px;padding-bottom:0;justify-content:space-between;font-size:12px}
-#px-back a,#px-back span{display:flex;align-items:center;gap:6px;color:inherit;text-decoration:none;overflow:hidden;white-space:nowrap}
-#px-back a{background:var(--background);height:32px;border-radius:10px;padding:0 10px;max-width:60%}
-#px-back i{height:8px;width:8px;background:#ff453a;border-radius:50%}#px-back i.online{background:var(--color-backend-online,#6ea68e)}#px-back a svg{opacity:.5}#px-back small{background:var(--background);border-radius:8px;padding:0 6px;line-height:16px;color:color-mix(in srgb,var(--text) 70%,transparent)}
+#px-back button,#px-back>span{display:flex;align-items:center;gap:6px;color:inherit;overflow:hidden;white-space:nowrap}
+#px-back button{background:color-mix(in srgb,var(--background) 80%,transparent);height:32px;min-height:0;min-width:0;flex:none;border:0;border-radius:10px;padding:0 10px;max-width:60%;font:inherit;font-weight:500;text-align:left;cursor:pointer}#px-back button>span{min-width:0;overflow:hidden;text-overflow:ellipsis}#px-back button svg{width:14px;height:14px;flex:none;opacity:.5}#px-back button:focus-visible{outline:2px solid;outline-offset:2px}#px-back>span{min-width:0;gap:4px}#px-back>span>b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:inherit;color:color-mix(in srgb,var(--text) 60%,transparent)}#px-back>span :is(svg,small){flex:none}
+#px-back i{height:8px;width:8px;flex:none;background:#ff453a;border-radius:50%}#px-back i.online{background:var(--color-backend-online,#6ea68e)}#px-back small{background:var(--background);border-radius:8px;padding:0 8px;line-height:16px;color:color-mix(in srgb,var(--text) 70%,transparent)}
 }}
 .ui-tip{white-space:pre-line}.ui-tip span{color:var(--block)}.ui-tip span.px-t1{color:var(--theme-tip-yellow,light-dark(#f7a235,#ffc504))}
 @keyframes ui-delay{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}
@@ -203,7 +203,7 @@
   @keyframes ui-enter{from{scale:.85;opacity:.5}to{scale:1;opacity:1}}
  }
 }
-#px-back i.ui-spin{background:none;width:12px;height:12px}
+#px-back i.ui-spin{background:none;width:16px;height:16px}
 #px-folders button[data-p=manager]{border-radius:10px}
 #px-folders>div button[data-p=tab]{font-size:14px}
 #px-search input{background:var(--panel)}

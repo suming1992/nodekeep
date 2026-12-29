@@ -43,7 +43,7 @@ pub fn connect_setup(raw:String){
         })
     }
 }
-pub(super) fn name(b:&Backend)->String{
+pub(crate) fn name(b:&Backend)->String{
     b.label.clone().filter(|s|!s.is_empty()).unwrap_or_else(||{
         let f=Fields::new(Some(b));format!("{}:{}",f.host,f.port)
     })
@@ -487,14 +487,23 @@ impl App{
             if e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Escape"&&e.target().is_some_and(|v|v.dyn_ref::<Element>().is_some_and(|el|el.closest("#be-failure").ok().flatten().is_some())){e.prevent_default();e.stop_propagation()}
         })?);
         self.listeners.push(Listener::new(self.dialog("be-failure")?.as_ref(),"cancel",|e|e.prevent_default())?);
-        self.listeners.push(Listener::new(&dialog,"close",|_|run(|a|{
-            if a.dialog("be-manager")?.open(){return Ok(())}
-            a.cancel_probe();
-            a.manager.edit=None;
-            a.dialog("be-manager")?.set_text_content(None);
-            if a.route==Some(Route::Setup)&&a.document.get_element_by_id("backend-form").is_none(){a.show_form(None,true)?}
-            a.phase=None;Ok(())
-        }))?);
+        self.listeners.push(Listener::new(&dialog,"close",|_|{
+            run(|a|{
+                if a.dialog("be-manager")?.open(){return Ok(())}
+                a.cancel_probe();
+                a.manager.edit=None;
+                a.dialog("be-manager")?.set_text_content(None);
+                if a.route==Some(Route::Setup)&&a.document.get_element_by_id("backend-form").is_none(){a.show_form(None,true)?}
+                a.phase=None;Ok(())
+            });
+            spawn_local(async{
+                let Some(doc)=web_sys::window().and_then(|w|w.document())else{return};
+                if doc.active_element().is_none_or(|e|e.tag_name()=="BODY")
+                    &&let Some(b)=doc.query_selector("#px-back button").ok().flatten(){
+                    let _=b.unchecked_into::<web_sys::HtmlElement>().focus();
+                }
+            });
+        })?);
         self.listeners.push(Listener::new(element(&self.document,"backend-menu")?.as_ref(),"toggle",|e|{
             if e.target().is_some_and(|t|t.unchecked_into::<Element>().matches(":popover-open").unwrap_or(false)){run(|a|a.list(false))}
         })?);

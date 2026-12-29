@@ -167,7 +167,7 @@ canvas {
 #workspace:has(#logs):not(
     :has(
       #feedback:not(:empty),
-      #log-warning:not([hidden]),
+      :is(#log-warning, #storage-warning, #skip-notice):not([hidden]),
       #connection-status:not([data-phase='online'], [data-phase='connecting'])
     )
   ) {
@@ -192,7 +192,9 @@ canvas {
 }
 #feedback,
 #connection-status,
-#log-warning {
+#log-warning,
+#storage-warning,
+#skip-notice {
   margin: 0;
   padding: 4px 12px;
 }
@@ -204,11 +206,32 @@ canvas {
   overflow: hidden;
   padding: 0;
 }
-#log-warning {
+#log-warning,
+#storage-warning,
+#skip-notice {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+#storage-warning {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+#storage-text {
+  flex: 1 1 280px;
+}
+:is(#storage-warning, #skip-notice) button {
+  flex: none;
+  margin-inline-start: auto;
+  height: 32px;
+  min-height: 0;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel);
+  color: inherit;
+  cursor: pointer;
 }
 #rail {
   z-index: 4;
