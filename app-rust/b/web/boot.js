@@ -562,6 +562,19 @@ async function refreshInstalled() {
         if (!registration.active || [registration.active, registration.installing, registration.waiting]
           .some(worker => worker && !ours.includes(worker.scriptURL))) return
         await registration.update()
+        // The update promise can resolve before the worker finishes installation.
+        const next = registration.installing ?? registration.waiting ?? registration.active
+        if (next && !['activated', 'redundant'].includes(next.state)) {
+          await new Promise(resolve => {
+            const changed = () => {
+              if (!['activated', 'redundant'].includes(next.state)) return
+              next.removeEventListener('statechange', changed)
+              resolve()
+            }
+            next.addEventListener('statechange', changed)
+            changed()
+          })
+        }
       }
       await Promise.race([check(), new Promise(resolve => { timer = setTimeout(resolve, 5000) })])
     }
