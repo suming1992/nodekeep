@@ -21,7 +21,7 @@ impl Connection {
         }
     }
 
-    pub fn send_request(&self, password: &str) -> Result<(), JsValue> {
+    pub fn send_request(&self, password: &str, timed: bool) -> Result<(), JsValue> {
         let mut headers = format!("content-type: {}\r\nx-grpc-web: 1\r\n", wire::CONTENT_TYPE);
         if !password.is_empty() {
             headers.push_str("authorization: Bearer ");
@@ -29,9 +29,14 @@ impl Connection {
             headers.push_str("\r\n");
         }
         self.socket.send_with_u8_array(headers.as_bytes())?;
-        // The first zero is the websocket client-side data marker. The next five bytes
-        // are the gRPC-Web envelope for an empty subscription request.
-        self.socket.send_with_u8_array(&[0; 6])?;
+        use prost::Message;
+        let mut frame = vec![0; 6];
+        if timed {
+            let request = wire::Interval { interval: 1_000_000_000 };
+            frame[2..6].copy_from_slice(&(request.encoded_len() as u32).to_be_bytes());
+            request.encode_raw(&mut frame);
+        }
+        self.socket.send_with_u8_array(&frame)?;
         self.socket.send_with_u8_array(&[1])
     }
 

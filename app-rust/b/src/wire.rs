@@ -73,13 +73,25 @@ pub struct GroupItem {
 }
 
 #[derive(Message)]
+pub struct Interval {
+    #[prost(int64, tag = "1")]
+    pub interval: i64,
+}
+
+#[derive(Message)]
 pub struct Status {
+    #[prost(uint64, tag = "1")]
+    pub memory: u64,
+    #[prost(int64, tag = "8")]
+    pub upload_total: i64,
+    #[prost(int64, tag = "9")]
+    pub download_total: i64,
     #[prost(bool, tag = "5")]
     pub traffic_available: bool,
-    #[prost(uint64, tag = "6")]
-    pub upload: u64,
-    #[prost(uint64, tag = "7")]
-    pub download: u64,
+    #[prost(int64, tag = "6")]
+    pub upload: i64,
+    #[prost(int64, tag = "7")]
+    pub download: i64,
 }
 
 #[derive(Message)]

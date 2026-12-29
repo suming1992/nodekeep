@@ -21,11 +21,15 @@ impl Plot {
 
     fn draw(&self) {
         let session = self.session.borrow();
-        let waiting = (!session.data.traffic_available).then(|| self.language.text("Waiting for traffic data", "等待流量数据"));
+        let m = &session.data.metrics;
+        let samples = m.series[0].iter().zip(&m.series[1]).enumerate().map(|(i,(up,down))| traffic::Traffic {
+            second:i as u32, upload:up.value, download:down.value,
+        }).collect();
+        let waiting = (!m.available).then(|| self.language.text("Waiting for traffic data", "等待流量数据"));
         traffic::Plot {
             window: &self.window, canvas: &self.canvas, ctx: &self.ctx, output: &self.output,
             border: "--border", separator: ",",
-        }.draw(&session.data.samples, self.hover.get(), waiting);
+        }.draw(&samples, self.hover.get(), waiting);
     }
 }
 

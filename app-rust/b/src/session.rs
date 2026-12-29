@@ -2,7 +2,7 @@ use crate::{browser::Listener, logs::Logs, settings::{self, Backend}, transport:
 use crate::envelope::{Failure, Retry, Startup};
 use js_sys::ArrayBuffer;
 use prost::Message;
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
@@ -10,7 +10,7 @@ use web_sys::{AbortController, BinaryType, MessageEvent, WebSocket, Window};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Phase { Idle, Connecting, Online, Retrying, Rejected }
 
-use crate::traffic::Traffic;
+use crate::metrics::Metrics;
 
 #[derive(Default)]
 pub struct Data {
@@ -19,8 +19,7 @@ pub struct Data {
     pub probe_ms:f64,
     pub version:Option<wire::Version>,
     pub proxies: crate::proxies::State,
-    pub samples: VecDeque<Traffic>,
-    pub traffic_available: bool,
+    pub metrics: Metrics,
     pub revisions: [u64; 5],
 }
 
@@ -43,12 +42,9 @@ impl Data {
             Stream::Outbounds => self.proxies.outbounds(decode::<wire::Outbounds>(bytes)?.items, crate::browser::monotonic_ms()),
             Stream::Status => {
                 let status: wire::Status = decode(bytes)?;
-                self.traffic_available = status.traffic_available;
-                if status.traffic_available {
-                    let second = self.samples.back().map_or(0, |last| last.second + 1);
-                    self.samples.push_back(Traffic { second, upload: status.upload, download: status.download });
-                    if self.samples.len() > 60 { self.samples.pop_front(); }
-                }
+                let now = js_sys::Date::now() as i64;
+                if reconnect { self.metrics = Metrics::new(now); }
+                self.metrics.accept(status, self.connections.live.active.len(), now);
             }
         }
         self.revisions[stream as usize] = self.revisions[stream as usize].wrapping_add(1);
@@ -184,6 +180,7 @@ impl Session {
             host.set_text_content(None);
         }
         self.data.revisions[0] += 1;
+        self.data.metrics.speed = [0; 2];
         self.data.connections.disconnected();
         self.data.revisions[Stream::Connections as usize] += 1;
         for active in self.streams.drain(..) {
@@ -375,7 +372,7 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                 if let Some(active) = streams.iter_mut().find(|item| item.stream == stream)
                     && let Some(profile) = profile
                 {
-                    active.bad = active.transport.send_request(&profile.password).is_err();
+                    active.bad = active.transport.send_request(&profile.password, matches!(stream, Stream::Status | Stream::Connections)).is_err();
                 }
             }
         })?;
@@ -390,7 +387,7 @@ fn open_stream(handle: &Rc<RefCell<Session>>, profile: &Backend, stream: Stream,
                     if active.bad { return; }
                     let result = match event.data().dyn_into::<ArrayBuffer>() {
                         Ok(bytes) => active.transport.receive(bytes, |payload| {
-                            let reset = !active.seen && (stream == Stream::Connections || *subscribed);
+                            let reset = !active.seen && (matches!(stream, Stream::Connections | Stream::Status) || *subscribed);
                             data.accept(stream, payload, reset)?;
                             if stream == Stream::Logs { *subscribed = true; log_retry.received(); }
                             active.seen = true;
