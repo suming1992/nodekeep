@@ -1,7 +1,7 @@
 // The browser owns GPU handles. Camera limits, point projection, mesh and shading
 // are provided by the separate Rust module, instantiated directly without bindings.
 export async function mount(root,wasm,outline,notify){
-  const {instance:{exports:m}}=await WebAssembly.instantiate(wasm,{env:Math})
+  const {exports:m}=await WebAssembly.instantiate(wasm,{env:Math})
   const canvas=root.querySelector('.earth-gl'),overlay=root.querySelector('.earth-overlay')
   const gl=canvas.getContext('webgl2',{alpha:true,antialias:true})
   if(!gl)throw Error('WebGL')

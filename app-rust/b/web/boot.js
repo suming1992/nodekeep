@@ -138,10 +138,14 @@ function pinAssets() {
 }
 pinAssets()
 addEventListener('pageshow',e=>{if(e.persisted)pinAssets()})
-addEventListener('pagehide',()=>{unlockAssets?.(); window.nkAbortAssets()})
-window.nkAbortAssets = () => {
-  for(const task of assetsPending.values()) task.controller.abort()
-  assetsPending.clear()
+addEventListener('pagehide',()=>{unlockAssets?.(); window.nkAbortAssets(true)})
+const globeProgram = file => file==='globe.js'||file==='earth.wasm'
+window.nkAbortAssets = (all=false) => {
+  for(const [file,task] of assetsPending){
+    if(!all&&globeProgram(file))continue
+    task.controller.abort()
+    assetsPending.delete(file)
+  }
 }
 window.nkAsset = file => {
   if(!Object.hasOwn(optionalFiles,file)) return Promise.reject(Error('Unknown asset'))
@@ -737,6 +741,17 @@ async function cityReader(file,staged=false){
   }catch(e){unlock();throw e}
 }
 const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
+// One import and compilation per document. Each mount owns its renderer and WASM instance.
+let globeModule,earthModule
+async function importGlobe(js){
+  const url=URL.createObjectURL(new Blob([js],{type:'text/javascript'}))
+  try{return await import(url)}finally{URL.revokeObjectURL(url)}
+}
+function loadGlobe(){
+  globeModule??=nkAsset('globe.js').then(importGlobe).catch(e=>{globeModule=null;throw e})
+  earthModule??=nkAsset('earth.wasm').then(bytes=>WebAssembly.compile(bytes)).catch(e=>{earthModule=null;throw e})
+  return Promise.all([globeModule,earthModule])
+}
 function makeGlobe(root){
   const zh=document.documentElement.lang.startsWith('zh'),t=(en,cn)=>zh?cn:en
   const center=root.querySelector('#earth-center'),retry=root.querySelector('#ov-earth-retry')
@@ -908,12 +923,8 @@ function makeGlobe(root){
     if(disposed)return
     animationError=''
     if(!db)show('<i class=ui-spin></i>'+t('Checking the local city database…','正在检查本地城市数据库…'))
-    let url
     try{
-      const [js,wasm]=await Promise.all(['globe.js','earth.wasm'].map(nkAsset))
-      if(disposed)return
-      url=URL.createObjectURL(new Blob([js],{type:'text/javascript'}))
-      const mod=await import(url)
+      const [mod,wasm]=await loadGlobe()
       if(disposed)return
       renderer=await mod.mount(root,wasm,null,()=>{})
       if(disposed){renderer.close();return}
@@ -931,7 +942,7 @@ function makeGlobe(root){
     }catch(e){
       animationError=e.message||'load'
       if(!disposed)show('<span class=error>'+(animationError==='WebGL'?t('3D rendering is unavailable in this browser.','当前浏览器无法使用 3D 渲染。'):t('Could not load globe','地球程序加载失败')+'</span> '+button('program',retryText)))
-    }finally{if(url)URL.revokeObjectURL(url)}
+    }
   }
   // Limit page pinch suppression to the map, including consent and overlays.
   // Canvas gestures are handled by the renderer. Overlays keep single-finger page scrolling.
@@ -968,7 +979,7 @@ function makeGlobe(root){
   },close(){
     disposed=true;skyId++;reading?.stop();clearTimeout(boot);for(const timer of timers.values())clearTimeout(timer)
     staging?.abort('cancel');renderer?.close();release(db)
-    for(const [file,task] of assetsPending)if(file!=='public-suffix.txt')task.controller.abort()
+    for(const [file,task] of assetsPending)if(file!=='public-suffix.txt'&&!globeProgram(file))task.controller.abort()
   }}
 }
 window.nkEarth=(payload,flat,space)=>{
@@ -1143,7 +1154,7 @@ window.nkTopology=(json,labels)=>{
     const theme=new MutationObserver(()=>draw())
     theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','style']})
     document.fonts.addEventListener('loadingdone',draw)
-    flowView={el,close(){observer.disconnect();theme.disconnect();document.fonts.removeEventListener('loadingdone',draw);cancelAnimationFrame(raf)},set(rows){pending=rows;if(!selected){cancelAnimationFrame(raf);raf=requestAnimationFrame(refresh)}}}
+    flowView={el,close(){observer.disconnect();theme.disconnect();document.fonts.removeEventListener('loadingdone',draw);cancelAnimationFrame(raf);cancelAnimationFrame(fade)},set(rows){pending=rows;if(!selected){cancelAnimationFrame(raf);raf=requestAnimationFrame(refresh)}}}
   }
   flowView.set(JSON.parse(json))
 }
