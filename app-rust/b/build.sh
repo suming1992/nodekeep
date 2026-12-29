@@ -10,6 +10,8 @@ check_lock() {
 }
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+NODEKEEP_VERSION=$(node "$root/../../scripts/dashboard-config.mjs" version)
+export NODEKEEP_VERSION
 out=${1:-"$root/dist"}
 bindgen=${WASM_BINDGEN:-wasm-bindgen}
 if [ -z "${WASM_BINDGEN:-}" ] && [ -x "$root/target/tools/wasm-bindgen" ]; then

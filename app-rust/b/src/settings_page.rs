@@ -180,7 +180,7 @@ impl Model{
     fn section(&self,i:usize,release:&str)->String{
         let mut html=format!("<header><i>{}</i><div><h2>{}</h2><small>{}</small></div></header>",ICON[i],local(self.lang,NAME[i]),local(self.lang,DESC[i]));
         if i==1{
-            html+=&format!(concat!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/",include_str!("../repository"),"' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>"),include_str!("../version"),release.chars().take(8).collect::<String>(),release=release);
+            html+=&format!(concat!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/",include_str!("../repository"),"' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>"),option_env!("NODEKEEP_VERSION").unwrap_or(include_str!("../version")),release.chars().take(8).collect::<String>(),release=release);
         }
         let mut section=None;
         for r in ITEMS.iter().filter(|r|r.group==i&&self.visible(r)&&!self.hidden(r.anchor)){
