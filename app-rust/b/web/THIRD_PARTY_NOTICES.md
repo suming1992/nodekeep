@@ -1,5 +1,7 @@
 # Third-party notices
 
+[NodeKeep v@VERSION@](https://github.com/@REPOSITORY@)
+
 NodeKeep is distributed under the MIT License, see `LICENSE` in the package root. It continues
 [zashboard](https://github.com/Zephyruso/zashboard), Copyright 2024 Zephyruso.
 NodeKeep is an unofficial project. It is not affiliated with or endorsed by sing-box, SagerNet or Xiaomi.

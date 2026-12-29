@@ -139,7 +139,7 @@ impl Model{
             "updates"=>{
                 extra="wrap";
                 note=t("Updates are not checked automatically. Replace the dashboard files manually from a NodeKeep release. The dashboard does not upgrade the core.","默认不检查更新，面板也不会触发内核升级。请自行下载 NodeKeep 发布包并替换静态文件（目标 Releases 地址以仓库迁移上线后为准）。");
-                format!("<a id=updates target=_blank rel=noreferrer href='https://github.com/suming1992/nodekeep/releases'>{}</a>",t("View releases","查看发布"))
+                format!(concat!("<a id=updates target=_blank rel=noreferrer href='https://github.com/",include_str!("../repository"),"/releases'>{}</a>"),t("View releases","查看发布"))
             },
             "low-latency"|"medium-latency"|"proxy-group-icon-size"|"proxy-group-icon-margin"=>{
                 let unit=if k.ends_with("latency"){"ms"}else{""};
@@ -180,7 +180,7 @@ impl Model{
     fn section(&self,i:usize,release:&str)->String{
         let mut html=format!("<header><i>{}</i><div><h2>{}</h2><small>{}</small></div></header>",ICON[i],local(self.lang,NAME[i]),local(self.lang,DESC[i]));
         if i==1{
-            html+=&format!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/suming1992/nodekeep' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>",option_env!("NODEKEEP_VERSION").unwrap_or("0.0.0-local"),release.chars().take(8).collect::<String>());
+            html+=&format!(concat!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/",include_str!("../repository"),"' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>"),include_str!("../version"),release.chars().take(8).collect::<String>(),release=release);
         }
         let mut section=None;
         for r in ITEMS.iter().filter(|r|r.group==i&&self.visible(r)&&!self.hidden(r.anchor)){

@@ -161,6 +161,9 @@ def package(bindings: Path, output: Path) -> None:
         Path("THIRD_PARTY_NOTICES.md"): contents.pop(Path("THIRD_PARTY_NOTICES.md")),
         Path("LICENSE"): (web.parents[2] / "LICENSE").read_bytes(),
     }
+    notice = Path("THIRD_PARTY_NOTICES.md")
+    for field in ("repository", "version"):
+        root_files[notice] = root_files[notice].replace(f"@{field.upper()}@".encode(), (web.parent / field).read_bytes())
     root_files[Path("THIRD_PARTY_NOTICES.txt")] = root_files[Path("THIRD_PARTY_NOTICES.md")].decode("utf-8").encode("utf-8-sig")
     for filename in ("MiSans-License.pdf", "sing-box-LICENSE.txt"):
         name = Path("licenses") / filename

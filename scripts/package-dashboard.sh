@@ -1,21 +1,16 @@
 #!/bin/sh
 # Internal verification only. Never tag, upload or publish.
 set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+config="$root/scripts/dashboard-config.mjs"
+repository=$(node "$config" repository)
+version=$(node "$config" version)
 case "$#" in
-    1) set -- 0.0.0-local "$1" ;;
-    2) ;;
+    1) set -- "$version" "$1" ;;
+    2) test "$1" = "$version" || { echo "Version must match app-rust/b/version" >&2; exit 2; } ;;
     *) echo 'usage: sh scripts/package-dashboard.sh [VERSION] NEW_OUTPUT_DIRECTORY' >&2; exit 2 ;;
 esac
-node -e '
-const n = "(0|[1-9][0-9]*)"
-const version = process.argv[1]
-if (version !== "0.0.0-local" && !new RegExp("^" + [n,n,n].join("[.]") + "(-beta[.]" + n + ")?$").test(version)) {
-    console.error("Expected X.Y.Z, X.Y.Z-beta.N or 0.0.0-local")
-    process.exit(2)
-}' -- "$1"
-export NODEKEEP_VERSION="$1"
 : "${NODEKEEP_FONT_ARCHIVE:?Set the local beta.14 dist.zip path}"
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 case "$NODEKEEP_FONT_ARCHIVE" in
     /*) ;;
     *) NODEKEEP_FONT_ARCHIVE="$PWD/$NODEKEEP_FONT_ARCHIVE" ;;
@@ -39,7 +34,8 @@ mkdir "$2"
 cd "$2"
 sh "$root/app-rust/b/build.sh" "$PWD/dist"
 cmp "$root/LICENSE" dist/LICENSE
-cmp "$root/app-rust/b/web/THIRD_PARTY_NOTICES.md" dist/THIRD_PARTY_NOTICES.md
+node "$config" notices > expected-notices.md
+cmp expected-notices.md dist/THIRD_PARTY_NOTICES.md
 for name in MiSans-License.pdf sing-box-LICENSE.txt; do
     cmp "$root/app-rust/b/licenses/$name" "dist/licenses/$name"
 done
@@ -49,7 +45,8 @@ digest=$(sha dist.zip)
 printf '%s  dist.zip\n' "$digest" > dist.zip.sha256
 manifest=$(node "$root/scripts/nk-archive-verify.mjs" verify-dist --zip dist.zip \
     --sha256-file dist.zip.sha256 --expected-dir dist --license "$root/LICENSE" \
-    --notices "$root/app-rust/b/web/THIRD_PARTY_NOTICES.md" --print-manifest-sha)
+    --notices expected-notices.md --print-manifest-sha)
+rm expected-notices.md
 cat >dist-build-info.txt <<INFO
 package_name=nodekeep
 checkout_head=$head
@@ -58,7 +55,8 @@ event_sha=$head
 pr_head=
 ref=$ref
 event_name=${GITHUB_EVENT_NAME:-local}
-version=$NODEKEEP_VERSION
+repository=$repository
+version=$version
 dist_file_count=$(find dist -type f | wc -l | tr -d ' ')
 license_sha256=$(sha dist/LICENSE)
 third_party_notices_sha256=$(sha dist/THIRD_PARTY_NOTICES.md)
