@@ -374,6 +374,7 @@ impl App {
     }
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
         match action {
+            op if op.starts_with("ov-")=>return self.ov_action(op),
             "dismiss-skip"=>element(&self.document,"skip-notice")?.set_attribute("hidden","")?,
             "recover-storage"=>{
                 if self.storage.as_ref().is_some_and(|s|crate::migration::recover(s).is_ok()){
@@ -615,6 +616,7 @@ pub fn start() -> Result<(), JsValue> {
         app.reload_logs();
         app.install(&host)?;
         app.install_settings(&host)?;
+        app.install_overview(&host)?;
         app.install_gestures()?;
         if !host.has_attribute("data-login"){app.change_connection(backend);}
         app.apply_preferences();
