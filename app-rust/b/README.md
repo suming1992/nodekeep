@@ -15,7 +15,7 @@ state are session-only.
 
 ## Build
 
-Run from the repository root with Rust 1.101.0, `wasm32-unknown-unknown`, cached
+Run from the repository root with Node.js 24, Python 3.10+, Rust 1.101.0, `wasm32-unknown-unknown`, cached
 dependencies and an existing `wasm-bindgen 0.2.130` executable. Use a new output
 directory for a clean independent build. The build script runs Cargo from
 this directory so that rustup selects the local toolchain. Install the existing
@@ -27,11 +27,12 @@ user paths before publishing the entry points.
 ```sh
 mkdir -p /path/to/site/vue
 cp -R /path/to/beta14-dist/. /path/to/site/vue/
+export NODEKEEP_FONT_ARCHIVE=/path/to/beta14/dist.zip
 sh app-rust/b/build.sh /path/to/site/rust
 python3 -m http.server 8766 --bind 127.0.0.1 --directory /path/to/site
 ```
 
-Check `/Users/apple/nodekeep-verify/86/MEASURING.lock` before builds, tests and
+Check `$HOME/nodekeep-verify/86/MEASURING.lock` before builds, tests and
 browser launches. Set `CARGO_TARGET_DIR` to direct Cargo output elsewhere.
 Serve beta.14 at `/vue/` and Rust at `/rust/` as sibling directories on the
 same origin. Open `http://127.0.0.1:8766/rust/`. Use trailing slashes or
@@ -159,17 +160,11 @@ In-memory log history is volatile and may be lost.
 
 ## Dashboard typography and icons
 
-Default builds use system fonts. Do not include MiSans VF or Twemoji Mozilla
-in release packages until both have verified redistribution rights or are replaced.
-For local comparisons only, point NODEKEEP_LOCAL_FONT_DIR at the private directory
-containing fonts.css, the beta.14 MiSans VF subsets and Twemoji Mozilla flags.
-Unset the variable and build in a fresh output directory to omit both fonts.
-Opening logs also requests subsets for common ASCII endpoint characters so a
-late font swap need not lay out an entire long row again. This is nonblocking.
-Other subsets load on demand. The service worker installs
-the range declarations but leaves WOFF2 downloads to the browser HTTP cache.
-Without a cached font or network, system fonts may wrap differently. Log cards
-are measured again when fonts load. See [asset notices](web/THIRD_PARTY_NOTICES.md).
+The build verifies the complete beta.14 archive before extracting the approved
+font files and stylesheets. It excludes PingFang files. Font subsets load on
+demand and use the browser HTTP cache. Without a cached font or network,
+system fonts may wrap differently. Log cards are measured again when fonts
+load. See [asset notices](web/THIRD_PARTY_NOTICES.md).
 
 ### Navigation preferences
 
