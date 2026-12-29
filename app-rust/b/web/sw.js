@@ -203,8 +203,12 @@ async function currentPage() {
     const script = /<script\b[^>]*\btype="module"[^>]*\ssrc="(\.\/assets\/[\w.-]+\.js)"/i.exec(html)?.[1]
     if (!script) return installedPage()
     const main = await fetch(new URL(script, scope), options)
-    if (main.status !== 200 || !essentialTypes.js.includes(mime(main)) ||
-        !(await main.arrayBuffer()).byteLength) return installedPage()
+    if (main.status !== 200 || !essentialTypes.js.includes(mime(main))) return installedPage()
+    // The first bytes are enough. The whole old script is 2 MB and would miss the limit on a slow link.
+    const reader = main.body.getReader()
+    const { value } = await reader.read()
+    void reader.cancel().catch(() => {})
+    if (!value?.length) return installedPage()
     self.registration.waiting?.postMessage({type:'SKIP_WAITING'})
     return response
   } catch { return installedPage() }
