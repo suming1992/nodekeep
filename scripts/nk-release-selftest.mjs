@@ -3365,6 +3365,10 @@ async function runReleaseTests() {
       assert(releaseText.includes('node scripts/nk-release.mjs preflight'))
       assert(releaseText.includes('node scripts/nk-release.mjs publish'))
       assert(verifyText.includes('node scripts/nk-release-selftest.mjs'))
+      const vueUpload = verifyWorkflow.jobs.verify.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))
+      assert.equal(vueUpload.with.name, 'vue-verification-${{ github.sha }}')
+      assert.deepEqual(vueUpload.with.path.trim().split('\n'), ARTIFACT_FILES)
+      assert(verifyText.includes('"${GITHUB_REF}" = "refs/heads/main" ]; then\n            DISTRIBUTABLE=false'))
       assert(
         verifyText.includes(
           'node scripts/nk-archive-verify.mjs verify-dist --zip dist.zip --sha256-file dist.zip.sha256 --expected-dir dist --license LICENSE --notices public/THIRD_PARTY_NOTICES.md --print-manifest-sha',

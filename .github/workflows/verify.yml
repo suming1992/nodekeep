@@ -91,10 +91,10 @@ jobs:
           DISTRIBUTION_CHANNEL=""
           DISTRIBUTION_NOTE="not distributable"
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            DISTRIBUTABLE=true
-            DISTRIBUTION_NOTE="build from final main push; release assets must match this SHA and tag"
+            DISTRIBUTABLE=false
+            DISTRIBUTION_NOTE="Vue main verification only; never publish this artifact"
           elif [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
-            DISTRIBUTION_NOTE="PR verification build; not distributable (use a successful push run on the final main SHA)"
+            DISTRIBUTION_NOTE="PR verification build; not distributable"
             if [ -z "${PR_HEAD}" ] || [ "${PR_HEAD}" = "${CHECKOUT_HEAD}" ]; then
               echo "unexpected PR head metadata: pr_head=${PR_HEAD} checkout_head=${CHECKOUT_HEAD}" >&2
               exit 1
@@ -160,12 +160,12 @@ jobs:
             echo "- dist.zip sha256: \`${ZIP_SHA}\`"
             echo "- distributable: \`${DISTRIBUTABLE}\`"
             echo "- note: ${DISTRIBUTION_NOTE}"
-            echo "- artifact: \`nodekeep-dist-${CHECKOUT_HEAD}\`"
+            echo "- artifact: \`vue-verification-${CHECKOUT_HEAD}\`"
             echo "- archive validation: validated before extraction (strict dist/ boundary, no duplicates/symlinks/traversal/extra entries, single exact sha256 entry, LICENSE + THIRD_PARTY_NOTICES byte-compared)"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: nodekeep-dist-${{ github.sha }}
+          name: vue-verification-${{ github.sha }}
           path: |
             dist.zip
             dist.zip.sha256
