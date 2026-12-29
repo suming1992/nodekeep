@@ -32,7 +32,14 @@ pub struct Record {
 impl Record {
     pub fn append(&mut self,r:&Row){
         let amounts=[r.downlink_total.max(0) as u64,r.uplink_total.max(0) as u64,1];
-        for (g,k) in self.groups.iter_mut().zip(keys(r)){add(g,k,amounts)}
+        for (i,(g,k)) in self.groups.iter_mut().zip(keys(r)).enumerate(){
+            if i==1 {add(g,&crate::suffix::domain(k),amounts)}else{add(g,k,amounts)}
+        }
+    }
+    pub fn regroup(&mut self){
+        if !crate::suffix::ready(){return}
+        for (k,c) in std::mem::take(&mut self.groups[1]){add(&mut self.groups[1],&crate::suffix::domain(&k),c)}
+        self.trim(true);
     }
     pub fn trim(&mut self,ready:bool){
         for (i,g) in self.groups.iter_mut().enumerate(){
@@ -48,7 +55,8 @@ impl Record {
         for (to,from) in self.groups.iter_mut().zip(other.groups){
             for (key,c) in from{add(to,&key,c)}
         }
-        self.trim(false);
+        self.regroup();
+        self.trim(crate::suffix::ready());
     }
 }
 

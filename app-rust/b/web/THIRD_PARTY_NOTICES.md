@@ -50,3 +50,16 @@ SOFTWARE.
 ## sing-box logo
 
 The mobile proxy header uses the unchanged logo from NodeKeep 4.0.0-beta.14, commit 79e63b6, src/assets/images/sing-box.svg (local copy in app-rust/b/src/sing-box.svg). No endorsement is implied. Before release, verify permission to use and redistribute the logo, including applicable trademark terms, separately from the software license.
+
+## Public Suffix List
+
+Data from [publicsuffix.org](https://publicsuffix.org/list/), including private entries.
+Fixed input version tldts 7.4.13, dist/es6/src/data/trie.js, SHA-256
+6986b7d3c593f9a68dfa4f20528e2ad02ac1514069399de079715b046d7e9054.
+Local conversion date 2026-12-29. The exact upstream list date is not encoded in that file.
+The converted list expands the trie to sorted plain-text rules, preserving wildcards
+and exceptions. This data is subject to the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
+The matching modified source is the uncompiled text file lazy/public-suffix.txt next
+to this notice in the versioned assets directory, also app-rust/b/web/lazy/public-suffix.txt
+in the source tree. The upstream source is available at
+https://publicsuffix.org/list/public_suffix_list.dat. No tldts library code is shipped.

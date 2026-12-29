@@ -37,6 +37,8 @@ mod wire;
 mod metrics;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod history;
+#[cfg(any(test, target_arch="wasm32"))]
+mod suffix;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod connections;
 #[cfg(target_arch = "wasm32")]

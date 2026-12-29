@@ -112,6 +112,15 @@ self.addEventListener('install', (event) => event.waitUntil(install()))
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
+      // A live document holds a shared lock even before its first optional fetch.
+      const lazy = 'nodekeep-lazy:' + encodeURIComponent(scope) + ':'
+      if (self.navigator.locks) {
+        for (const key of await caches.keys()) {
+          if (key.startsWith(lazy) && key !== lazy + release) {
+            await self.navigator.locks.request(key,{ifAvailable:true},lock=>lock && caches.delete(key))
+          }
+        }
+      }
       if (await caches.match(rollover, { cacheName: name })) {
         // With no skipWaiting, the browser waits for the outgoing worker's clients.
         // Leave uncontrolled documents alone, including old pages opened via bypass.
@@ -158,6 +167,7 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate' && (page === scope || page === index)) {
     event.respondWith(installedPage())
   } else if (url.pathname.startsWith(assetsPath)) {
+    if (/^[0-9a-f]{20}\/lazy\//.test(url.pathname.slice(assetsPath.length))) return
     // Optional unicode subsets use the browser HTTP cache and system fallback.
     if (/^[0-9a-f]{20}\/fonts\/[^/]+\.woff2$/.test(url.pathname.slice(assetsPath.length))) return
     const version = /^([0-9a-f]{20})\/.+/.exec(url.pathname.slice(assetsPath.length))?.[1]

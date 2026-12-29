@@ -119,6 +119,12 @@ def package(bindings: Path, output: Path) -> None:
             contents[Path("style.css")] = b"@import './fonts/fonts.css';\n" + contents[Path("style.css")]
             for source in [ranges, *binaries]:
                 contents[Path("fonts") / source.name] = source.read_bytes()
+    optional = {path.relative_to("lazy").as_posix(): [len(data), hashlib.sha256(data).hexdigest()]
+                for path, data in contents.items() if path.parts[0] == "lazy"}
+    boot = Path("boot.js")
+    if contents[boot].count(b"'@OPTIONAL@'") != 1:
+        raise ValueError("Missing optional asset manifest marker")
+    contents[boot] = contents[boot].replace(b"'@OPTIONAL@'", json.dumps(optional, separators=(",", ":")).encode())
     wasm = Path("dashboard_bg.wasm")
     original = contents[wasm]
     check_paths(wasm, original)
@@ -146,6 +152,8 @@ def package(bindings: Path, output: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         # Font binaries are optional. Keep the small range map available offline.
+        if name.parts[0] == "lazy":
+            continue
         if name.parent == Path("fonts") and name.suffix == ".woff2":
             continue
         checksums["./" + target.relative_to(output).as_posix()] = file_hashes[name].hexdigest()

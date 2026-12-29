@@ -41,7 +41,7 @@ impl Data {
                 if !closed.is_empty(){
                     let mut history=self.history.borrow_mut();
                     for row in closed { history.append(&row); }
-                    history.data.trim(false);
+                    history.data.trim(crate::suffix::ready());
                 }
             }
             Stream::Groups => self.proxies.groups(decode::<wire::Groups>(bytes)?.groups, crate::browser::monotonic_ms()),

@@ -230,6 +230,7 @@ impl App {
         self.reset_manager();
         if let Some(tab)=self.document.get_element_by_id("cn-tab-all"){self.label_all=tab.get_attribute("aria-pressed").as_deref()==Some("true")}
         self.page.take();
+        if self.route==Some(Route::Overview)&&route!=Route::Overview{crate::suffix::abort()}
         self.route = Some(route);
         if route!=Route::Settings {
             let cards=crate::proxies::setting("overview-card-order").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());

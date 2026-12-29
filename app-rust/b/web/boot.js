@@ -99,6 +99,59 @@ window.nkCheck = (key, url, image) => new Promise((resolve,reject) => {
   visibility()
 })
 
+// Optional files never enter the installer. Even uncontrolled first visits verify bytes.
+const optionalFiles = '@OPTIONAL@'
+const optionalRoot = new URL('./lazy/',import.meta.url)
+const optionalPrefix = 'nodekeep-lazy:'+encodeURIComponent(new URL('../../../',optionalRoot).href)+':'
+const optionalName = optionalPrefix + document.documentElement.dataset.release
+const assetsPending = new Map()
+let unlockAssets
+function pinAssets() {
+  if (!navigator.locks) return
+  navigator.locks.request(optionalName,{mode:'shared'},()=>new Promise(resolve=>{unlockAssets=resolve})).catch(()=>{})
+}
+pinAssets()
+addEventListener('pageshow',e=>{if(e.persisted)pinAssets()})
+addEventListener('pagehide',()=>{unlockAssets?.(); window.nkAbortAssets()})
+window.nkAbortAssets = () => {
+  for(const task of assetsPending.values()) task.controller.abort()
+  assetsPending.clear()
+}
+window.nkAsset = file => {
+  if(!Object.hasOwn(optionalFiles,file)) return Promise.reject(Error('Unknown asset'))
+  if(assetsPending.has(file)) return assetsPending.get(file).promise
+  const controller=new AbortController(),signal=controller.signal
+  const task={controller}
+  const url=new URL(file,optionalRoot).href
+  const [length,hash]=optionalFiles[file]
+  async function verified(response) {
+    if(!response?.ok) throw Error('Missing asset')
+    const bytes=await response.arrayBuffer()
+    const digest=await crypto.subtle.digest('SHA-256',bytes)
+    if(length!==bytes.byteLength||Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')!==hash) throw Error('Invalid asset')
+    signal.throwIfAborted()
+    return bytes
+  }
+  task.promise=(async()=>{
+    let cache
+    try {
+      cache=await caches.open(optionalName)
+      const hit=await cache.match(url)
+      if(hit) {
+        try{return await verified(hit)}
+        catch{signal.throwIfAborted();await cache.delete(url)}
+      }
+    } catch {signal.throwIfAborted()}
+    const response=await fetch(url,{signal,credentials:'omit',redirect:'error',cache:'no-store'})
+    const bytes=await verified(response)
+    if(cache) await cache.put(url,new Response(bytes)).catch(()=>{})
+    signal.throwIfAborted()
+    return bytes
+  })().finally(()=>{if(assetsPending.get(file)===task)assetsPending.delete(file)})
+  assetsPending.set(file,task)
+  return task.promise
+}
+
 let opening
 const chunkSize = 256 * 1024
 function database() {
