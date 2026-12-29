@@ -119,6 +119,10 @@ def package(bindings: Path, output: Path) -> None:
             contents[Path("style.css")] = b"@import './fonts/fonts.css';\n" + contents[Path("style.css")]
             for source in [ranges, *binaries]:
                 contents[Path("fonts") / source.name] = source.read_bytes()
+    earth = Path("lazy/earth.wasm")
+    globe = contents[earth]
+    check_paths(earth, globe)
+    contents[earth] = without_names(globe)
     optional = {path.relative_to("lazy").as_posix(): [len(data), hashlib.sha256(data).hexdigest()]
                 for path, data in contents.items() if path.parts[0] == "lazy"}
     boot = Path("boot.js")
@@ -141,6 +145,10 @@ def package(bindings: Path, output: Path) -> None:
     if saved.exists() and saved.read_bytes() != original:
         raise ValueError("Conflicting symbols for this release")
     saved.write_bytes(original)
+    saved = symbols / earth.name
+    if saved.exists() and saved.read_bytes() != globe:
+        raise ValueError("Conflicting globe symbols for this release")
+    saved.write_bytes(globe)
     assets = output / "assets" / release
     assets.mkdir(parents=True, exist_ok=True)
     checksums = {}

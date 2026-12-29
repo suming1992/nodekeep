@@ -32,4 +32,7 @@ check_lock
 "$bindgen" --target web --no-typescript --out-dir "$stage" \
     "$target_dir/wasm32-unknown-unknown/release/dashboard.wasm"
 check_lock
+mkdir -p "$stage/lazy"
+(cd "$root" && rustc --edition=2021 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=s -C lto=fat -C panic=abort globe/lib.rs -o "$stage/lazy/earth.wasm")
+check_lock
 python3 -B "$root/package.py" "$stage" "$out"
