@@ -136,8 +136,8 @@ fn runtime_failure() {
     if let Some(app) = document.get_element_by_id("app") { let _ = app.set_attribute("hidden", ""); }
     if let Some(recovery) = document.get_element_by_id("recovery") { let _ = recovery.remove_attribute("hidden"); }
     let chinese = document.document_element().and_then(|root| root.get_attribute("lang")).is_some_and(|language| language.starts_with("zh"));
-    set_text(&document, "recovery-message", if chinese { "NodeKeep 运行异常。可以重新加载或返回 Vue 版。" }
-        else { "NodeKeep stopped working. In-memory logs may be lost. Reload or return to the Vue version." });
+    set_text(&document, "recovery-message", if chinese { "NodeKeep 运行异常。可以重新加载。" }
+        else { "NodeKeep stopped working. In-memory logs may be lost. Reload." });
     if let Some(recovery) = document.get_element_by_id("recovery") { let _ = recovery.set_attribute("data-failure", "runtime"); }
 }
 

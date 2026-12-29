@@ -107,13 +107,16 @@ impl LogPage {
         // Warm all printable ASCII subsets, including punctuation in structured logs.
         // Otherwise a late subset can force a second layout of an entire long row.
         // Never block mounting or suppress normal fallback and remeasurement.
-        let load = doc.fonts().load_with_text(
-            "14px MiSans-VF",
-            r##" !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"##,
-        );
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = wasm_bindgen_futures::JsFuture::from(load).await;
-        });
+        if storage.as_ref().and_then(|s| crate::migration::read(s,&crate::migration::slot("font")))
+            .is_none_or(|font| font=="MiSans") {
+            let load = doc.fonts().load_with_text(
+                "14px MiSans-VF",
+                r##" !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~"##,
+            );
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = wasm_bindgen_futures::JsFuture::from(load).await;
+            });
+        }
         let t = |en,zh| lang.text(en,zh);
         root.set_attribute("data-control-host","")?;
         root.set_inner_html(&format!(r#"

@@ -86,7 +86,7 @@ impl Model{
         let choices=match k{
             "default-theme"|"dark-theme"=>{names=appearance::themes(&self.values);&names},
             "font"=>{
-                if !matches!(value,"MiSans"|"SystemUI"){note=t("Requires the font on this device.","设备上装了才会生效")}
+                if value=="PingFang"{note=t("Requires the font on this device.","设备上装了才会生效")}
                 "MiSans,SarasaUi,PingFang,FiraSans,SystemUI"
             }
             "emoji"=>"twemoji,noto-color-emoji",
@@ -180,7 +180,10 @@ impl Model{
     fn section(&self,i:usize,release:&str)->String{
         let mut html=format!("<header><i>{}</i><div><h2>{}</h2><small>{}</small></div></header>",ICON[i],local(self.lang,NAME[i]),local(self.lang,DESC[i]));
         if i==1{
-            html+=&format!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/suming1992/nodekeep' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>",env!("CARGO_PKG_VERSION"),release.chars().take(8).collect::<String>())
+            html+=&format!("<div class=st-brand><img alt='' width=28 height=28 src='./assets/{release}/icons/icon.svg'><div><a href='https://github.com/suming1992/nodekeep' target=_blank rel=noreferrer>NodeKeep</a> v{} <code>{}</code><small>sing-box Dashboard</small></div></div>",option_env!("NODEKEEP_VERSION").unwrap_or("0.0.0-local"),release.chars().take(8).collect::<String>());
+            html+=&format!("<div class=st-card><div class=st-row><span><a href='./THIRD_PARTY_NOTICES.md' target=_blank rel=noreferrer>{}</a><small>{}</small></span></div></div>",
+                self.lang.text("Licenses and third-party notices","许可与第三方声明"),
+                self.lang.text("This software uses the MiSans font","本软件使用了 MiSans 字体"));
         }
         let mut section=None;
         for r in ITEMS.iter().filter(|r|r.group==i&&self.visible(r)&&!self.hidden(r.anchor)){
@@ -191,7 +194,10 @@ impl Model{
                 html+=&format!("<h3>{}</h3><div class=st-card>",local(self.lang,SECTION[r.section]));
                 section=Some(r.section)
             }
-            html+=&row
+            html+=&row;
+            if r.key=="geoip-asn-database-url" || (r.key=="geoip-country-database-url" && self.hidden("generalSettings.geoipASNDatabaseURL")) {
+                html+="<div class=st-row><span><small><a href='https://www.maxmind.com' target=_blank rel=noreferrer>This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com</a></small></span></div>";
+            }
         }
         if section.is_some(){html+="</div>"}
         html
@@ -337,13 +343,6 @@ impl App{
         root.set_inner_html(&model.html(current,&backend,&release));
         if current==Some(2)&&!self.flag("split-overview-page",false)&&let Some(card)=root.query_selector("article .st-card")?{
             card.insert_adjacent_html("afterbegin","<div id=ov-embed></div>")?;
-        }
-        if current==Some(1)&&let Some(body)=root.query_selector("article")?{
-            let back=doc.create_element("a")?;
-            back.set_id("vue-nav");
-            back.set_attribute("href",&element(doc,"vue-return")?.get_attribute("href").ok_or("Vue path")?)?;
-            back.set_text_content(Some(model.lang.text("Return to Vue","返回 Vue 版")));
-            body.append_child(&back)?;
         }
         if current==Some(4){
             root.insert_adjacent_html("beforeend",&dialog("cn-labels",model.lang.text("Source IP labels","源IP标签"),"",model.lang))?

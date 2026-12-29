@@ -252,8 +252,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(currentPage())
   } else if (url.pathname.startsWith(assetsPath)) {
     if (/^[0-9a-f]{20}\/lazy\//.test(url.pathname.slice(assetsPath.length))) return
-    // Optional unicode subsets use the browser HTTP cache and system fallback.
-    if (/^[0-9a-f]{20}\/fonts\/[^/]+\.woff2$/.test(url.pathname.slice(assetsPath.length))) return
+    // Optional font sheets and binaries use the HTTP cache and system fallback.
+    if (/^[0-9a-f]{20}\/fonts\/[^/]+\.(?:css|woff2?|ttf)$/.test(url.pathname.slice(assetsPath.length))) return
     const version = /^([0-9a-f]{20})\/.+/.exec(url.pathname.slice(assetsPath.length))?.[1]
     if (version) {
       url.search = ''

@@ -194,6 +194,7 @@ const chartUnits=(n,i,axis=false)=>{
   while(n>=b&&k+1<labels.length){k++;n/=b}
   return (axis?Math.trunc(n*(mem?1:10))/(mem?1:10):n>=100?Math.round(n):Number(n.toPrecision(3))).toLocaleString('en-US')+' '+labels[k]+(mem?'':'/s')
 }
+// Modified from Apache ECharts 6.1.0 (Apache-2.0). See THIRD_PARTY_NOTICES.md.
 function chartPath(points) {
   const path=new Path2D()
   let last=points[0]
@@ -605,11 +606,11 @@ function fail(phase) {
   document.getElementById('recovery-message').textContent =
     phase === 'load'
       ? chinese
-        ? 'NodeKeep 加载失败。请重新加载或返回 Vue 版。'
-        : 'NodeKeep could not load. Reload or return to the Vue version.'
+        ? 'NodeKeep 加载失败。请重新加载。'
+        : 'NodeKeep could not load. Reload.'
       : chinese
-        ? 'NodeKeep 运行异常。内存中的日志不保证恢复。请重新加载或返回 Vue 版。'
-        : 'NodeKeep stopped working. In-memory logs may be lost. Reload or return to the Vue version.'
+        ? 'NodeKeep 运行异常。内存中的日志不保证恢复。请重新加载。'
+        : 'NodeKeep stopped working. In-memory logs may be lost. Reload.'
 }
 
 // Other page scripts and browser diagnostics share these global events.
@@ -718,6 +719,23 @@ window.nkHex=value=>{
   ctx.fillRect(0,0,1,1)
   return '#'+Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3),c=>c.toString(16).padStart(2,'0')).join('')
 }
+// Add each optional sheet at most once per document, including on failure.
+// The browser only requests the font ranges used by the current text.
+const fontSheets = new Map([
+  ['MiSans', 'MiSans-VF-CLK-r3pe.css'],
+  ['SarasaUi', 'SarasaUiSC-Regular-BpZRJMzz.css'],
+  ['FiraSans', 'fira-sans-CYjKTHss.css'],
+  ['flags', 'flags.css'],
+])
+function loadFontSheet(key) {
+  const file = fontSheets.get(key)
+  if (!file) return
+  fontSheets.delete(key)
+  const link = document.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = new URL('./fonts/' + file, import.meta.url).href
+  document.head.append(link)
+}
 window.nkPaint=(name,custom,font,emoji,background,opacity,blur)=>{
   const root=document.documentElement
   const values=JSON.parse(custom||'null')||{}
@@ -732,7 +750,10 @@ window.nkPaint=(name,custom,font,emoji,background,opacity,blur)=>{
   }
   root.dataset.theme=name
   const fonts=new Map([['MiSans','MiSans-VF'],['SarasaUi','SarasaUiSC-Regular'],['PingFang','"PingFang SC"'],['FiraSans','"Fira Sans"'],['SystemUI','system-ui']])
-  style.fontFamily=(fonts.get(font)||'MiSans-VF')+','+(emoji==='twemoji'?'Twemoji':'"Noto Color Emoji"')+',system-ui'
+  const selected = fonts.has(font) ? font : 'MiSans'
+  loadFontSheet(selected)
+  loadFontSheet('flags')
+  style.fontFamily=(emoji==='twemoji'?'Twemoji':'NotoEmoji')+','+fonts.get(selected)+',system-ui,sans-serif'
   style.setProperty('--wall-opacity',opacity+'%')
   style.setProperty('--wall-blur',blur+'px')
   document.querySelector('meta[name=theme-color]').content=getComputedStyle(root).getPropertyValue('--background').trim()
@@ -1042,6 +1063,7 @@ new MutationObserver(()=>{if(globeCard&&!globeCard.root.isConnected){const old=g
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.earth-card[data-full] #ov-earth-full')?.click()})
 
 // Canvas layout uses the same 32 alternating relaxation passes as the design fixture.
+// Modified from Apache ECharts 6.1.0 (Apache-2.0). See THIRD_PARTY_NOTICES.md.
 function flowLayout(rows,w,h){
   const nodes=[],edges=[],ids=new Map(),counts=new Map()
   function node(layer,name){
