@@ -1,10 +1,18 @@
 #!/bin/sh
 # Internal verification only. Never tag, upload or publish.
 set -eu
-if [ "$#" -ne 2 ] || [ "$1" != 0.0.0-local ]; then
-    echo 'usage: sh scripts/package-dashboard.sh 0.0.0-local NEW_OUTPUT_DIRECTORY' >&2
-    exit 2
-fi
+case "$#" in
+    1) set -- 0.0.0-local "$1" ;;
+    2) ;;
+    *) echo 'usage: sh scripts/package-dashboard.sh [VERSION] NEW_OUTPUT_DIRECTORY' >&2; exit 2 ;;
+esac
+node -e '
+const n = "(0|[1-9][0-9]*)"
+const version = process.argv[1]
+if (version !== "0.0.0-local" && !new RegExp("^" + [n,n,n].join("[.]") + "(-beta[.]" + n + ")?$").test(version)) {
+    console.error("Expected X.Y.Z, X.Y.Z-beta.N or 0.0.0-local")
+    process.exit(2)
+}' -- "$1"
 export NODEKEEP_VERSION="$1"
 : "${NODEKEEP_FONT_ARCHIVE:?Set the local beta.14 dist.zip path}"
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)

@@ -299,6 +299,7 @@ impl App {
             };
             let (status,label) = match display {
                 Display::Normal => (status,label),
+                Display::Silent => ("unknown",lang.text("Backend is not responding. Checking…","后端没有回应，正在确认…")),
                 Display::Checking => ("unknown",lang.text("Network restored. Checking backend…","网络已恢复，正在确认后端…")),
                 Display::Updating => ("unknown",lang.text("Network offline. Backend data still updating.","网络离线，后端数据仍在更新")),
                 Display::Unreachable => ("retrying",lang.text("Network offline. Backend unreachable, retrying.","网络离线，后端连不上，正在重试")),
@@ -400,11 +401,6 @@ impl App {
         self.feedback_lifetime.set(FeedbackLifetime::Until(monotonic_ms() + 2000.));
     }
 
-    fn import_notice(&self, english: &'static str, chinese: &'static str) {
-        self.feedback(english, chinese);
-        self.feedback_lifetime.set(FeedbackLifetime::Page);
-    }
-
     fn storage_warning(&self)->Result<(),JsValue>{
         let warn=element(&self.document,"storage-warning")?;
         warn.toggle_attribute_with_force("hidden",!crate::migration::unsafe_storage())?;
@@ -463,13 +459,6 @@ impl App {
                     self.change_connection(Some(backend));
                     self.refresh()?;
                 } else { self.window.location().set_hash("/setup")?; }
-            }
-            "import" => {
-                if self.storage.as_ref().is_some_and(|s|crate::migration::init(s).is_ok()){
-                    let n=crate::migration::skipped();
-                    if n>0{crate::transfer::notice(&self.window,n)}
-                    else{self.import_notice("Settings already imported", "已经导入过设置");}
-                }else{self.feedback("Settings could not be imported","设置导入失败")}
             }
             name if name.starts_with("be-")=>return self.backend_action(name),
             _ => {}
@@ -613,6 +602,7 @@ pub fn start() -> Result<(), JsValue> {
     let visible = Listener::new(&doc, "visibilitychange", move |_| {
         if let Some(app) = weak.upgrade() {
             let app = app.borrow();
+            app.session.borrow_mut().silence = Default::default();
             if app.document.hidden() { crate::history::flush(&app.session.borrow().data.history,true); } else { Session::foreground(&app.session, app.window.clone()); }
         }
     })?;

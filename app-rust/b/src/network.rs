@@ -5,6 +5,8 @@ pub enum Network {
     Offline,
     Checking,
     AwaitingTraffic,
+    SilentChecking,
+    SilentAwaiting,
 }
 
 impl Network {
@@ -19,12 +21,17 @@ impl Network {
     }
 
     pub fn traffic(&mut self) {
-        if *self == Self::AwaitingTraffic { *self = Self::Ready; }
+        if self.awaiting() { *self = Self::Ready; }
     }
+
+    pub fn checking(self) -> bool { matches!(self, Self::Checking | Self::SilentChecking) }
+    pub fn awaiting(self) -> bool { matches!(self, Self::AwaitingTraffic | Self::SilentAwaiting) }
 
     pub fn confirm(&mut self) {
         if *self == Self::Checking {
             *self = Self::AwaitingTraffic;
+        } else if *self == Self::SilentChecking {
+            *self = Self::SilentAwaiting;
         }
     }
 }
@@ -63,7 +70,7 @@ mod tests {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Display { Normal, Unknown, Updating, Stale, Unreachable, Checking }
+pub enum Display { Normal, Unknown, Updating, Stale, Unreachable, Checking, Silent }
 
 pub fn display(network: Network, disconnected: bool, retrying: bool, updated: bool, age: Option<i64>) -> Display {
     if disconnected { return Display::Normal; }
@@ -73,6 +80,7 @@ pub fn display(network: Network, disconnected: bool, retrying: bool, updated: bo
         Network::Offline if updated => Display::Updating,
         Network::Offline => Display::Unknown,
         Network::Ready => Display::Normal,
+        Network::SilentChecking | Network::SilentAwaiting => Display::Silent,
         _ => Display::Checking,
     }
 }
@@ -88,4 +96,44 @@ fn display_priorities_and_staleness() {
     assert_eq!(display(Network::Offline,false,true,true,Some(6000)), Unreachable);
     assert_eq!(display(Network::Offline,true,true,false,None), Normal);
     assert_eq!(display(Network::AwaitingTraffic,false,false,true,None), Checking);
+}
+
+// Only count continuous foreground observation. A suspended timer or clock
+// adjustment must not turn time spent asleep into a missed traffic frame.
+#[derive(Default)]
+pub struct Silence {
+    previous: Option<i64>,
+    since: i64,
+}
+
+impl Silence {
+    pub fn expired(&mut self, now: i64, last: Option<i64>, watching: bool) -> bool {
+        if !watching || last.is_none() {
+            *self = Self::default();
+            return false;
+        }
+        if self.previous.replace(now).is_none_or(|t| !(0..=2000).contains(&(now - t))) {
+            self.since = now;
+        }
+        now - self.since.max(last.unwrap()) >= 15_000
+    }
+}
+
+#[test]
+fn silence_requires_continuous_foreground_and_an_initial_frame() {
+    let mut watch = Silence::default();
+    for t in (0..20000).step_by(250) { assert!(!watch.expired(t,None,true)); }
+    for t in (20000..40000).step_by(250) { assert!(!watch.expired(t,Some(t),true)); }
+    assert!(!watch.expired(40000,Some(40000),false));
+    for t in (50000..64000).step_by(250) { assert!(!watch.expired(t,Some(40000),true)); }
+    for t in (100000..115000).step_by(250) { assert!(!watch.expired(t,Some(40000),true)); }
+    assert!(!watch.expired(114999,Some(40000),true));
+    assert!(watch.expired(115000,Some(40000),true));
+    let mut n = Network::SilentChecking;
+    n.traffic();
+    assert!(n.checking());
+    n.confirm();
+    assert_eq!(display(n,false,false,false,None),Display::Silent);
+    n.traffic();
+    assert_eq!(n,Network::Ready);
 }

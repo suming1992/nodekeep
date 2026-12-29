@@ -87,6 +87,7 @@ struct Active {
 pub struct Session {
     pub phase: Phase,
     pub network: Network,
+    pub silence: crate::network::Silence,
     recovery_deadline: Option<f64>,
     pub data: Data,
     pub connection_filters: crate::connection_page::Filters,
@@ -112,7 +113,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            phase: Phase::Idle, network: Network::Ready, recovery_deadline: None, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
+            phase: Phase::Idle, network: Network::Ready, silence: Default::default(), recovery_deadline: None, data: Data::default(), connection_filters: Default::default(), attempts: 0, wanted: false,
             in_flight:Default::default(),profile: None, streams: Vec::new(), closing: Vec::new(), probe: None,
             proxy_epoch:0, outbound_retry: 0., outbound_delay: 1000., foreground: None, subscribed: false, log_retry: Retry::default(), generation: 0, retry_at: 0.0, startup: Startup::default(), delay: 500.0,
         }
@@ -184,6 +185,7 @@ impl Session {
     }
 
     fn close_streams(&mut self) {
+        self.silence = Default::default();
         self.outbound_retry = 0.;
         self.outbound_delay = 1000.;
         self.proxy_epoch+=1;
@@ -263,7 +265,7 @@ impl Session {
     pub fn foreground(handle: &Rc<RefCell<Self>>, window: Window) {
         let mut state = handle.borrow_mut();
         if !state.wanted || state.probe.is_some() { return; }
-        if state.network == Network::Checking && state.foreground.is_some() { return; }
+        if state.network.checking() && state.foreground.is_some() { return; }
         let Some(profile) = state.profile.clone() else { return; };
         let Ok(controller) = AbortController::new() else { return; };
         if let Some(old) = state.foreground.replace(controller.clone()) { old.abort(); }
@@ -281,7 +283,7 @@ impl Session {
                 if result.is_ok() {
                     let now = crate::browser::monotonic_ms();
                     state.data.probe_ms = now - started;
-                    if state.network == Network::Checking && !state.streams.is_empty() {
+                    if state.network.checking() && !state.streams.is_empty() {
                         state.recovery_deadline = Some(now + 5000.);
                     }
                     state.network.confirm();
@@ -304,7 +306,7 @@ impl Session {
 
         // Only the streams which survived the outage get this one-shot check.
         // Newly opened streams already have a startup deadline of their own.
-        if state.network != Network::AwaitingTraffic || state.streams.is_empty() {
+        if !state.network.awaiting() || state.streams.is_empty() {
             state.recovery_deadline = None;
         } else if state.recovery_deadline.is_some_and(|deadline| now >= deadline) {
             state.recovery_deadline = None;
@@ -364,6 +366,15 @@ impl Session {
                 if state.phase!=Phase::Online && state.data.proxies.refresh(){state.data.revisions[0]+=1;}
                 if let Some(b)=&state.profile {crate::history::open(&state.data.history,&b.id);}
                 state.phase = Phase::Online;
+                let watching = state.network == Network::Ready
+                    && window.document().is_some_and(|doc| !doc.hidden());
+                let last = state.data.traffic_at;
+                if state.silence.expired(js_sys::Date::now() as i64, last, watching) {
+                    state.network = Network::SilentChecking;
+                    drop(state);
+                    Self::foreground(handle, window.clone());
+                    return;
+                }
                 state.delay = 500.0;
             } else if state.phase != Phase::Online && state.startup.expired(now) {
                 state.retry(now);

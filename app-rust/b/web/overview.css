@@ -461,3 +461,14 @@
 #settings #st-refresh{width:32px;padding:0;border-radius:50%}
 #settings.wide:has(#st-refresh) #st-customize{margin-right:40px}
 #settings.wide #st-refresh{align-self:flex-end;margin-top:-32px}
+/* 1 打开时不闪：前 5 秒只留底色，过 5 秒还没好才出“正在加载”和重新加载；出错时立刻显示 */
+#recovery:not([data-failure]){background:none}
+#recovery:not([data-failure])>*{visibility:hidden;animation:recovery-late 0s 5s forwards}
+@keyframes recovery-late{to{visibility:visible}}
+/* 2 设置“面板”最下面的声明一行：整行能点 */
+#settings a.st-row{display:flex;justify-content:space-between}
+#settings a.st-row:hover{background:var(--st-hover)}
+#settings a.st-row>svg{opacity:.35}
+/* 3 选系统字体或苹方时，连接页几处粗细照原版（MiSans 下看不出） */
+#connections .cn-tools .ui-select,#connections .cn-tabs button[aria-pressed=false],.cn-tabs button span{font-weight:400}
+#cn-list th{font-weight:700}

@@ -30,13 +30,15 @@ def beta_fonts() -> dict[Path, bytes]:
                 }:
                     fonts[Path("fonts") / path.name] = archive.read(filename)
             # Preserve the original flag declarations and limit fallback to
-            # regional indicators so ordinary Latin text never pulls a flag font.
+            # flag sequences so ordinary Latin text never pulls a flag font.
             rules = re.findall(rb"@font-face\{font-family:(?:NotoEmoji|Twemoji);[^}]+\}",
                                archive.read("dist/assets/index-D0UDUJ36.css"))
             if len(rules) != 2 or len(fonts) != 204:
                 raise SystemExit("Incomplete beta.14 fonts")
             fonts[Path("fonts/flags.css")] = b"\n".join(
-                rule[:-1] + b";font-display:swap;unicode-range:U+1F1E6-1F1FF}" for rule in rules
+                rule[:-1] + b";font-display:swap;unicode-range:U+1F1E6-1F1FF"
+                + (b",U+1F3F4,U+E0062-E007F" if b"font-family:Twemoji;" in rule else b"")
+                + b"}" for rule in rules
             )
             return fonts
 
@@ -124,6 +126,8 @@ def without_names(data: bytes) -> bytes:
 
 
 def verify_entries(output: Path, release: str) -> None:
+    if (output / "THIRD_PARTY_NOTICES.txt").read_bytes() != b"\xef\xbb\xbf" + (output / "THIRD_PARTY_NOTICES.md").read_bytes():
+        raise SystemExit("Notice text must match Markdown with UTF-8 BOM")
     entry = (output / "index.html").read_bytes()
     if not re.search(rb'<html\b[^>]*\sdata-release="' + release.encode() + rb'"', entry):
         raise SystemExit("Missing HTML release identifier")
@@ -157,6 +161,7 @@ def package(bindings: Path, output: Path) -> None:
         Path("THIRD_PARTY_NOTICES.md"): contents.pop(Path("THIRD_PARTY_NOTICES.md")),
         Path("LICENSE"): (web.parents[2] / "LICENSE").read_bytes(),
     }
+    root_files[Path("THIRD_PARTY_NOTICES.txt")] = root_files[Path("THIRD_PARTY_NOTICES.md")].decode("utf-8").encode("utf-8-sig")
     for filename in ("MiSans-License.pdf", "sing-box-LICENSE.txt"):
         name = Path("licenses") / filename
         root_files[name] = (web.parent / name).read_bytes()

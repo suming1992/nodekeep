@@ -1,6 +1,7 @@
 <!doctype html>
 <html
   lang="en-US"
+  data-theme="system"
   data-release="@RELEASE@"
 >
   <head>
@@ -37,6 +38,16 @@
       data-dark-href="./assets/@RELEASE@/icons/favicon-dark.svg"
     />
     <script>
+      if (/^zh/i.test(navigator.language)) document.documentElement.lang = 'zh-CN'
+      // boot.js cannot show its recovery message if the module itself fails to load.
+      addEventListener('error', event => {
+        if (event.target?.id !== 'boot') return
+        document.getElementById('recovery').dataset.failure = 'load'
+        document.getElementById('recovery-message').textContent =
+          document.documentElement.lang.startsWith('zh')
+            ? 'NodeKeep 加载失败。请重新加载。'
+            : 'NodeKeep could not load. Reload.'
+      }, true)
       const favicon = document.getElementById('favicon')
       const lightFavicon = favicon.getAttribute('href')
       const colorScheme = matchMedia('(prefers-color-scheme: dark)')
@@ -69,7 +80,7 @@
       role="status"
     >
       <h1>NodeKeep</h1>
-      <p id="recovery-message">Loading NodeKeep…</p>
+      <p id="recovery-message">Loading NodeKeep… / 正在加载 NodeKeep…</p>
       <a
         id="reload"
         href="./"
@@ -81,6 +92,7 @@
       hidden
     ></div>
     <script
+      id="boot"
       type="module"
       src="./assets/@RELEASE@/boot.js"
     ></script>

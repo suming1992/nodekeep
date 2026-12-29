@@ -38,12 +38,6 @@ same origin. Open `http://127.0.0.1:8766/rust/`. Use trailing slashes or
 redirect directory requests to the trailing-slash URL. The sibling layout
 also works under a common path prefix.
 
-`NODEKEEP_VUE_PATH` is a build-time setting for the Vue return links in the
-settings and recovery screens. Its default is `../vue/`. The browser
-resolves it relative to the Rust page, including when opened at `index.html`.
-The build accepts same-origin relative paths only. For example, set
-`NODEKEEP_VUE_PATH='../vue/#/proxies'` to return to that Vue route directly.
-
 Each app's service worker must be scoped to its own directory. A beta.14
 worker registered at the root or another shared parent can apply its
 navigation fallback to a nested Rust URL. Nested deployments are unsupported.
@@ -179,7 +173,7 @@ are measured again when fonts load. See [asset notices](web/THIRD_PARTY_NOTICES.
 
 ### Navigation preferences
 
-Settings provides the overview, connection controls and the Vue return link.
+Settings provides the overview and connection controls.
 The overview also opens directly at `#/overview`. The optional separate
 overview link and the collapsed desktop sidebar use the keys
 `nodekeep-rust-b/config/split-overview-page` (default false) and
