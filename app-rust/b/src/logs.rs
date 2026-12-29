@@ -127,7 +127,7 @@ impl Logs {
             sequence = (sequence + 1).min((1 << 53) - 1);
             scheduled = true;
             if self.paused { continue; }
-            let mut body = Cow::Owned(message.message);
+            let mut body = Cow::Owned(crate::terminal::clean(message.message));
             let mut masked = false;
             self.redactor.apply(&mut body,&mut masked);
             if let Some(replace) = &replace && matches!(body,Cow::Owned(_)) {

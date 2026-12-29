@@ -1,4 +1,6 @@
 #[cfg(any(test, target_arch = "wasm32"))]
+mod terminal;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod legacy;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod network;

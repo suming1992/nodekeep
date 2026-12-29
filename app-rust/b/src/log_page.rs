@@ -48,7 +48,7 @@ impl WindowRows {
             words(logs.cfg.hide.as_deref().unwrap_or_default(), "i")
         } else { Vec::new() };
         self.order = logs.retained.iter().enumerate().filter_map(|(i,r)| {
-            ((logs.selected.is_empty() || logs.selected == r.level || r.body.contains(&logs.selected))
+            ((logs.selected.is_empty() || logs.selected == r.level || crate::terminal::kind(&r.body) == logs.selected)
                 && r.matches(&query) && (hide.is_empty() || !r.matches(&hide))).then_some(i)
         }).collect();
         self.table = logs.cfg.table();
@@ -262,7 +262,7 @@ impl LogPage {
         let mut levels = HashSet::new();
         for row in &logs.retained {
             levels.insert(row.level);
-            let kind = row.body.split(' ').next().unwrap_or_default();
+            let kind = crate::terminal::kind(&row.body);
             if !kind.is_empty() { types.insert(kind); }
         }
         let mut types: Vec<_> = types.into_iter().collect();
