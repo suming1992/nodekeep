@@ -541,3 +541,159 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
 #be-start>header{gap:12px}
 #be-setup .dialog-head{margin:0 0 16px;padding:0;border:0;height:28px;font-size:18px;font-weight:400;line-height:28px}
 #be-setup form>div:first-child>small{margin-top:4px}
+/* 设置页小样式 · 对 288202cc · 编号接着 controls.css 里已有的 1～28 往下排
+   整块贴在 web/controls.css 最后面。只动样式，照 beta.14 */
+
+/* 29 分类列表（群主 1）：线拉直，左右留白 16，箭头变淡，图标框去影子，行高和标题位置 */
+#settings.index article button{padding:10px 16px;border-radius:0}
+#settings.index article button:first-child{border-radius:12px 12px 0 0;min-height:74px}
+#settings.index article button:last-child{border-radius:0 0 12px 12px}
+#settings.index article button:is(:hover,:active){background:none}
+@media(hover:hover){#settings.index article button:hover{background:color-mix(in srgb,var(--background) 60%,transparent)}}
+#settings.index article button:focus-visible{outline-offset:-2px}
+#settings.index article button small{margin-top:2px}
+#settings.index article button>svg{opacity:.35}
+#settings.index article i{box-shadow:none}
+
+/* 30 状态行（群主 2）：首次连接、新增、编辑共用。图标在外，标签缩小成浅底，折行缩进，重试对第一行 */
+.be-card [role=status]{align-items:flex-start;gap:8px;margin-top:4px}
+#be-start [role=status]{margin-top:0}
+.be-card #be-state{position:relative;flex:1;min-width:0;margin:0;line-height:20px;color:color-mix(in srgb,var(--text) 60%,transparent)}
+.be-card #be-state:not(:empty){padding-left:24px}
+.be-card #be-state[data-phase=failed]{color:var(--color-error,light-dark(#ff3b30,#ff453a))}
+.be-card #be-state[data-phase=online]{color:light-dark(#218447,var(--color-success,#30d158))} /* 浅色有意比原版深，小字才看得清 */
+.be-card #be-state[data-phase=password]{color:var(--theme-meta)}
+#be-state svg{position:absolute;left:0;top:1px;margin:0}
+#be-state b{height:16px;margin:0 9px 0 0;padding:0 7px;border:1px solid color-mix(in oklab,currentColor 10%,var(--color-base-100,var(--panel)));border-radius:var(--radius-selector,8px);background:color-mix(in oklab,currentColor 8%,var(--color-base-100,var(--panel)));font-size:10px;font-weight:500;line-height:14px;vertical-align:middle}
+.be-card [role=status] [data-action=be-retry]{padding:0 8px;font-size:11px;font-weight:600}
+/* 检测中：没有子元素就是在检测；存储失败那句除外，那时“重试”是藏着的 */
+.be-card #be-state:not(:empty,:has(*),[data-phase=failed]),.be-card [role=status]:has([data-action=be-retry]:not([hidden])) #be-state:not(:empty,:has(*)){color:color-mix(in srgb,var(--text) 60%,transparent)}
+.be-card #be-state:not(:empty,:has(*),[data-phase=failed])::before,.be-card [role=status]:has([data-action=be-retry]:not([hidden])) #be-state:not(:empty,:has(*))::before{content:"";position:absolute;left:2px;top:4px;width:12px;height:12px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:be-spin .8s linear infinite}
+
+/* 检测中不显示“重试”，和原版一样。用透明，不丢焦点 */
+.be-card #be-state:not(:empty,:has(*))~[data-action=be-retry]{opacity:0;pointer-events:none}
+
+/* 31 首次连接、后端弹窗：输入框、按钮、标题 */
+.be-card input{padding-left:12px;border-radius:var(--radius-field,10px)}
+.be-card input:focus{outline:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--color-primary) 16%,transparent)}
+.be-card input:focus:not([data-invalid]){border-color:var(--color-primary)}
+.be-card :is(footer button,button.be-primary),#be-failure>button:not([data-action^=be-switch]){border:0;border-radius:var(--radius-field,10px);font-weight:600}
+#be-manager footer button{padding-inline:12px}
+#be-manager #backend-form footer{margin-top:4px}
+.be-card .be-primary:disabled{opacity:1;background:color-mix(in srgb,var(--text) 10%,transparent);color:color-mix(in srgb,var(--text) 20%,transparent)}
+#be-start>header{border-color:color-mix(in srgb,var(--text) 10%,transparent)}
+#be-start>header small{margin:-2px 0 2px}
+#be-manager .dialog-head{font-weight:700;border-color:color-mix(in srgb,var(--text) 10%,transparent)}
+#be-manager .dialog-head button{display:grid;place-items:center}
+#be-manager:has(#backend-form) .dialog-head{margin-bottom:16px}
+#backend-form>div:first-child>small{margin-top:4px}
+@media(max-width:768px){#be-start .be-address .ui-select{padding-right:28px}#be-start .be-address .ui-select::after{right:15px}}
+.be-card label>span:has([data-tip]){display:flex;align-items:center;gap:4px}
+
+/* 32 后端列表、后端下拉、连接失败 */
+#be-manager .be-row button[data-action^=be-switch]{padding-left:0}
+#be-manager>.be-primary{display:flex;align-items:center;justify-content:center;gap:6px}
+#be-manager .be-row span{gap:4px 6px}
+#backend-menu{padding-bottom:4px}
+#backend-menu .be-row{border-radius:6px}
+#backend-menu>button{position:relative;margin-top:9px;border-top:0;border-radius:6px}
+#backend-menu>button::before{content:"";position:absolute;inset:-5px 4px auto;height:1px;background:color-mix(in srgb,var(--text) 10%,transparent)}
+#backend-menu>button svg{opacity:.6}
+.be-row em{opacity:1;color:color-mix(in srgb,var(--text) 60%,transparent);font-weight:400}
+.be-row em,#settings .st-backend a small{border-radius:8px}
+#be-failure[open]{border-radius:12px;box-shadow:0 10px 15px -3px rgb(0 0 0/10%),0 4px 6px -4px rgb(0 0 0/10%)}
+#be-failure h4{gap:16px;font-weight:400;color:inherit}
+#be-failure h4:before,#be-failure h4:after{height:2px;background:color-mix(in srgb,var(--text) 10%,transparent)}
+#be-failure [data-action^=be-switch]{gap:8px;padding-inline:8px}
+#be-failure [data-action^=be-switch] svg:first-child{opacity:.4}
+#be-failure [data-action^=be-switch] svg:last-child{opacity:.3}
+
+/* 33 手机、单栏顶上：竖线、后端名字、返回 */
+#settings:not(.wide) button.st-status{position:relative;border-left:0;overflow:visible;margin-left:9.6px;color:color-mix(in srgb,var(--text) 65%,transparent)}
+#settings:not(.wide) .st-status::before{content:"";position:absolute;left:-7.6px;top:50%;width:1px;height:16px;translate:0 -50%;background:color-mix(in srgb,var(--text) 30%,transparent)}
+#settings:not(.wide) aside strong{font-weight:600}
+#settings #st-back{width:32px;padding:0}
+#settings #st-back svg{width:20px;height:20px}
+
+/* 34 搜索框和结果 */
+.st-search>svg{left:13px}
+#settings #st-query{padding-left:36px}
+#settings #st-results:not(:empty){border:1px solid var(--edge)}
+#settings #st-results :is(h4,button small){line-height:16px}
+[data-wall] #settings #st-results:not(:empty){background:var(--color-base-100)}
+#settings #st-results p{padding-block:24px}
+#settings #st-results button svg{opacity:.55}
+#settings #st-results button svg:last-child{opacity:.3}
+
+/* 35 整页的线、字重、圆角、输入框左边、问号 */
+#settings{--edge:color-mix(in srgb,var(--text) 8%,transparent)}
+#settings button:not(.ui-select,[data-option]):active{background:color-mix(in srgb,var(--text) 10%,transparent)}
+#settings h3{font-weight:400}
+#settings #st-customize,#settings dialog footer :is(button:not(.ui-select),a),#shared-confirm .ui-confirm-actions button,#settings #st-keys [data-reset-key]{font-weight:600}
+#settings :is(.st-row,.st-field) button:not(.ui-select,.st-help,[data-clear]),#settings :is(#updates,[data-preset],dialog footer button:not(.ui-select),dialog footer a,#st-keys [data-reset-key]),#shared-confirm .ui-confirm-actions button,#settings .st-backend button{border-radius:var(--radius-field,10px)}
+#settings .st-field :is(#default-theme-trigger,#custom-background-image),#settings #st-config #import-settings-url{border-radius:var(--radius-field,10px) 0 0 var(--radius-field,10px)}
+#settings .st-field button:is(#st-add-theme,#st-upload),#settings #st-config [data-action=import-url]{border-radius:0 var(--radius-field,10px) var(--radius-field,10px) 0}
+#settings :is(.st-row,.st-field) button:not(.ui-select,.st-help,[data-clear]),#settings #updates{background:var(--background)}
+:is(#settings,#cn-labels) .ui-input{padding-left:12px}
+#settings .st-row .st-help,#settings #st-config label.st-row [data-tip]{opacity:.4}
+#settings #st-config label.st-row [data-tip]{translate:0 -1px}
+#settings .st-card>*+*{border-top-color:var(--edge)}
+#settings .st-row.sub{background-clip:padding-box}
+#settings .st-card,#settings .st-card>:only-child{border-radius:12px}
+#settings .st-card>:first-child:not(:only-child){border-radius:12px 12px 0 0}
+#settings .st-card>:last-child:not(:only-child){border-radius:0 0 12px 12px}
+.st-card>.st-row:first-child:not(:last-child){min-height:47px}
+.st-card>.st-row:last-child:not(:first-child){min-height:49px}
+[data-wall] #settings article{border-radius:16px}
+#settings .st-brand{padding-block:1px 12px}
+#settings .st-brand code{font-family:inherit}
+#settings.wide .st-brand{padding-bottom:13px}
+#settings .st-brand small{line-height:16px;margin-top:-1px}
+
+/* 36 “后端”那一行 */
+#settings .st-backend a svg{margin-right:-4px}
+#settings .st-backend a small{margin-left:-4px;color:color-mix(in srgb,var(--text) 70%,transparent)}
+#settings .st-backend button{padding-inline:12px}
+#settings .st-backend button svg{opacity:.5}
+
+/* 37 其余弹窗 */
+#settings #st-keys p{color:color-mix(in srgb,var(--text) 70%,transparent)}
+#settings #st-custom label{gap:12px}
+#settings #st-custom summary>svg:last-child{opacity:.4}
+#settings #st-code{background:var(--panel);border-radius:var(--radius-field,10px)}
+#settings .st-icon button[data-icon=upload]{border-radius:6px}
+#settings .st-icon[data-index=new] button[data-icon=upload] svg{width:20px;height:20px;opacity:.4}
+#st-icons .dialog-body{padding-top:24px}
+#cn-labels .dialog-body .cn-label-edit{border-color:color-mix(in srgb,var(--text) 10%,transparent)}
+#cn-labels .cn-label-edit>i:not(:first-child) svg{opacity:.4}
+#cn-labels .cn-label-edit button[popovertarget]{background:var(--background);border-radius:var(--radius-field,10px)}
+#settings #st-config .dialog-head [data-action=reset-settings]{padding:0 8px;font-size:11px;font-weight:600}
+#shared-confirm .ui-confirm-actions button{border:0}
+#shared-confirm[data-import] .dialog-body>strong{font-size:16px}
+#ui-messages .switch-name{font-weight:500}
+#st-theme .dialog-body>:not(footer){border-top-color:transparent}
+#st-theme footer,#st-css footer{border-color:var(--background)}
+#st-icons .dialog-body>:not(.st-icon){border-top-color:transparent}
+@media(max-width:768px){#settings article .st-row:has(#updates){padding-top:8px}#settings article .st-row:has(#updates) small{margin-top:4px}}
+
+/* 38 悬停、按下、键盘聚焦：按钮变深，输入框边变深，圈加粗。触屏没有悬停，和原版一样 */
+#be-manager :is(.dialog-head,.be-row) button:not([data-action^=be-switch],[data-sort-handle]){border-radius:50%}
+@media(hover:hover){
+ :is(#settings :is(.st-row,.st-field,.st-backend) button:not(.ui-select,.st-help,[data-clear]),#settings :is(#updates,[data-preset],[data-reset-key],aside>button:not(.st-status),dialog footer :is(button:not(.ui-select,.st-main),a),.dialog-head button),:is(#be-manager,#be-failure,#be-start) button:not(.ui-select,.be-primary,[data-action^=be-switch],[data-sort-handle]),#shared-confirm [data-close-dialog]):hover{background:color-mix(in oklab,var(--background),#000 7%)}
+ :is(#be-manager,#be-failure,#be-start) .be-primary:hover:not(:disabled){background:color-mix(in oklab,var(--color-primary),#000 7%)}
+ #settings .st-main:hover{background:color-mix(in oklab,var(--color-primary),#000 7%)!important}
+ #be-failure [data-action^=be-switch]:hover{background:var(--background)}
+ .be-card input:hover:not(:focus,[data-invalid]){border-color:color-mix(in srgb,var(--text) 18%,transparent)}
+}
+:is(#settings :is(.st-row,.st-field,.st-backend) button:not(.ui-select,.st-help,[data-clear]),#settings :is(#updates,[data-preset],[data-reset-key],aside>button:not(.st-status),dialog footer :is(button:not(.ui-select,.st-main),a),.dialog-head button),:is(#be-manager,#be-failure,#be-start) button:not(.ui-select,.be-primary,[data-action^=be-switch],[data-sort-handle]),#shared-confirm [data-close-dialog]):active{background:color-mix(in oklab,var(--background),#000 5%)}
+:is(#be-manager,#be-failure,#be-start) .be-primary:active:not(:disabled){background:color-mix(in oklab,var(--color-primary),#000 5%)}
+:is(#settings :is(.st-row,.st-field,.st-backend) button:not(.ui-select,.st-help,[data-clear]),#settings :is(#updates,[data-preset],[data-reset-key],aside>button:not(.st-status),dialog footer :is(button:not(.ui-select,.st-main),a),.dialog-head button),:is(#be-manager,#be-failure,#be-start) button:not(.ui-select,.be-primary,[data-action^=be-switch],[data-sort-handle]),#shared-confirm [data-close-dialog]):focus-visible{outline:2px solid var(--text);outline-offset:2px;opacity:1}
+#be-manager .be-primary:focus-visible,#be-start .be-primary:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
+
+/* 39 影子：手机顶栏、搜索结果、后端下拉 */
+#settings:not(.wide) aside{box-shadow:0 1px 2px rgb(0 0 0/5%)}
+#settings #st-results:not(:empty),#backend-menu{box-shadow:0 10px 15px -3px rgb(0 0 0/10%),0 4px 6px -4px rgb(0 0 0/10%)}
+
+/* 40 灰字：占位字，浅色不动，深色和别的灰字一样；有背景图时灰字用正文加透明度，跟着背景走 */
+:is(#settings,.be-card,#cn-labels) :is(input,textarea)::placeholder{color:light-dark(#757575,var(--theme-meta))}
+[data-wall] :is(#settings,.be-card,#cn-labels){--st-sub:light-dark(color-mix(in srgb,var(--text) 68%,transparent),color-mix(in srgb,var(--text) 78%,transparent));--theme-meta:var(--st-sub)}
