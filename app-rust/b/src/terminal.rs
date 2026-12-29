@@ -122,6 +122,21 @@ pub fn kind(body: &str) -> &str {
     fn digits(s: &str) -> bool {
         !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
     }
+    fn valid_duration(duration: &str) -> bool {
+        fn number(s: &str) -> bool {
+            digits(s) || s.split_once('.').is_some_and(|(a,b)| digits(a) && digits(b))
+        }
+        if let Some(ms) = duration.strip_suffix("ms") {
+            return number(ms);
+        }
+        let Some(value) = duration.strip_suffix('s') else { return false };
+        // sing-box uses cumulative minutes (61m5s). Also accept 1h1m5s.
+        if let Some((minutes, seconds)) = value.split_once('m') {
+            return number(seconds) && (digits(minutes)
+                || minutes.split_once('h').is_some_and(|(h,m)| digits(h) && digits(m)));
+        }
+        number(value)
+    }
     let mut rest = body.trim_start();
     if let Some((level, tail)) = rest.split_once('[')
         && matches!(level, "PANIC" | "FATAL" | "ERROR" | "WARN" | "WARNING" | "INFO" | "DEBUG" | "TRACE")
@@ -134,29 +149,34 @@ pub fn kind(body: &str) -> &str {
         && let Some((prefix, tail)) = tail.split_once(']')
         && let Some((id, duration)) = prefix.split_once(' ')
         && digits(id)
-        && let Some(n) = duration.strip_suffix("ms").or_else(|| duration.strip_suffix('s'))
-        && (digits(n) || n.split_once('.').is_some_and(|(a,b)| digits(a) && digits(b)))
+        && valid_duration(duration)
     {
         rest = tail.trim_start();
     }
     let Some(end) = rest.find(['[', ':']) else { return "unknown" };
     let name = &rest[..end];
-    if rest.as_bytes()[end] == b'[' && !rest[end..].split_once(']').is_some_and(|(_, tail)| tail.starts_with(':')) {
+    // Tags are user text and may contain brackets themselves.
+    if rest.as_bytes()[end] == b'[' && !rest[end..].lines().next().is_some_and(|line| line.contains("]:")) {
         return "unknown";
     }
     // Bound the vocabulary: arbitrary prose, endpoint names and identifiers
     // must not create a new filter for every line.
     match name {
         "dns" | "router" | "connection" | "network" | "clash-api" | "cache-file"
-        | "ntp" | "certificate" | "route" | "rule-set" | "sing-box" => name,
+        | "ntp" | "certificate" | "route" | "rule-set" | "sing-box"
+        | "v2ray-api" | "netns" | "httpclient" | "clash-mode" | "reference" => name,
         _ => match name.split_once('/') {
-            Some(("inbound" | "outbound" | "endpoint" | "service" | "dns" | "transport", protocol))
+            Some(("inbound" | "outbound" | "endpoint" | "service" | "dns" | "transport" | "certificate-provider", protocol))
                 if matches!(protocol, "mixed" | "direct" | "socks" | "http" | "https" | "api"
                     | "urltest" | "selector" | "block" | "dns" | "tun" | "tproxy" | "redirect"
                     | "shadowsocks" | "shadowtls" | "vmess" | "vless" | "trojan" | "naive"
                     | "hysteria" | "hysteria2" | "tuic" | "anytls" | "wireguard" | "tailscale"
                     | "tor" | "ssh" | "local" | "udp" | "tcp" | "tls" | "quic" | "h3"
-                    | "fakeip" | "hosts" | "dhcp" | "resolved" | "sni" | "derp" | "ccm") => name,
+                    | "fakeip" | "hosts" | "dhcp" | "resolved" | "sni" | "derp" | "ccm"
+                    // The remaining types of sing-box 1.14.12 (constant/proxy.go and dns.go).
+                    | "bridge" | "snell" | "shadowsocksr" | "openconnect" | "openvpn" | "openvpn-client"
+                    | "openvpn-server" | "cloudflared" | "ssm-api" | "ocm" | "oom-killer" | "usbip-server"
+                    | "usbip-client" | "hysteria-realm" | "acme" | "cloudflare-origin-ca" | "legacy" | "mdns") => name,
             _ => "unknown",
         },
     }
@@ -165,6 +185,27 @@ pub fn kind(body: &str) -> &str {
 #[cfg(test)]
 mod types {
     use super::*;
+    #[test]
+    fn disconnect_durations_preserve_text() {
+        for duration in ["87ms", "3s", "4.20s", "12m5s", "61m5s", "1h2m3s"] {
+            let text = format!("INFO[0095] [42 {duration}] connection: connection upload closed");
+            let body = clean(text.clone());
+            assert_eq!(kind(&body), "connection");
+            assert_eq!(body, text);
+        }
+        for duration in ["1mms", "1h2s", "m5s", "1h2m3m4s", "12m", "1h2ms"] {
+            assert_eq!(kind(&format!("[42 {duration}] connection: closed")), "unknown");
+        }
+    }
+
+    #[test]
+    fn nested_and_colon_tags() {
+        for tag in ["[Trojan] HK-01", "香港 [IPLC] 01", "HK: 01", "[HK: 02] Node A"] {
+            let text = format!("DEBUG[0001] [7 12m5s] outbound/trojan[{tag}]: connected");
+            assert_eq!(kind(&text), "outbound/trojan");
+        }
+    }
+
     #[test]
     fn prefixes_only_affect_classification() {
         for (line, expected) in [
@@ -176,6 +217,12 @@ mod types {
             ("INFO[0000] sing-box started (0.1s)", "unknown"),
             ("random123: dns: …", "unknown"),
             ("INFO[1] [4 2ms] dns: first\nrouter: next", "dns"),
+            ("INFO[0095] [9 1m0s] connection: connection upload closed", "connection"),
+            ("ERROR[5123] [9 83m12s] connection: connection download closed", "connection"),
+            ("INFO[1] [9 87ms] outbound/vless[a [b] 01]: outbound connection", "outbound/vless"),
+            ("INFO[1] [9 87ms] outbound/trojan[[a] b]: outbound connection", "outbound/trojan"),
+            ("INFO[1] outbound/direct[open\n]: next", "unknown"),
+            ("INFO[1] service/ssm-api[s]: started", "service/ssm-api"),
         ] {
             assert_eq!(kind(line), expected);
         }
