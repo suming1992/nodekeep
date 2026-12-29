@@ -1,5 +1,54 @@
 // Browser stream / IndexedDB adapter. The WASM reader validates a staged
 // generation before it becomes visible to subsequent page loads.
+// The database is separate from settings and from the beta history store.
+// Serialize local switches, compare revisions in the same read/write transaction.
+let historyQueue = Promise.resolve()
+window.nkHistory = (id, mode, body) => {
+  const job = historyQueue.then(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('nodekeep-rust-b/connection-history-v1', 1)
+    req.onupgradeneeded = () => req.result.createObjectStore('byBackend')
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction('byBackend', 'readwrite')
+      const store = tx.objectStore('byBackend')
+      let result = ''
+      tx.oncomplete = () => { db.close(); resolve(result) }
+      tx.onabort = () => { db.close(); reject(tx.error || Error('History changed in another tab')) }
+      const empty = (started, revision = 0) => ({started, revision, groups:[{}, {}, {}, {}, {}]})
+      if (mode === 'expire') {
+        const [before, now, ids] = JSON.parse(body)
+        const cursor = store.openCursor()
+        cursor.onsuccess = () => {
+          const c = cursor.result
+          if (!c) return
+          if (c.key !== id && c.value.started <= before) {
+            if (ids.includes(c.key)) c.update(empty(now, c.value.revision + 1))
+            else c.delete()
+          }
+          c.continue()
+        }
+        return
+      }
+      const get = store.get(id)
+      get.onsuccess = () => {
+        if (mode === 'open') {
+          const value = get.result ?? empty(Date.now())
+          if (!get.result) store.add(value, id)
+          result = JSON.stringify(value)
+        } else {
+          const value = JSON.parse(body)
+          if (get.result?.revision !== value.revision) return tx.abort()
+          value.revision++
+          store.put(value, id)
+        }
+      }
+    }
+  }))
+  historyQueue = job.catch(() => {})
+  return job
+}
+
 let opening
 const chunkSize = 256 * 1024
 function database() {

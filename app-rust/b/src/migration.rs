@@ -289,7 +289,7 @@ fn inherit(s:&Storage)->Result<Map,()>{
             changes.insert(k.into(),v);
         }
     }
-    for (k,pack) in [("connection-search-history",C),("log-search-history",L),("collapse-group-map",""),("proxy-group-filter-map",""),("ipv6-map","")]{
+    for (k,pack) in [("connection-history-aggregation-type",""),("connection-history-sorting",""),("connection-search-history",C),("log-search-history",L),("collapse-group-map",""),("proxy-group-filter-map",""),("ipv6-map","")]{
         let key=format!("cache/{k}");let mut value=read(&slot(&key))?.or(old(&key)?);
         if value.is_none()&&matches!(k,"collapse-group-map"|"ipv6-map"|"log-search-history"){value=old(&format!("config/{k}"))?}
         if let Some(v)=value{

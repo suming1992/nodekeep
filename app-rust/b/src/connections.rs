@@ -12,6 +12,7 @@ pub struct Snapshot {
 pub struct Connections {
     pub(crate) live: Snapshot,
     frozen: Option<Snapshot>,
+    recent: VecDeque<String>,
 }
 
 impl Connections {
@@ -30,7 +31,7 @@ impl Connections {
         }
     }
 
-    pub fn apply(&mut self, batch: ConnectionEvents, reconnect: bool) {
+    pub fn apply(&mut self, batch: ConnectionEvents, reconnect: bool) -> Vec<Rc<Row>> {
         let reset=batch.reset||reconnect;
         let s=&mut self.live;
         let mut previous = if reset {
@@ -68,9 +69,19 @@ impl Connections {
                 reported.push(row);
             } else {
                 if s.active.insert(id.clone(), row).is_none() {
+                    self.recent.retain(|v| v != &id);
                     s.closed.retain(|v| v.id != id);
                     s.order.push(id);
                 }
+            }
+        }
+        // Missing rows in a reset snapshot do not prove closure.
+        let mut closed = Vec::new();
+        for row in &reported {
+            if !s.active.contains_key(&row.id) && !self.recent.contains(&row.id) {
+                self.recent.push_back(row.id.clone());
+                if self.recent.len()>2000 { self.recent.pop_front(); }
+                closed.push(row.clone());
             }
         }
         previous.retain(|row| !reported.iter().any(|v| v.id == row.id));
@@ -79,6 +90,7 @@ impl Connections {
             s.closed.push_back(row);
             if s.closed.len() > 500 { s.closed.pop_front(); }
         }
+        closed
     }
 }
 
@@ -156,4 +168,19 @@ impl Snapshot {
                 r.outbound == group
             } else { r.chain_list.iter().any(|v| v == group) })).cloned().collect()
     }
+}
+
+#[test]
+fn history_batch_precedes_display_limit() {
+    use crate::wire::ConnectionEvent;
+    let mut c=Connections::default();
+    let events=||(0..600).map(|n|ConnectionEvent{
+        kind:2, connection:Some(Row{id:n.to_string(),..Default::default()}),..Default::default()
+    }).collect();
+    let batch=||ConnectionEvents{events:events(),reset:false};
+    assert_eq!(c.apply(batch(),false).len(),600);
+    assert_eq!(c.live.closed.len(),500);
+    assert!(c.apply(batch(),true).is_empty());
+    c.apply(ConnectionEvents{events:vec![ConnectionEvent{connection:Some(Row{id:"new".into(),..Default::default()}),..Default::default()}],reset:false},false);
+    assert!(c.apply(ConnectionEvents::default(),true).is_empty());
 }

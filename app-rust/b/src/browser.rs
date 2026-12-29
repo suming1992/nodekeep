@@ -331,6 +331,7 @@ impl App {
         if let Some(backend) = backend {
             self.session.borrow_mut().configure(backend);
             Session::tick(&self.session, &self.window);
+        crate::history::flush(&self.session.borrow().data.history,false);
         } else {
             self.session.borrow_mut().forget();
         }
@@ -571,7 +572,7 @@ pub fn start() -> Result<(), JsValue> {
     let visible = Listener::new(&doc, "visibilitychange", move |_| {
         if let Some(app) = weak.upgrade() {
             let app = app.borrow();
-            if !app.document.hidden() { Session::foreground(&app.session, app.window.clone()); }
+            if app.document.hidden() { crate::history::flush(&app.session.borrow().data.history,true); } else { Session::foreground(&app.session, app.window.clone()); }
         }
     })?;
     let weak = Rc::downgrade(&app);

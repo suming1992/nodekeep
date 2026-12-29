@@ -1,0 +1,170 @@
+use crate::wire::ConnectionRow as Row;
+use serde::{Deserialize,Serialize};
+use std::collections::BTreeMap;
+
+pub const TYPES:[&str;5]=["sourceIP","destination","process","outbound","proxyGroup"];
+pub type Counts = [u64;3]; // download, upload, connections
+pub type Group = BTreeMap<String,Counts>;
+
+fn host(s:&str)->&str {
+    let part=s.rsplit_once(':').filter(|(h,_)|!h.contains(':')||h.ends_with(']')).map_or(s,|(h,_)|h);
+    part.trim_matches(['[',']'])
+}
+
+pub fn keys(r:&Row)->[&str;5] {
+    let process=r.process_info.as_ref().and_then(|p|p.package_names.first().map(String::as_str)
+        .filter(|s|!s.is_empty()).or_else(||p.process_path.rsplit(['/', '\\']).next().filter(|s|!s.is_empty())));
+    [host(&r.source),if r.domain.is_empty(){host(&r.destination)}else{&r.domain},
+     process.unwrap_or("-"),r.chain_list.first().map_or("-",String::as_str),r.chain_list.last().map_or("-",String::as_str)]
+}
+
+fn add(g:&mut Group,key:&str,c:Counts){
+    let item=g.entry(key.to_owned()).or_default();
+    for (n,v) in item.iter_mut().zip(c){*n=n.saturating_add(v)}
+}
+
+#[derive(Default,Serialize,Deserialize)]
+pub struct Record {
+    pub groups:[Group;5],
+    pub started:i64,
+    pub revision:u64,
+}
+impl Record {
+    pub fn append(&mut self,r:&Row){
+        let amounts=[r.downlink_total.max(0) as u64,r.uplink_total.max(0) as u64,1];
+        for (g,k) in self.groups.iter_mut().zip(keys(r)){add(g,k,amounts)}
+    }
+    pub fn trim(&mut self,ready:bool){
+        for (i,g) in self.groups.iter_mut().enumerate(){
+            let factor=if i==1&&!ready{3}else{1};
+            if g.len()>2000*factor{
+                let mut entries:Vec<_>=std::mem::take(g).into_iter().collect();
+                entries.sort_by_key(|(_,c)|std::cmp::Reverse(c[0]));
+                g.extend(entries.into_iter().take(1500*factor));
+            }
+        }
+    }
+    fn merge(&mut self,other:Record){
+        for (to,from) in self.groups.iter_mut().zip(other.groups){
+            for (key,c) in from{add(to,&key,c)}
+        }
+        self.trim(false);
+    }
+}
+
+#[cfg(target_arch="wasm32")]
+mod database {
+    use super::*;
+    use wasm_bindgen::prelude::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use wasm_bindgen_futures::spawn_local;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(catch,js_name=nkHistory)]
+        async fn transact(id:&str,mode:&str,body:&str)->Result<JsValue,JsValue>;
+    }
+    #[derive(Default)]
+    pub struct History{
+        pub id:String,
+        pub data:Record,
+        pub loaded:bool,
+        pub dirty:bool,
+        pub writing:bool,
+        pub failed:bool,
+        pub due:f64,
+        pub serial:u64,
+    }
+    pub type Shared=Rc<RefCell<History>>;
+    impl History{
+        pub fn append(&mut self,r:&Row){
+            self.data.append(r);
+            self.changed();
+        }
+        pub fn changed(&mut self){
+            if !self.dirty{self.due=js_sys::Date::now()+30000.;}
+            self.dirty=true;
+            self.serial+=1;
+        }
+    }
+    pub fn open(h:&Shared,id:&str){
+        if h.borrow().id==id{return}
+        h.borrow_mut().id=id.into();
+        let h=h.clone();
+        let id=id.to_owned();
+        spawn_local(async move{
+            let result=transact(&id,"open","").await;
+            let mut x=h.borrow_mut();
+            let Some(mut saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok()) else{
+                x.failed=true;return
+            };
+            saved.merge(std::mem::take(&mut x.data));
+            x.data=saved;
+            x.loaded=true;
+            x.serial+=1;
+            drop(x);
+            if Rc::strong_count(&h)==1{flush(&h,true)}
+        });
+    }
+    pub fn flush(h:&Shared,force:bool){
+        let mut x=h.borrow_mut();
+        if !x.loaded||!x.dirty||x.writing||(!force && x.due>js_sys::Date::now()){return}
+        let Ok(body)=serde_json::to_string(&x.data) else{return};
+        let id=x.id.clone();
+        let serial=x.serial;
+        x.writing=true;
+        let h=h.clone();
+        spawn_local(async move{
+            let result=transact(&id,"save",&body).await;
+            let mut x=h.borrow_mut();
+            x.writing=false;
+            if result.is_err(){
+                x.failed=true;
+                x.due=js_sys::Date::now()+30000.;
+                return
+            }
+            x.failed=false;
+            x.data.revision+=1;
+            x.dirty=x.serial!=serial;
+            drop(x);
+            if Rc::strong_count(&h)==1{flush(&h,true)}
+        });
+    }
+    pub fn clear(h:&Shared){
+        let mut x=h.borrow_mut();
+        if !x.loaded{return}
+        x.data.groups=Default::default();
+        x.data.started=js_sys::Date::now() as i64;
+        x.changed();
+        x.due=0.;
+        drop(x);
+        flush(h,true)
+    }
+    pub fn cleanup(h:&Shared,ids:Vec<String>,days:u32){
+        if days==0{return}
+        let now=js_sys::Date::now() as i64;
+        let before=now-i64::from(days)*86400000;
+        if !h.borrow().loaded{return}
+        if h.borrow().data.started<=before{clear(h)}
+        let id=h.borrow().id.clone();
+        let body=serde_json::json!([before,now,ids]).to_string();
+        spawn_local(async move{let _=transact(&id,"expire",&body).await;});
+    }
+}
+#[cfg(target_arch="wasm32")]
+pub use database::*;
+
+#[test]
+fn five_groups_and_trim(){
+    let mut record=Record::default();
+    for i in 0..2001{
+        record.append(&Row{source:"[::1]:80".into(),destination:format!("sub{i}.example.test:443"),chain_list:vec![format!("a{i}"),"group".into()],downlink_total:i,..Default::default()});
+    }
+    record.trim(false);
+    assert_eq!(record.groups[0]["::1"],[2001000,0,2001]);
+    assert_eq!(record.groups[3].len(),1500);
+    assert_eq!(record.groups[1].len(),2001);
+    record.trim(true);
+    assert_eq!(record.groups[1].len(),1500);
+    assert_eq!(record.groups[4]["group"][2],2001);
+}

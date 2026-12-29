@@ -20,6 +20,7 @@ pub struct Data {
     pub version:Option<wire::Version>,
     pub proxies: crate::proxies::State,
     pub metrics: Metrics,
+    pub history: crate::history::Shared,
     pub revisions: [u64; 5],
 }
 
@@ -36,7 +37,12 @@ impl Data {
             }
             Stream::Connections => {
                 let batch: wire::ConnectionEvents = decode(bytes)?;
-                self.connections.apply(batch, reconnect);
+                let closed=self.connections.apply(batch, reconnect);
+                if !closed.is_empty(){
+                    let mut history=self.history.borrow_mut();
+                    for row in closed { history.append(&row); }
+                    history.data.trim(false);
+                }
             }
             Stream::Groups => self.proxies.groups(decode::<wire::Groups>(bytes)?.groups, crate::browser::monotonic_ms()),
             Stream::Outbounds => self.proxies.outbounds(decode::<wire::Outbounds>(bytes)?.items, crate::browser::monotonic_ms()),
@@ -164,6 +170,7 @@ impl Session {
     }
 
     fn reset_backend(&mut self) {
+        crate::history::flush(&self.data.history,true);
         let mut logs = std::mem::take(&mut self.data.logs);
         // Types belong to the active backend. A same-profile retry only calls stop().
         logs.selected.clear();
@@ -306,6 +313,7 @@ impl Session {
                 stream.stream == Stream::Outbounds || stream.transport.socket.ready_state() == WebSocket::OPEN && (stream.seen || stream.stream == Stream::Logs)
             }) {
                 if state.phase!=Phase::Online && state.data.proxies.refresh(){state.data.revisions[0]+=1;}
+                if let Some(b)=&state.profile {crate::history::open(&state.data.history,&b.id);}
                 state.phase = Phase::Online;
                 state.delay = 500.0;
             } else if state.phase != Phase::Online && state.startup.expired(now) {
