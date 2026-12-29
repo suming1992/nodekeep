@@ -511,3 +511,33 @@ html[lang^=en] .ui-confirm .ui-confirm-actions button{width:auto;padding-inline:
  #settings article .st-row:has(#custom-background-image) label{flex:0 0 100%}
  #settings article .st-field #custom-background-image{flex:1 1 0;width:auto;min-width:0}
 }
+/* 设置页返修样式 · 补 · 对 b3a4c52a · 编号接着 返修样式.css 往下排
+   整块贴在 controls.css 最后面，接在现有内容之后。已真接在包里这个位置试过 */
+
+/* 23 连接失败：高度不够时各块不压扁，整张卡片自己滚动 */
+#be-failure header,#be-failure header+div,#be-failure header+div+small{flex:none}
+#be-failure [data-action^=be-switch]{gap:6px}
+
+/* 24 侧栏打开的后端下拉：名字太长时省略，徽标不换行 */
+#backend-menu .be-row button>span{position:relative;display:block;min-width:0;padding-right:93px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#backend-menu .be-row em{position:absolute;right:0;top:50%;translate:0 -50%;margin:0}
+
+/* 25 英文、窄手机：滑块让位给名称，名称不断开 */
+@media(max-width:768px){
+ #settings article .st-row:has(input[type=range])>label{flex:none}
+ #settings article .st-field:has(input[type=range]){flex:0 1 192px;min-width:0;max-width:none}
+ #settings article .st-field input[type=range]{flex:0 1 192px;min-width:0}
+}
+
+/* 26 横屏手机（宽 640～767）：后端列表、新增、编辑弹窗居中，不贴左边 */
+@media(max-width:767.98px){#be-manager{margin-inline:auto}}
+
+/* 27 英文、窄手机的首次连接页：NodeKeep 不拆开，放不下时“面板配置”换到下一行 */
+#be-start>header{flex-wrap:wrap}
+#be-start>header>div{flex:1 1 84px;min-width:84px;overflow-wrap:normal}
+
+/* 28 首次连接页的“配置”标题：照原版 18 号，去掉下面多出的横线，和下一行隔 16；手机卡片上下留白 20 */
+#be-start{padding-block:20px}
+#be-start>header{gap:12px}
+#be-setup .dialog-head{margin:0 0 16px;padding:0;border:0;height:28px;font-size:18px;font-weight:400;line-height:28px}
+#be-setup form>div:first-child>small{margin-top:4px}
