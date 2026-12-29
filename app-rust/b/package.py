@@ -42,6 +42,53 @@ def check_paths(name: Path, data: bytes) -> None:
         raise SystemExit(f"Local user path in packaged asset: {name}")
 
 
+def read_u32(data: bytes, pos: int):
+    value = 0
+    for shift in range(0, 35, 7):
+        if pos >= len(data):
+            raise ValueError("Truncated WASM length")
+        byte = data[pos]
+        pos += 1
+        if shift == 28 and byte > 15:
+            raise ValueError("Invalid WASM length")
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, pos
+    raise ValueError("Unterminated WASM length")
+
+
+def sections(data: bytes):
+    if data[:8] != b"\0asm\x01\0\0\0":
+        raise ValueError("Invalid WASM header")
+    pos = 8
+    while pos < len(data):
+        start = pos
+        kind = data[pos]
+        length, pos = read_u32(data, pos + 1)
+        end = pos + length
+        if end > len(data) or kind > 13:
+            raise ValueError("Invalid WASM section")
+        name = None
+        if kind == 0:
+            size, offset = read_u32(data, pos)
+            if offset + size > end:
+                raise ValueError("Invalid WASM custom section name")
+            name = data[offset:offset + size].decode("utf-8")
+        yield name, data[start:end]
+        pos = end
+
+
+def without_names(data: bytes) -> bytes:
+    parts = list(sections(data))
+    if sum(name == "name" for name, _ in parts) != 1:
+        raise ValueError("Expected exactly one WASM name section")
+    expected = [(name, raw) for name, raw in parts if name != "name"]
+    stripped = data[:8] + b"".join(raw for _, raw in expected)
+    if list(sections(stripped)) != expected:
+        raise ValueError("WASM section mismatch")
+    return stripped
+
+
 def package(bindings: Path, output: Path) -> None:
     vue_path = vue_return_path()
     web = Path(__file__).resolve().parent / "web"
@@ -72,10 +119,22 @@ def package(bindings: Path, output: Path) -> None:
             contents[Path("style.css")] = b"@import './fonts/fonts.css';\n" + contents[Path("style.css")]
             for source in [ranges, *binaries]:
                 contents[Path("fonts") / source.name] = source.read_bytes()
+    wasm = Path("dashboard_bg.wasm")
+    original = contents[wasm]
+    check_paths(wasm, original)
+    contents[wasm] = without_names(original)
     file_hashes = {name: hashlib.sha256(data) for name, data in contents.items()}
     for name, file_hash in file_hashes.items():
         digest.update(name.as_posix().encode() + b"\0" + file_hash.digest())
     release = digest.hexdigest()[:20]
+    symbols = Path(__file__).resolve().parent / "target" / "symbols" / release
+    if output.resolve() in (symbols, *symbols.parents):
+        raise ValueError("Symbols must stay outside the package")
+    symbols.mkdir(parents=True, exist_ok=True)
+    saved = symbols / wasm
+    if saved.exists() and saved.read_bytes() != original:
+        raise ValueError("Conflicting symbols for this release")
+    saved.write_bytes(original)
     assets = output / "assets" / release
     assets.mkdir(parents=True, exist_ok=True)
     checksums = {}
