@@ -152,6 +152,144 @@ window.nkAsset = file => {
   return task.promise
 }
 
+// Retain only mounted graphs. Each sample builds one path per visible series.
+const plots=new Map()
+let chartSeries=[],chartLive=false
+const darkCharts=()=>getComputedStyle(document.documentElement).colorScheme==='dark'
+const chartUnits=(n,i,axis=false)=>{
+  if(i===3)return String(n)
+  const mem=i===2,b=mem?1024:1000,labels=mem?['B','KiB','MiB','GiB','TiB']:['B','kB','MB','GB','TB','PB','EB']
+  let k=0
+  while(n>=b&&k+1<labels.length){k++;n/=b}
+  return (axis?Math.trunc(n*10)/10:Number(n.toPrecision(3)))+' '+labels[k]+(mem?'':'/s')
+}
+function chartPath(points) {
+  const path=new Path2D()
+  let last=points[0]
+  path.moveTo(...last)
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],p=points[i],b=points[i+1]||p
+    const la=Math.hypot(p[0]-a[0],p[1]-a[1]),lb=Math.hypot(p[0]-b[0],p[1]-b[1])
+    const bound=(x,l,h)=>Math.max(Math.min(l,h),Math.min(Math.max(l,h),x))
+    const pre=p.map((v,j)=>{
+      if(!la||!lb)return v
+      const out=bound(v+(b[j]-a[j])*.5*lb/(lb+la),v,b[j])
+      return bound(v-(out-v)*la/lb,a[j],v)
+    })
+    if(la*la>=.5)path.bezierCurveTo(...last,...pre,...p)
+    last=p.map((v,j)=>la?v+(v-pre[j])*lb/la:v)
+  }
+  return path
+}
+function drawChart(el,animate=false){
+  const state=plots.get(el)
+  if(!state)return
+  cancelAnimationFrame(state.frame)
+  if(document.hidden||!el.isConnected||!state.visible||el.closest('[data-paused]')||!el.offsetWidth||!chartSeries.length)return
+  const ctx=el.getContext('2d')
+  if(!ctx)return
+  const side=!!el.closest('#ov-side'),ids=el.dataset.series.split(',').map(Number)
+  const w=el.clientWidth,h=el.clientHeight,d=devicePixelRatio
+  if(!w||!h)return
+  if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=w*d;el.height=h*d}
+  ctx.setTransform(d,0,0,d,0,0)
+  ctx.font='9px '+getComputedStyle(el).fontFamily
+  const dark=darkCharts(),fg=dark?'245,245,247':'29,29,31'
+  const max=Math.max(ids[0]===3?(side?100:10):ids[0]===2?104857600:60000,...ids.flatMap(i=>chartSeries[i].map(p=>p[1])))
+  const x=max/(side?3:2),e=10**Math.floor(Math.log10(x)),f=x/e,step=e*(f<1.5?1:f<2.5?2:f<4?3:f<7?5:10)
+  const ticks=[]
+  for(let t=step;t<=max;t+=step)ticks.push(t)
+  const bottom=side?h-8:h
+  if((max-(ticks.at(-1)||0))/max*(bottom-(side?12:0))>=9)ticks.push(max)
+  const top=Math.max(side?12:0,bottom-(bottom-4.5)*max/ticks.at(-1))
+  const label=t=>chartUnits(t,ids[0],true)
+  const widest=Math.max(...ticks.map(t=>ctx.measureText(label(t)).width))
+  const left=side?Math.max(42,11+widest):0,right=side?w-10:w-Math.max(30,7+widest)
+  const y=n=>bottom-(bottom-top)*n/max
+  const end=chartSeries[ids[0]].at(-1)[0]-1000
+  const dx=(right-left)/58
+  const lines=ids.map(i=>{
+    const points=chartSeries[i].map(([t,n])=>[right+(t-end)*dx/1000,y(n)])
+    const stroke=chartPath(points),area=new Path2D(stroke)
+    area.lineTo(points.at(-1)[0],bottom);area.lineTo(points[0][0],bottom);area.closePath()
+    const color=i===0?(dark?'148,163,184':'81,104,139'):fg
+    const fill=ctx.createLinearGradient(0,Math.min(...points.map(p=>p[1])),0,bottom)
+    fill.addColorStop(0,'rgba('+color+','+(i===0?(dark?.78:.75):.6)+')')
+    fill.addColorStop(1,'rgba('+(i===0?(dark?'148,163,184,.32':'71,85,105,.28'):fg+',.3')+')')
+    return {stroke,area,fill,color:'rgba('+color+','+(i===0?(dark?.78:.75):.6)+')'}
+  })
+  state.hit={left,right,end,ids,series:chartSeries}
+  const start=performance.now()
+  const paint=now=>{
+    if(!el.isConnected||document.hidden||!state.visible||el.closest('[data-paused]'))return
+    const progress=animate&&chartLive&&!matchMedia('(prefers-reduced-motion:reduce)').matches?Math.min(1,Math.max(0,(now-start)/1000)):1
+    ctx.clearRect(0,0,w,h)
+    ctx.fillStyle='rgba('+fg+',.6)';ctx.textBaseline='middle';ctx.textAlign=side?'right':'left'
+    for(const t of ticks){
+      if(side){ctx.fillStyle='rgba('+fg+',.06)';ctx.fillRect(left,y(t),right-left,1);ctx.fillStyle='rgba('+fg+',.6)'}
+      ctx.fillText(label(t),side?left-8:right+4,y(t))
+    }
+    ctx.save();ctx.beginPath();ctx.rect(left,0,Math.max(0,right-left),bottom);ctx.clip()
+    ctx.translate(dx*(1-progress),0)
+    for(const l of lines){
+      ctx.fillStyle=l.fill;ctx.globalAlpha=.7;ctx.fill(l.area);ctx.globalAlpha=1
+      ctx.strokeStyle=l.color;ctx.lineWidth=side?1:1.5;ctx.stroke(l.stroke)
+    }
+    ctx.restore()
+    if(progress<1)state.frame=requestAnimationFrame(paint)
+  }
+  paint(start)
+}
+const inView=new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    const s=plots.get(target);if(!s)continue
+    s.visible=isIntersecting;drawChart(target)
+  }
+})
+const sizeView=new ResizeObserver(entries=>{
+  for(const {target} of entries){
+    const s=plots.get(target);if(!s)continue
+    clearTimeout(s.resize);s.resize=setTimeout(()=>drawChart(target),100)
+  }
+})
+function chartHint(e){
+  const el=e.currentTarget,s=plots.get(el)
+  if(!s?.hit)return
+  const {left,right,end,ids,series}=s.hit
+  const rect=el.getBoundingClientRect(),x=e.clientX-rect.left
+  if(e.type==='pointerleave'||e.type==='pointercancel'||(e.type==='pointerup'&&e.pointerType==='touch')||x<left||x>right){
+    s.hint?.remove();s.line?.remove();return
+  }
+  const ms=end-(right-x)*58000/(right-left)
+  const points=ids.map(i=>series[i].reduce((a,b)=>Math.abs(a[0]-ms)<Math.abs(b[0]-ms)?a:b))
+  const line=s.line??=document.createElement('i')
+  line.className='ov-cross';line.style.left=x+'px';el.parentNode.append(line)
+  const hint=s.hint??=document.createElement('div')
+  if(points[0][2]){hint.remove();return}
+  hint.className='ov-hint'
+  hint.textContent=new Date(points[0][0]).toTimeString().slice(0,8)+'\n'+points.map((p,j)=>chartUnits(p[1],ids[j])).join('\n')
+  document.body.append(hint)
+  hint.style.left=Math.max(4,Math.min(innerWidth-hint.offsetWidth-6,e.clientX+12))+'px'
+  hint.style.top=Math.max(4,Math.min(innerHeight-hint.offsetHeight-6,e.clientY+12))+'px'
+}
+window.nkCurves=(json,live)=>{
+  if(json)chartSeries=JSON.parse(json)
+  chartLive=live
+  for(const [el,s] of plots)if(!el.isConnected){
+    cancelAnimationFrame(s.frame);clearTimeout(s.resize);inView.unobserve(el);sizeView.unobserve(el)
+    s.hint?.remove();s.line?.remove();plots.delete(el)
+  }
+  for(const el of document.querySelectorAll('canvas[data-series]')){
+    if(!plots.has(el)){
+      plots.set(el,{visible:false})
+      for(const type of ['pointermove','pointerdown','pointerleave','pointercancel','pointerup'])el.addEventListener(type,chartHint)
+      inView.observe(el);sizeView.observe(el)
+    }else drawChart(el,!!json)
+  }
+}
+document.addEventListener('visibilitychange',()=>window.nkCurves('',chartLive))
+new MutationObserver(()=>window.nkCurves('',chartLive)).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})
+
 let opening
 const chunkSize = 256 * 1024
 function database() {

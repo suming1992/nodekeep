@@ -330,6 +330,9 @@ impl App{
         root.set_class_name(if model.wide{"wide"}else if current.is_some(){"single"}else{"index"});
         root.toggle_attribute_with_force("data-mobile",model.mobile)?;
         root.set_inner_html(&model.html(current,&backend,&release));
+        if current==Some(2)&&!self.flag("split-overview-page",false)&&let Some(card)=root.query_selector("article .st-card")?{
+            card.insert_adjacent_html("afterbegin","<div id=ov-embed></div>")?;
+        }
         if current==Some(1)&&let Some(body)=root.query_selector("article")?{
             let back=doc.create_element("a")?;
             back.set_id("vue-nav");

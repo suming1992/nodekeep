@@ -1,7 +1,8 @@
 #[path="gestures.rs"] mod gestures;
 #[path="settings_page.rs"] mod settings_page;
 #[path="backend.rs"] mod backend;
-use crate::{chart::Chart, session::{Phase, Session}, settings::{self, Language, Preferences}, view::{self, Route}};
+#[path="overview.rs"] mod overview;
+use crate::{ session::{Phase, Session}, settings::{self, Language, Preferences}, view::{self, Route}};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, prelude::*};
 use web_sys::{Document, Element, Event, EventTarget, HtmlElement, HtmlSelectElement, PageTransitionEvent, Storage, StorageEvent, Window};
@@ -43,7 +44,7 @@ struct Page {
     proxies: Option<Rc<crate::proxy_page::Page>>,
     connections: Option<Rc<crate::connection_page::Page>>,
     logs: Option<Rc<crate::log_page::LogPage>>,
-    chart: Option<Chart>,
+
     _release: Box<dyn FnOnce()>,
 }
 
@@ -52,8 +53,7 @@ impl Drop for Page {
         self.proxies.take();
         self.connections.take();
         self.logs.take();
-        self.chart.take();
-        // The unmount handle captured by the closure is dropped after the chart.
+
     }
 }
 
@@ -65,6 +65,7 @@ enum FeedbackLifetime {
 }
 
 struct App {
+    ov:overview::Dashboard,
     gestures:gestures::Gestures,
     label_all:bool,
     label_drag:Option<crate::controls::SortDrag>,
@@ -231,6 +232,8 @@ impl App {
         if let Some(tab)=self.document.get_element_by_id("cn-tab-all"){self.label_all=tab.get_attribute("aria-pressed").as_deref()==Some("true")}
         self.page.take();
         if self.route==Some(Route::Overview)&&route!=Route::Overview{crate::suffix::abort()}
+        self.ov.revision=None;
+        self.ov.reveal=false;
         self.route = Some(route);
         if route!=Route::Settings {
             let cards=crate::proxies::setting("overview-card-order").and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
@@ -257,15 +260,6 @@ impl App {
             self.setup_config()?;
             self.setup()?;
         }
-        let chart = if route == Route::Overview {
-            match Chart::mount(&self.window, &self.document, &self.root, self.session.clone(), self.prefs.language) {
-                Ok(chart) => Some(chart),
-                Err(_) => {
-                    set_text(&self.document, "traffic-reading", self.prefs.language.text("Canvas 2D is unavailable", "浏览器不支持 Canvas 2D"));
-                    None
-                }
-            }
-        } else { None };
         let logs = if route == Route::Logs {
             Some(crate::log_page::LogPage::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
@@ -276,7 +270,7 @@ impl App {
         let connections = if route == Route::Connections {
             Some(crate::connection_page::Page::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
-        self.page = Some(Page { proxies, connections, logs, chart, _release: Box::new(move || drop(handle)) });
+        self.page = Some(Page { proxies, connections, logs, _release: Box::new(move || drop(handle)) });
         self.refresh()
     }
 
@@ -324,6 +318,7 @@ impl App {
             warning.set_attribute("hidden", "")?;
         }
         drop(session);
+        self.dashboard()?;
         if let Some(page)=&self.page {
             if let Some(logs)=&page.logs {return logs.refresh()}
             if let Some(p)=&page.proxies {return p.refresh(false)}
@@ -514,6 +509,7 @@ pub fn start() -> Result<(), JsValue> {
         label_all:false,
         label_drag:None,
         st_controls:Default::default(),
+        ov:Default::default(),
         manager:backend::Manager::default(),
         window: window.clone(), document: doc.clone(), root, prefs, storage,
         session: Rc::new(RefCell::new(Session::default())), route: None, page: None,

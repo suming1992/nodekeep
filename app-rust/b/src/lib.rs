@@ -1,16 +1,13 @@
 #[cfg(any(test, target_arch = "wasm32"))]
 mod redaction;
-#[cfg(target_arch = "wasm32")]
-#[path = "../../traffic.rs"]
-mod traffic;
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch="wasm32")]
 mod checks;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod envelope;
-#[cfg(target_arch = "wasm32")]
-mod chart;
+
 #[cfg(target_arch = "wasm32")]
 mod logs;
 #[cfg(any(test, target_arch = "wasm32"))]

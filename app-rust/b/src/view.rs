@@ -82,12 +82,7 @@ pub fn page(route: Route, prefs: &Preferences, logo: String) -> impl IntoView + 
     let lang = prefs.language;
     let body = match route {
         Route::Proxies => view! { <div id="proxies" data-control-host=""></div> }.into_any(),
-        Route::Overview => view! {
-            <div class="chart-legend"><span>{lang.text("Upload", "上传")}</span>
-                <span>{lang.text("Download", "下载")}</span></div>
-            <canvas aria-label=lang.text("Upload and download over the latest samples", "最近的上传与下载流量")></canvas>
-            <output id="traffic-reading"></output>
-        }.into_any(),
+        Route::Overview => view! { <div id="overview" data-control-host=""></div> }.into_any(),
         Route::Connections => view! { <section id="connections"></section> }.into_any(),
         Route::Logs => view! { <section id="logs"></section> }.into_any(),
         Route::Settings => view! { <div id="settings" data-control-host=""></div> }.into_any(),
