@@ -56,12 +56,12 @@ export async function mount(root,wasm,outline,notify){
     raf=0
     if(!width||dead||!visible||document.hidden||!root.isConnected)return
     const dt=old?Math.min(.05,(now-old)/1000):0;old=now
-    if(rotating&&!flat)rotation=m.step(rotation,dt)
+    if(rotating&&!flat&&!reduced.matches)rotation=m.step(rotation,dt)
     const delta=Number(flat)-mix
     mix+=Math.sign(delta)*Math.min(Math.abs(delta),reduced.matches?1:dt/.8)
     const k=m.ease(mix),moving=k>0&&k<1
     const drag=Math.abs(targetYaw-yaw)+Math.abs(targetPitch-pitch)>.00001
-    yaw+=(targetYaw-yaw)*(drag?.05:1);pitch+=(targetPitch-pitch)*(drag?.05:1)
+    yaw+=(targetYaw-yaw)*(drag&&!reduced.matches?.05:1);pitch+=(targetPitch-pitch)*(drag&&!reduced.matches?.05:1)
     const az=(yaw+rotation)*(1-k),tilt=pitch*(1-k),d=dist*(1-k)+mapDistance*k
     const dark=getComputedStyle(root).colorScheme==='dark'
     const stars=space&&ready&&!k&&!flat
@@ -92,7 +92,7 @@ export async function mount(root,wasm,outline,notify){
     ctx.clearRect(0,0,width,height)
     phase=(now-updated)/850
     if(!moving&&points.length)routes(az,tilt,d,stars,dark,now)
-    if(drag||mix!==Number(flat)||rotating&&!flat||stars||points.length&&phase<1)request()
+    if(drag||mix!==Number(flat)||!reduced.matches&&(rotating&&!flat||stars||points.length&&phase<1))request()
   }
   function routes(){}
   function zoom(delta){

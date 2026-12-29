@@ -148,3 +148,50 @@
 #ov-reload:disabled{animation:ov-spin 1s linear infinite}
 @keyframes ov-spin{to{transform:rotate(360deg)}}
 @media(max-width:639px){.ov-summary header{flex-direction:column;align-items:start;gap:12px}.ov-summary header>div{height:32px}.ov-summary header>div:first-child{height:20px}#ov-boxes{grid-template-columns:repeat(2,minmax(0,1fr))}#ov-reload{order:2}}
+.earth-card{padding:16px}
+.earth-card .ov-toolbar{flex-wrap:wrap}
+.earth-tools,.earth-tools>div,.earth-top,.earth-top>div,.earth-legend,#earth-flags,#earth-flags>div{display:flex;align-items:center;gap:4px}
+.earth-tools{margin-left:auto}
+.earth-tools>div{gap:1px;border-radius:10px;padding:3px;background:#8882}
+.earth-tools>div button{width:39px;height:26px;font-size:14px;line-height:20px;padding:0;color:var(--ov-dim);border-radius:8px}
+.earth-card:has([data-map="3d"]) #ov-earth-3d,.earth-card:has([data-map="2d"]) #ov-earth-2d{background:var(--color-primary);color:var(--color-primary-content,var(--panel))}
+#ov-style-trigger{width:70px;font-size:12px;padding-left:10px}
+.earth-card:has([data-map="2d"]) :is(#ov-style-trigger,#ov-earth-spin){display:none}
+#ov-earth-labels[data-off]{opacity:.4}
+#ov-earth{height:384px;position:relative;border-radius:12px;background:light-dark(#fcfcfd,#141415);overflow:hidden;margin-top:8px;font-size:12px;line-height:16px}
+#ov-earth[data-sky]{background:#000}
+#ov-earth canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;background-size:cover;background-position:center}
+.earth-top{position:absolute;top:8px;left:8px;right:8px;gap:6px;flex-wrap:wrap;pointer-events:none}
+.earth-top>*{pointer-events:auto}
+#ov-ip2-trigger,.earth-top>div,#ov-earth-retry,.earth-legend,#earth-flags>div,#earth-center{border-radius:8px;padding:0 8px;background:color-mix(in srgb,var(--panel) 75%,transparent);backdrop-filter:blur(12px);box-shadow:0 1px 3px #0002}
+#ov-ip2-trigger{width:90px;padding-right:22px}
+.earth-top>div{height:32px;gap:6px;color:var(--ov-dim);max-width:100%}
+.earth-top code{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.earth-top button:not(.ui-select){width:24px;height:24px;min-height:0;flex:none;border:0;background:none;padding:5px}
+#ov-earth-retry{width:32px;height:32px;padding:8px}
+#overview #ov-earth-eye svg{width:14px;height:14px}
+#earth-flags{flex-wrap:wrap;max-width:100%}
+#earth-flags>div{min-height:32px;padding:4px 8px;gap:6px}
+#earth-flags button{width:auto;color:var(--color-primary);padding:0;font-size:11px;font-weight:600}
+.earth-links,.earth-legend{position:absolute;bottom:8px;font-size:10px;line-height:15px}
+.earth-links{left:8px;color:light-dark(#828283,#909091)}
+.earth-links a,#earth-center a{color:inherit;text-decoration:none}
+.earth-links a:hover,#earth-center a:hover{text-decoration:underline}
+[data-sky] .earth-links{color:#fffa}
+.earth-legend{gap:10px;right:8px;padding:6px 8px}
+.earth-legend span:before{display:inline-block;content:"";width:8px;height:8px;margin-right:4px;background:white;border-radius:50%;box-shadow:0 0 0 1px #8886}
+.earth-legend span:nth-child(2):before{background:#79d8ff}
+.earth-legend span:last-child:before{background:#ff9f43}
+#earth-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:min(448px,100% - 32px);padding:16px;font-size:14px;line-height:20px;border-radius:12px;text-align:center}
+#earth-center:empty{display:none}
+#earth-center p{margin:8px 0 14px}
+#earth-center button{border:0;border-radius:10px;font-size:14px;background:var(--color-primary);color:var(--color-primary-content,var(--panel));padding:6px 12px;min-height:32px}
+#earth-center progress{display:block;margin:8px 0;height:8px;width:100%}
+#earth-center .error{color:light-dark(#ca384a,#f4606c)}
+#earth-center .warn{color:light-dark(#ac5900,#ffc504)}
+#earth-tip{position:absolute;white-space:pre-line;pointer-events:none;min-width:160px;max-width:calc(100% - 16px);overflow-wrap:anywhere;padding:8px;border-radius:8px;background:var(--panel);border:1px solid var(--edge);box-shadow:0 8px 30px #0002}
+.earth-wheel{display:grid;place-items:center;position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s;background:#0007;color:white;font-size:16px}
+[data-hint] .earth-wheel{opacity:1}
+.earth-card[data-full]{position:fixed;inset:0;z-index:200;border-radius:0;display:flex;flex-direction:column}
+.earth-card[data-full] #ov-earth{flex:1}
+@container(max-width:270px){.earth-tools{gap:2px}}

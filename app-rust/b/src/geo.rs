@@ -78,6 +78,8 @@ impl Reader{
         let v=match kind{
             2=>V::String(String::from_utf8(data).map_err(|_|JsValue::NULL)?),
             5|6 if len<=4=>json!(number(&data)),
+            3 if len==8=>json!(f64::from_be_bytes(data.try_into().unwrap())),
+            15 if len==4=>json!(f32::from_be_bytes(data.try_into().unwrap())),
             3|4|8|9|10|15=>V::Null,
             _=>return Err(JsValue::NULL)
         };
@@ -275,4 +277,74 @@ impl Geo{
 }
 impl Drop for Geo{
     fn drop(&mut self){if self.key.is_some(){crate::ui::notice("geo","","info")}}
+}
+
+// City lookups use a separate, explicitly requested generation. No destination
+// address leaves this reader. Cache lifetime is one generation and language.
+#[wasm_bindgen]
+pub struct Cities {
+    db:Reader,
+    cache:RefCell<BTreeMap<IpAddr,V>>,
+    lang:RefCell<String>,
+}
+#[wasm_bindgen]
+pub async fn open_city(file:JsValue)->Result<Cities>{
+    let db=Reader::open(&file).await?;
+    Ok(Cities{db,cache:Default::default(),lang:Default::default()})
+}
+impl Cities{
+    async fn get(&self,ip:&str)->Result<V>{
+        let Ok(ip)=ip.parse::<IpAddr>()else{return Ok(V::Null)};
+        if let Some(v)=self.cache.borrow().get(&ip){return Ok(v.clone())}
+        let record=self.db.lookup(ip).await?;
+        let names=|k:&str|{
+            let labels=&record[k]["names"];
+            labels[&*self.lang.borrow()].as_str().or_else(||labels["en"].as_str()).unwrap_or("")
+                .split(['(','（']).next().unwrap_or("").trim().to_owned()
+        };
+        let mut value=V::Null;
+        if let (Some(lat),Some(lng))=(record["location"]["latitude"].as_f64(),record["location"]["longitude"].as_f64())
+            &&lat.abs()<=90.&&lng.abs()<=180.{
+            value=json!({"lat":lat,"lng":lng,"city":names("city"),"country":names("country")});
+        }
+        let mut cache=self.cache.borrow_mut();
+        if cache.len()>=8192{cache.pop_first();}
+        cache.insert(ip,value.clone());
+        Ok(value)
+    }
+}
+#[wasm_bindgen]
+impl Cities{
+    pub async fn locate(&self,raw:String)->Result<String>{
+        type Entry=(String,String,bool,u64,u64,u64);
+        let (lang,origin,rows):(String,crate::checks::Info,Vec<Entry>)=serde_json::from_str(&raw).map_err(|_|JsValue::NULL)?;
+        if *self.lang.borrow()!=lang{self.lang.replace(lang);self.cache.borrow_mut().clear()}
+        let mut local=self.get(&origin.ip).await?;
+        if let Some([lat,lng])=origin.coords{
+            local["lat"]=json!(lat);local["lng"]=json!(lng);
+            if !origin.city.is_empty(){local["city"]=json!(origin.city)}
+            if !origin.country.is_empty(){local["country"]=json!(origin.country)}
+        }
+        if local.is_null(){return Ok("[]".into())}
+        local["direct"]=json!(rows.iter().all(|r|r.2));local["count"]=json!(rows.len());
+        let mut routes=BTreeMap::<String,(V,u64,u64,u64,bool,BTreeMap<String,u64>)>::new();
+        for (ip,host,direct,down,up,total) in rows{
+            let v=self.get(&ip).await?;
+            if v.is_null(){continue}
+            let key=format!("{:.4},{:.4}",v["lat"].as_f64().unwrap(),v["lng"].as_f64().unwrap());
+            let (_,n,d,u,all,hosts)=routes.entry(key).or_insert_with(||(v,0,0,0,true,BTreeMap::new()));
+            *n+=1;*d=d.saturating_add(down);*u=u.saturating_add(up);*all&=direct;
+            let bytes=hosts.entry(host).or_default();*bytes=bytes.saturating_add(total);
+        }
+        let mut points=vec![local];
+        for (mut v,n,d,u,all,hosts) in routes.into_values(){
+            let mut top=hosts.into_iter().collect::<Vec<_>>();
+            top.sort_by_key(|x|std::cmp::Reverse(x.1));top.truncate(5);
+            v["count"]=json!(n);v["down"]=json!(d);v["up"]=json!(u);
+            v["direct"]=json!(all);v["hosts"]=json!(top);
+            points.push(v);
+        }
+        points[1..].sort_by_key(|v|std::cmp::Reverse(v["count"].as_u64()));
+        Ok(serde_json::to_string(&points).unwrap())
+    }
 }

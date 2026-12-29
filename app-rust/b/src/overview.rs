@@ -1,3 +1,4 @@
+#[path="earth.rs"] mod earth;
 #[path="statistics.rs"] mod statistics;
 use super::*;
 use crate::{icons,proxies::setting};
@@ -14,6 +15,7 @@ pub(super) struct Dashboard{
     pub drag:Option<crate::controls::SortDrag>,
     pub reveal:bool,
     stats:statistics::Stats,
+    globe:earth::Globe,
     flow:Option<(u64,u64,bool,bool)>,
     geo:crate::geo::Geo,
     network:Option<(u64,bool,u32,u32)>,
@@ -78,6 +80,7 @@ impl App{
                 for (i,visible) in order(){if visible{match i{
                     0=>html+=&chart_card(l),
                     1=>html+=&network(l),
+                    2=>html+=&self.earth_card(),
                     3=>html+=&self.flow_card(),
                     4=>html+=&self.stats_card(),
                     _=>{}
@@ -93,6 +96,7 @@ impl App{
         if mounted{self.ov.reveal=false;self.ov.network=None}
         if doc.get_element_by_id("ov-ping").is_some(){self.refresh_network()?}
         self.stats_refresh(mounted)?;
+        self.earth_refresh(mounted,"")?;
         let doc=&self.document;
         let session=self.session.borrow();
         if let Some(flow)=doc.get_element_by_id("ov-flow"){
@@ -267,6 +271,7 @@ impl App{
                 btn.set_inner_html(icon);btn.set_attribute("title",label)?;btn.set_attribute("aria-label",label)?;
             }
             "ov-clear"|"ov-reload"=>return self.stats_action(op),
+            _ if op.starts_with("ov-earth-")=>return self.earth_action(&op[9..]),
             "ov-eye"=>self.ov.reveal=!self.ov.reveal,
             "ov-ping"=>checks::measure(),
             "ov-refresh"=>{let a=checks::source(0);let b=checks::source(1);checks::lookup(a,true);if a!=b{checks::lookup(b,true)}},
@@ -281,7 +286,8 @@ impl App{
     pub(super) fn ov_select(&mut self,id:&str,v:&str)->Result{
         let sel=element(&self.document,id)?.unchecked_into::<HtmlSelectElement>();
         sel.set_value(v);crate::controls::sync(&sel)?;
-        if id=="ov-by"||id=="ov-period"{
+        if id=="ov-style"{self.save_ov("earth-visual-mode",v)?}
+        else if id=="ov-by"||id=="ov-period"{
             self.save_ov(if id=="ov-by"{"cache/connection-history-aggregation-type"}else{"connection-history-auto-cleanup-interval"},v)?;
         }else if let Some(n)=id.strip_prefix("ov-ip").and_then(|s|s.parse::<usize>().ok()).filter(|i|*i<3){
             self.save_ov(["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n],v)?;

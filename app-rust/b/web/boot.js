@@ -2,7 +2,7 @@
 // generation before it becomes visible to subsequent page loads.
 // The database is separate from settings and from the beta history store.
 // Merge closed connections atomically across tabs. Keep IDs across clears.
-let historyDomain,assetDigest
+let historyDomain,assetDigest,openCity
 let historyQueue = Promise.resolve()
 window.nkHistory = (id, mode, body) => {
   const job = historyQueue.then(() => new Promise((resolve, reject) => {
@@ -395,21 +395,33 @@ function downloadProgress() {
   }
 }
 const releases=new Map()
-async function download(url) {
-  const report=downloadProgress()
+async function download(url,city) {
+  const report=city?()=>{}:downloadProgress()
   const db = await database()
   const previous = await transaction(db,'files',store => store.get(url))
   const id = Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-  const abort = new AbortController()
-  const timer = setTimeout(() => abort.abort(), 120000)
+  const abort = city?.abort || new AbortController()
+  let timer
+  function deadline(){clearTimeout(timer);timer=setTimeout(()=>abort.abort('network'),city?30000:120000)}
+  deadline()
   try {
     if(navigator.locks) await new Promise((ok,no)=>{
       navigator.locks.request('geo:'+id,()=>new Promise(done=>{releases.set(id,done);ok()})).catch(no)
     })
-    const r = await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
+    const r = await fetch(city?url.slice(6):url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
     if (!r.ok || !r.body) throw Error()
     const total=r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"))
-    const stream = r.body.getReader()
+    let incoming=r.body
+    if(city){
+      let received=0
+      incoming=incoming.pipeThrough(new TransformStream({
+        transform(block,controller){
+          if(block.byteLength){received+=block.byteLength;deadline();city.progress(received)}
+          controller.enqueue(block)
+        },flush(){clearTimeout(timer)}
+      })).pipeThrough(new DecompressionStream('gzip'))
+    }
+    const stream = incoming.getReader()
     let size = 0, index = 0, used = 0, bytes = new Uint8Array(chunkSize), batch = []
     const flush = async () => {
       await transaction(db,'chunks',store => {
@@ -418,7 +430,8 @@ async function download(url) {
       batch = []
     }
     for (;;) {
-      const {value,done} = await stream.read()
+      const {value,done} = await stream.read().catch(e=>{if(city&&!abort.signal.aborted)throw Error('decompress');throw e})
+      if(city)abort.signal.throwIfAborted()
       if (done) break
       size += value.length
       report(size,total)
@@ -652,6 +665,196 @@ window.nkThemePreset=name=>{
   return JSON.stringify(values)
 }
 
+// Per-card lifetime. The optional renderer, coast and images come only from
+// this immutable release. The city stream is opened only by a button click.
+let globeCard
+const cityKey='earth:https://cdn.jsdelivr.net/npm/dbip-city-lite/dbip-city-lite.mmdb.gz'
+const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
+function makeGlobe(root){
+  const zh=document.documentElement.lang.startsWith('zh'),t=(en,cn)=>zh?cn:en
+  const center=root.querySelector('#earth-center'),retry=root.querySelector('#ov-earth-retry')
+  const flags=root.querySelector('#earth-flags'),card=root.parentElement
+  let state={},renderer,db,disposed=false,staging,cacheState='loading',requestId=0,ready=false,queued,started=false
+  let skyState='',skyId=0,lastRows,animationError=''
+  const button=(key,label)=>'<button data-city="'+key+'">'+label+'</button>'
+  const again=t('Retry','重试')
+  const timers=new Map()
+  function flag(key,text,action,label=again){
+    clearTimeout(timers.get(key))
+    flags.querySelector('[data-flag="'+key+'"]')?.remove()
+    if(!text)return
+    const item=document.createElement('div');item.dataset.flag=key;item.setAttribute('role','status')
+    item.textContent=text
+    if(action)item.insertAdjacentHTML('beforeend',button(action,label))
+    flags.append(item)
+  }
+  function waiting(key,text){
+    flag(key,'')
+    timers.set(key,setTimeout(()=>flag(key,text),300))
+  }
+  const show=html=>{center.innerHTML=html;center.hidden=!html}
+  function consent(bad){
+    cacheState='empty'
+    show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage.','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('Learn about DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
+  }
+  function updateView(){
+    renderer?.update({...state,rotate:!card.querySelector('#ov-earth-spin').hasAttribute('data-off'),labels:!card.querySelector('#ov-earth-labels').hasAttribute('data-off')})
+    state.points=null
+  }
+  async function locate(){
+    if(!db||!lastRows||disposed)return
+    const id=++requestId
+    const [lang,origin,items,busy,empty]=lastRows
+    retry.hidden=busy||!!origin
+    let points=[]
+    if(origin){
+      try{points=JSON.parse(await db.locate(JSON.stringify([lang,origin,items])))}catch{if(!disposed&&id===requestId)flag('db',t('Cannot read city database','无法加载城市数据库。'),'download');return}
+    }
+    if(disposed||id!==requestId)return
+    state.points=points;updateView()
+    if(animationError)return
+    let text=''
+    if(busy)text=t('Fetching...','获取中...')
+    else if(!origin&&empty)text=t('Automatic IP checks are off. Use the button at top left to check your IP.','自动检查 IP 已关闭，点左上角的按钮查询本机 IP')
+    else if(!points.length)text=t('Could not detect your public IP. Retry to locate connections.','无法探测本机公网 IP，请重试后再定位连接。')
+    else if(!items.length)text=t('No active connections','暂无活跃连接')
+    else if(points.length===1)text=t('Unable to locate active connection endpoints','无法定位当前活跃连接的端点')
+    retry.hidden=busy||!!origin&&(!items.length||points.length>1)
+    show(text)
+    root.dataset.endpoints=String(points.length)
+  }
+  function replace(reader){
+    db?.free();db=reader;cacheState='ok';flag('db','');locate()
+  }
+  async function cached(){
+    try{
+      const file=await nkGeoSource(cityKey,false)
+      if(disposed||animationError)return
+      if(!file){consent(false);return}
+      show(t('Loading cached city database…','正在加载缓存的城市数据库…'))
+      const reader=await openCity(file)
+      if(disposed){reader.free();return}
+      replace(reader)
+      if(Date.now()-file.updated>=2592000000)flag('db',t('City database update (61.7 MB)','城市库有更新（61.7 MB）'),'download',t('Update','更新'))
+    }catch{if(!disposed)consent(true)}
+  }
+  async function loadCity(){
+    if(staging||disposed)return
+    const controller=staging=new AbortController()
+    let staged,reader,kind='network'
+    function progress(n){
+      const size=(n?(n/1e6).toFixed(1)+' MB':'0 B')+' / 61.7 MB'
+      if(db)flag('db',t('Updating city database ','正在更新城市库 ')+size)
+      else{
+        if(!center.querySelector('progress'))show('<strong>'+t('Downloading city database','正在下载城市数据库')+'</strong> <small></small><progress max=61700000></progress>'+button('cancel',t('Cancel','取消')))
+        center.querySelector('small').textContent=size;center.querySelector('progress').value=n
+      }
+    }
+    try{
+      progress(0)
+      if(typeof DecompressionStream==='undefined')throw Error('unsupported')
+      const quota=await navigator.storage?.estimate?.()
+      if(quota&&quota.quota-quota.usage<146200000)throw Error('space')
+      controller.signal.throwIfAborted()
+      staged=await download(cityKey,{abort:controller,progress})
+      controller.signal.throwIfAborted()
+      kind='invalid';reader=await openCity(staged)
+      controller.signal.throwIfAborted()
+      kind='storage';const other=await nkGeoCommit(cityKey,staged,true);staged=null
+      if(other){reader.free();reader=await openCity(other)}
+      if(disposed){reader.free();return}
+      replace(reader);reader=null
+    }catch(err){
+      if(staged)await nkGeoCommit(cityKey,staged,false).catch(()=>{})
+      reader?.free()
+      if(disposed)return
+      if(controller.signal.reason==='cancel'){consent(false);return}
+      const errors={
+        space:t('Not enough browser storage.','浏览器可用存储空间不足，无法保存城市数据库。'),
+        network:t('City database download failed.','城市数据库下载失败。'),
+        invalid:t('Invalid city database.','下载的城市数据库无效。'),
+        decompress:t('Cannot decompress the city database.','城市数据库解压失败。'),
+        storage:t('Cannot save city database.','无法将城市数据库保存到浏览器存储。'),
+        unsupported:t('This browser cannot decompress the city database.','当前浏览器无法解压城市数据库。'),
+        unknown:t('Cannot load city database.','无法加载城市数据库。')
+      }
+      if(db)flag('db',t("Couldn't update city database","城市库更新失败"),'download')
+      else show('<span class=error>'+(errors[err?.message]||errors[err?.name==='QuotaExceededError'?'storage':kind])+'</span> '+button('download',again))
+    }finally{staging=null}
+  }
+  async function sky(){
+    if(!renderer||skyState==='ready')return
+    if(!state.space){
+      if(skyState==='loading'){skyId++;for(const file of skyFiles)assetsPending.get(file)?.controller.abort()}
+      skyState='';flag('sky','');return
+    }
+    if(state.flat){flag('sky','');return}
+    if(skyState==='error'){flag('sky',t("Couldn't load space textures","星空贴图加载失败"),'sky');return}
+    waiting('sky',t('Loading space textures…','正在加载星空贴图…'))
+    if(skyState==='loading')return
+    skyState='loading'
+    const id=++skyId
+    try{
+      const images=await Promise.all(skyFiles.map(nkAsset))
+      if(disposed||skyId!==id)return
+      await renderer.sky(images)
+      if(id!==skyId)return
+      skyState='ready';flag('sky','')
+    }catch{if(!disposed&&id===skyId){skyState='error';if(!state.flat)flag('sky',t("Couldn't load space textures","星空贴图加载失败"),'sky')}}
+  }
+  async function mask(){
+    waiting('mask',t('Loading map outline…','正在加载地图轮廓…'))
+    try{const data=await nkAsset('land.webp');if(!disposed){await renderer.mask(data);flag('mask','')}}
+    catch{if(!disposed)flag('mask',t("Couldn't load map outline","地图轮廓加载失败"),'mask')}
+  }
+  async function start(){
+    if(disposed)return
+    started=true;animationError=''
+    show(t('Checking local city database…','正在检查本地城市数据库…'))
+    let url
+    try{
+      const [js,wasm]=await Promise.all(['globe.js','earth.wasm'].map(nkAsset))
+      if(disposed)return
+      url=URL.createObjectURL(new Blob([js],{type:'text/javascript'}))
+      const mod=await import(url)
+      if(disposed)return
+      renderer=await mod.mount(root,wasm,null,()=>{})
+      if(disposed){renderer.close();return}
+      ready=true;updateView();mask();sky();cached()
+    }catch(e){
+      animationError=e.message||'load'
+      if(!disposed)show('<span class=error>'+(animationError==='WebGL'?t('3D rendering is unavailable in this browser.','当前浏览器无法使用 3D 渲染。'):t('Could not load globe','地球程序加载失败')+'</span> '+button('program',again)))
+    }finally{if(url)URL.revokeObjectURL(url)}
+  }
+  root.addEventListener('click',e=>{
+    const op=e.target.closest('[data-city]')?.dataset.city
+    if(op==='download')loadCity()
+    if(op==='cancel')staging?.abort('cancel')
+    if(op==='program')start()
+    if(op==='mask')mask()
+    if(op==='sky'){skyState='';sky()}
+  })
+  const boot=setTimeout(start,400)
+  return {root,update(payload,flat,space){
+    const styleChanged=state.flat!==flat||state.space!==space
+    state.flat=flat;state.space=space
+    if(payload){lastRows=JSON.parse(payload);retry.hidden=lastRows[3]||!!lastRows[1];locate()}
+    updateView();if(styleChanged)sky()
+  },close(){
+    disposed=true;requestId++;skyId++;clearTimeout(boot);for(const timer of timers.values())clearTimeout(timer)
+    staging?.abort('cancel');renderer?.close();db?.free()
+    for(const [file,task] of assetsPending)if(file!=='public-suffix.txt')task.controller.abort()
+  }}
+}
+window.nkEarth=(payload,flat,space)=>{
+  const root=document.getElementById('ov-earth')
+  if(!root)return
+  if(globeCard?.root!==root){globeCard?.close();globeCard=makeGlobe(root)}
+  globeCard.update(payload,flat,space)
+}
+new MutationObserver(()=>{if(globeCard&&!globeCard.root.isConnected){globeCard.close();globeCard=null}}).observe(document.body,{childList:true,subtree:true})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.earth-card[data-full] #ov-earth-full')?.click()})
+
 // Canvas layout uses the same 32 alternating relaxation passes as the design fixture.
 function flowLayout(rows,w,h){
   const nodes=[],edges=[],ids=new Map(),counts=new Map()
@@ -812,8 +1015,8 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelect
 new MutationObserver(()=>{if(flowView&&!flowView.el.isConnected){flowView.close();flowView=null}}).observe(document.body,{subtree:true,childList:true})
 
 try {
-  const { default: init, connect_setup, history_domain, asset_digest } = await import('./dashboard.js')
-  historyDomain=history_domain;assetDigest=asset_digest
+  const { default: init, connect_setup, history_domain, asset_digest, open_city } = await import('./dashboard.js')
+  historyDomain=history_domain;assetDigest=asset_digest;openCity=open_city
   if (login) app.dataset.login = ''
   await init()
   if (login) {
