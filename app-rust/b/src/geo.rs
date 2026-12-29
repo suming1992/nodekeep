@@ -16,7 +16,7 @@ extern "C" {
     async fn chunk(id:&str,n:usize)->Result<JsValue>;
 }
 struct Reader{
-    id:String,size:usize,count:usize,width:usize,ip:u64,base:usize,
+    kind:String,id:String,size:usize,count:usize,width:usize,ip:u64,base:usize,
     blocks:RefCell<VecDeque<(usize,Rc<Vec<u8>>)>>,
     records:RefCell<BTreeMap<usize,V>>
 }
@@ -88,7 +88,7 @@ impl Reader{
     async fn open(file:&JsValue)->Result<Self>{
         let get=|k:&str|js_sys::Reflect::get(file,&k.into());
         let size=get("size")?.as_f64().ok_or(JsValue::NULL)? as usize;
-        let mut reader=Self{id:get("id")?.as_string().ok_or(JsValue::NULL)?,size,count:0,width:0,ip:0,base:0,blocks:Default::default(),records:Default::default()};
+        let mut reader=Self{kind:String::new(),id:get("id")?.as_string().ok_or(JsValue::NULL)?,size,count:0,width:0,ip:0,base:0,blocks:Default::default(),records:Default::default()};
         let start=size.saturating_sub(128*1024);
         let tail=reader.read(start,size-start).await?;
         let mark=b"\xab\xcd\xefMaxMind.com";
@@ -96,6 +96,7 @@ impl Reader{
         reader.base=meta;
         let data=reader.decode(meta,0,&mut 8192).await?.0;
         let n=|k:&str|data[k].as_u64().ok_or(JsValue::NULL);
+        reader.kind=data["database_type"].as_str().unwrap_or_default().into();
         reader.ip=n("ip_version")?;
         reader.count=n("node_count")? as usize;
         let bits=n("record_size")?;
@@ -290,6 +291,7 @@ pub struct Cities {
 #[wasm_bindgen]
 pub async fn open_city(file:JsValue)->Result<Cities>{
     let db=Reader::open(&file).await?;
+    if !db.kind.to_ascii_lowercase().contains("city"){return Err(JsValue::NULL)}
     Ok(Cities{db,cache:Default::default(),lang:Default::default()})
 }
 impl Cities{

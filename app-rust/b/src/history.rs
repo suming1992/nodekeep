@@ -32,6 +32,7 @@ pub struct Record {
     pub recent:std::collections::VecDeque<String>,
 }
 impl Record {
+    #[cfg(test)]
     pub fn append(&mut self,r:&Row){
         let amounts=[r.downlink_total.max(0) as u64,r.uplink_total.max(0) as u64,1];
         for (i,(g,k)) in self.groups.iter_mut().zip(keys(r)).enumerate(){
@@ -53,13 +54,7 @@ impl Record {
             }
         }
     }
-    fn merge(&mut self,other:Record){
-        for (to,from) in self.groups.iter_mut().zip(other.groups){
-            for (key,c) in from{add(to,&key,c)}
-        }
-        self.regroup();
-        self.trim(crate::suffix::ready());
-    }
+
 }
 
 #[cfg(target_arch="wasm32")]

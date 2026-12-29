@@ -674,7 +674,7 @@ function makeGlobe(root){
   const zh=document.documentElement.lang.startsWith('zh'),t=(en,cn)=>zh?cn:en
   const center=root.querySelector('#earth-center'),retry=root.querySelector('#ov-earth-retry')
   const flags=root.querySelector('#earth-flags'),card=root.parentElement
-  let state={},renderer,db,disposed=false,staging,cacheState='loading',requestId=0,ready=false,queued,started=false
+  let state={},renderer,db,disposed=false,staging,requestId=0
   let skyState='',skyId=0,lastRows,animationError=''
   const button=(key,label)=>'<button data-city="'+key+'">'+label+'</button>'
   const again=t('Retry','重试')
@@ -694,7 +694,6 @@ function makeGlobe(root){
   }
   const show=html=>{center.innerHTML=html;center.hidden=!html}
   function consent(bad){
-    cacheState='empty'
     show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage.','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('Learn about DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
   }
   function updateView(){
@@ -724,7 +723,7 @@ function makeGlobe(root){
     root.dataset.endpoints=String(points.length)
   }
   function replace(reader){
-    db?.free();db=reader;cacheState='ok';flag('db','');locate()
+    db?.free();db=reader;flag('db','');locate()
   }
   async function cached(){
     try{
@@ -809,7 +808,7 @@ function makeGlobe(root){
   }
   async function start(){
     if(disposed)return
-    started=true;animationError=''
+    animationError=''
     show(t('Checking local city database…','正在检查本地城市数据库…'))
     let url
     try{
@@ -820,7 +819,7 @@ function makeGlobe(root){
       if(disposed)return
       renderer=await mod.mount(root,wasm,null,()=>{})
       if(disposed){renderer.close();return}
-      ready=true;updateView();mask();sky();cached()
+      updateView();mask();sky();cached()
     }catch(e){
       animationError=e.message||'load'
       if(!disposed)show('<span class=error>'+(animationError==='WebGL'?t('3D rendering is unavailable in this browser.','当前浏览器无法使用 3D 渲染。'):t('Could not load globe','地球程序加载失败')+'</span> '+button('program',again)))

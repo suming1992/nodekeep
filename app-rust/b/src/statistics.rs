@@ -143,7 +143,8 @@ impl App{
         let mut body=spacer(first);
         for (idx,(name,values)) in st.rows[first..last].iter().enumerate(){
             let k=escape(name);
-            body+=&format!("<tr class=ov-row data-alt={}><td title='{k}'>{k}</td>",(first+idx)%2);
+            let icon=if by>=3{crate::color_icon::icon(name,16,4,0)}else{String::new()};
+            body+=&format!("<tr class=ov-row data-alt={}><td title='{k}'>{icon}{k}</td>",(first+idx)%2);
             for (i,&n) in values.iter().enumerate(){
                 body+=&format!("<td title='{n}'>{}</td>",if i==3{n.to_string()}else{bytes(n,false,false)});
             }
@@ -184,6 +185,7 @@ impl App{
                             if raw!="-"&&!raw.is_empty(){crate::controls::copy(raw,element(&a.document,"ov-copy")?,a.prefs.language)}
                         },
                         "scroll" if el.id()=="ov-scroll"=>a.stats_refresh(false)?,
+                        "click" if el.closest("#ov-copy button")?.is_some()=>element(&a.document,"ov-copy")?.set_text_content(None),
                         "click"=>if let Some(btn)=el.closest("[data-sort-col]")?{
                             let i=btn.get_attribute("data-sort-col").unwrap().parse::<usize>().unwrap();
                             let mut rows=sorting();

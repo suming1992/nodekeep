@@ -445,7 +445,7 @@ impl App{
         if id=="scroll-animation-effect"{self.root.toggle_attribute_with_force("data-bounce",value=="true")?;}
         if id=="disable-pull-to-refresh"{self.root.toggle_attribute_with_force("data-no-pull",value=="true")?;}
         if id=="split-overview-page"{self.navigation(Route::Settings)?}
-        if matches!(id,"auto-theme"|"font"|"connection-display-style"|"swipe-in-pages"){
+        if matches!(id,"split-overview-page"|"auto-theme"|"font"|"connection-display-style"|"swipe-in-pages"){
             self.render_settings()?;
             if let Some(el)=self.document.get_element_by_id(&format!("{id}-trigger")).or_else(||self.document.get_element_by_id(id)){el.unchecked_ref::<HtmlElement>().focus()?}
         }else if let Some(el)=self.document.get_element_by_id(id)&&let Some(sel)=el.dyn_ref::<HtmlSelectElement>(){

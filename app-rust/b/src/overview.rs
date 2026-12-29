@@ -73,11 +73,12 @@ impl App{
                 root.set_inner_html(&format!("<header class=ctrls-bar><span id=ov-name></span>{}<span id=ov-version></span><small id=ov-api></small><button data-action=ov-cards aria-label='{}'>{}</button></header><div id=ov-list></div><dialog class=ui-dialog id=ov-dialog></dialog>",include_str!("sing-box.svg"),l.text("Card Settings","卡片设置"),icons::COG6_TOOTH));
             }
             let list=element(doc,"ov-list")?;
-            let canonical=save_rows(&order());
-            if !list.has_attribute("data-ready")&&setting("overview-card-order").is_some_and(|v|v!=canonical){self.save_ov("overview-card-order",&canonical)?}
             if !list.has_attribute("data-ready"){
+                let cards=order();
+                let canonical=save_rows(&cards);
+                if setting("overview-card-order").is_some_and(|v|v!=canonical){self.save_ov("overview-card-order",&canonical)?}
                 let mut html=String::new();
-                for (i,visible) in order(){if visible{match i{
+                for (i,visible) in cards{if visible{match i{
                     0=>html+=&chart_card(l),
                     1=>html+=&network(l),
                     2=>html+=&self.earth_card(),
@@ -115,6 +116,9 @@ impl App{
         if let Some(v)=&session.data.version{
             update(doc,"ov-version",&format!("sing-box {}",v.version));
             update(doc,"ov-api",&format!("API v{}",v.api));
+        }
+        if doc.get_element_by_id("ov-flow").is_none()&&self.ov.flow.take().is_some(){
+            self.ov.geo=Default::default()
         }
         let active=session.data.connections.live.active.len();
         mounted|=self.sidebar_metrics(&session,active)?;
@@ -258,7 +262,7 @@ impl App{
                 let btn=element(&self.document,op)?;
                 let paused=btn.parent_element().unwrap().toggle_attribute("data-paused")?;
                 btn.set_inner_html(if paused{icons::PLAY_CIRCLE}else{icons::PAUSE_CIRCLE});
-                btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves("",true);
+                btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves("",self.session.borrow().phase==Phase::Online);
             },
             "ov-filter"=>self.save_ov("topology-apply-connection-filter",if self.flag("topology-apply-connection-filter",true){"false"}else{"true"})?,
             "ov-stop"|"ov-full"=>{
