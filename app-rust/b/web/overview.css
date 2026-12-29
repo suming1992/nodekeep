@@ -449,3 +449,9 @@
 #ov-scroll .ov-none td{height:360px;color:color-mix(in srgb,var(--text) 50%,transparent)}
 #ov-scroll .ov-none div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-size:16px;line-height:24px}
 #ov-scroll .ov-none svg{width:40px;height:40px;opacity:.6}
+/* 87 卡片设置弹窗：宽不到 768 时占满整宽，同原版和别页的弹窗（原来最宽 512，横屏手机上贴在左边） */
+@media(max-width:767.98px){#ov-dialog{width:100%}}
+/* 88 概览里的提示框按文字自己的换行断开，同原版（统计的问号：“记录开始时间”另起一行，日期不会断在中间） */
+#overview #ui-tip{white-space:pre-line}
+/* 89 延迟卡：行距从卡片宽 1132 起才加大，同原版（原来从 1100 起，窗口 1196～1227 时每行多 4） */
+@container(min-width:1100px) and (max-width:1130.99px){#ov-sites{margin-top:8px}.ov-avg{margin-top:2px}}

@@ -67,7 +67,7 @@ export async function mount(root,wasm,outline,notify){
     const dark=getComputedStyle(root).colorScheme==='dark'
     const stars=space&&ready&&!k&&!flat
     root.toggleAttribute('data-sky',stars)
-    canvas.style.background=stars?'linear-gradient(#ebebeb,#ebebeb),url('+skyUrl+')':'';canvas.style.backgroundBlendMode='color-burn,normal'
+    canvas.style.background=stars?'linear-gradient(#f8f8f8,#f8f8f8),url('+skyUrl+')':'';canvas.style.backgroundBlendMode='color-burn,normal'
     if(stars){
       const f=height/.498656
       canvas.style.backgroundSize=2*pi*f+'px '+pi*f+'px'
@@ -131,7 +131,7 @@ export async function mount(root,wasm,outline,notify){
     if(halos.has(color))return halos.get(color)
     const image=document.createElement('canvas');image.width=image.height=128
     const c=image.getContext('2d'),g=c.createRadialGradient(64,64,0,64,64,64)
-    for(let n=0;n<=10;n++){const u=n/10,f=Math.sqrt(1-u*u);g.addColorStop(u,mixed(color,color,0,true,.5*(.34*f**2.4+.5*f**9)**2,true))}
+    for(let n=0;n<=10;n++){const u=n/10,f=Math.sqrt(1-u*u);g.addColorStop(u,mixed(color,color,0,true,2.4*(.34*f**2.4+.5*f**9)**2,true))}
     c.fillStyle=g;c.fillRect(0,0,128,128);halos.set(color,image);return image
   }
   let point=new Float64Array(m.memory.buffer)
@@ -213,7 +213,7 @@ export async function mount(root,wasm,outline,notify){
     for(const dot of dots){
       ctx.fillStyle=stars?tone(dot.color,'#ffffff',.22,1.45):dot.color;ctx.beginPath();ctx.arc(dot.x,dot.y,dot.r,0,pi*2);ctx.fill()
       if(stars){
-        const radius=dot.r*2.91
+        const radius=dot.r*3.4
         ctx.globalAlpha=.82+.18*Math.sin(.0021*now);ctx.globalCompositeOperation='lighter'
         ctx.drawImage(halo(!dot.index?'#a9e9ff':dot.pt.direct?'#ff7a1a':'#3fa8ff'),dot.x-radius,dot.y-radius,2*radius,2*radius);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
       }

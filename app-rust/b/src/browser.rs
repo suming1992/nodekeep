@@ -155,8 +155,7 @@ impl App {
             .and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
-    fn navigation(&mut self, route: Route) -> Result<(), JsValue> {
-        self.st_controls.hide_navigation_tip();
+    fn navigation(&self, route: Route) -> Result<(), JsValue> {
         let doc = &self.document;
         let lang = self.prefs.language;
         let split = self.flag("split-overview-page", false);
@@ -178,9 +177,6 @@ impl App {
             link.toggle_attribute_with_force("hidden",hidden)?;
             let label = target.title(lang);
             link.set_attribute("aria-label",label)?;
-            link.toggle_attribute_with_force("data-tip-right",collapsed)?;
-            if collapsed { link.set_attribute("data-tip",label)?; }
-            else { link.remove_attribute("data-tip")?; }
             if let Some(span) = link.query_selector("span")? { span.set_text_content(Some(label)); }
             if route == target && !hidden {
                 link.set_attribute("aria-current","page")?;
