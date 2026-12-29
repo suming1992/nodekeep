@@ -39,7 +39,7 @@ jobs:
       - name: Test and package offline
         env:
           CARGO_NET_OFFLINE: 'true'
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          NK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           set -euo pipefail
           (cd app-rust/b && cargo test --offline --locked --lib)

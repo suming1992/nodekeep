@@ -17,7 +17,7 @@ assert.equal(info.get('event_name'), 'local')
 const head = info.get('checkout_head')
 const ref = 'refs/heads/main'
 const env = {
-  GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+  GITHUB_ACTIONS: 'true', NK_RUNNER_ENVIRONMENT: 'github-hosted',
   GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: 'workflow_dispatch',
   GITHUB_WORKFLOW_REF: repository + '/.github/workflows/dashboard-local.yml@' + ref,
   GITHUB_WORKFLOW_SHA: head, GITHUB_REF: ref, GITHUB_SHA: head,

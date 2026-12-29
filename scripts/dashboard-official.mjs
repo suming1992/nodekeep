@@ -13,7 +13,7 @@ export function officialInfo(env, head, text, digest) {
   const ref = 'refs/heads/main'
   const workflow = repository + '/.github/workflows/dashboard-local.yml@' + ref
   for (const [key, expected] of Object.entries({
-    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_ACTIONS: 'true', NK_RUNNER_ENVIRONMENT: 'github-hosted',
     GITHUB_REPOSITORY: repository, GITHUB_WORKFLOW_REF: workflow,
     GITHUB_WORKFLOW_SHA: head, GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_REF: ref, GITHUB_SHA: head,
