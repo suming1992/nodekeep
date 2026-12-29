@@ -582,7 +582,15 @@ impl App{
             }
         })?);
         self.listeners.push(Listener::new(&dialog,"keydown",|e|{
-            if e.unchecked_ref::<web_sys::KeyboardEvent>().key()=="Enter"&&e.target().is_some_and(|t|t.unchecked_into::<Element>().tag_name()=="INPUT"){e.prevent_default()}
+            let key=e.unchecked_ref::<web_sys::KeyboardEvent>();
+            if key.key()=="Tab"&&!key.shift_key()
+                &&let Some(save)=e.target().and_then(|v|v.dyn_into::<Element>().ok())
+                &&save.id()=="be-save"&&save.has_attribute("aria-disabled")
+                &&let Ok(Some(close))=save.owner_document().unwrap().query_selector("#be-manager [data-action=be-close]"){
+                e.prevent_default();
+                let _=close.unchecked_ref::<HtmlElement>().focus();
+            }
+            if key.key()=="Enter"&&e.target().is_some_and(|t|t.unchecked_into::<Element>().tag_name()=="INPUT"){e.prevent_default()}
         })?);
         for kind in ["pointerdown","pointermove","pointerup","pointercancel"]{
             self.listeners.push(Listener::new(&dialog,kind,move|e|run(|a|{
