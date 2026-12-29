@@ -89,6 +89,14 @@ def without_names(data: bytes) -> bytes:
     return stripped
 
 
+def verify_entries(output: Path, release: str) -> None:
+    entry = (output / "index.html").read_bytes()
+    if not re.search(rb'<html\b[^>]*\sdata-release="' + release.encode() + rb'"', entry):
+        raise SystemExit("Missing HTML release identifier")
+    if (output / "sw.js").read_bytes() != (output / "nodekeep-beta-sw.js").read_bytes():
+        raise SystemExit("Service worker aliases differ")
+
+
 def package(bindings: Path, output: Path) -> None:
     vue_path = vue_return_path()
     web = Path(__file__).resolve().parent / "web"
@@ -170,6 +178,9 @@ def package(bindings: Path, output: Path) -> None:
     index = index.replace("@VUE_PATH@", html.escape(vue_path, quote=True)).encode()
     checksums["./index.html"] = hashlib.sha256(index).hexdigest()
     worker = contents[Path("sw.js")].decode().replace("@RELEASE@", release)
+    if worker.count("'@OPTIONAL@'") != 1:
+        raise SystemExit("Missing worker optional asset manifest")
+    worker = worker.replace("'@OPTIONAL@'", json.dumps(optional, separators=(",", ":")))
     placeholder = "'@CHECKSUMS@'"
     if worker.count(placeholder) != 1:
         raise SystemExit("Expected one quoted checksum placeholder in sw.js")
@@ -178,6 +189,8 @@ def package(bindings: Path, output: Path) -> None:
     check_paths(Path("sw.js"), worker.encode())
     write_entry(output, "index.html", index)
     write_entry(output, "sw.js", worker.encode())
+    write_entry(output, "nodekeep-beta-sw.js", worker.encode())
+    verify_entries(output, release)
     print(f"{release} · {output}")
 
 

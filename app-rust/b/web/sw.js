@@ -4,6 +4,10 @@ const scopeURL = new URL(scope)
 const prefix = `nodekeep-rust-b:${encodeURIComponent(scope)}:`
 const verifiedPrefix = `${prefix}verified:`
 const name = verifiedPrefix + release
+const optionalFiles = '@OPTIONAL@'
+const lazy = 'nodekeep-lazy:' + encodeURIComponent(scope) + ':'
+const legacy = ['nodekeep-beta','workbox'].map(id => id + '-precache-v2-' + scope)
+const uncached = { cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' }
 const cacheLimit = 3
 const index = new URL('./index.html', scope).href
 const assetsPath = new URL('./assets/', scope).pathname
@@ -35,12 +39,58 @@ async function verify(path, response, expected) {
   if (hash !== expected) throw new Error(`NodeKeep release did not verify ${path}`)
 }
 
+// Only an older worker ignores the release handshake. Never displace a
+// verified worker waiting for earlier windows to finish a cache rollover.
+function recognizesRelease(worker) {
+  return new Promise(resolve => {
+    const {port1, port2} = new MessageChannel()
+    const finish = value => { clearTimeout(timer); port1.close(); resolve(value) }
+    const timer = setTimeout(() => finish(false), 500)
+    port1.onmessage = event => finish(/^[0-9a-f]{20}$/.test(event.data))
+    try { worker.postMessage({type:'NODEKEEP_RELEASE'}, [port2]) }
+    catch { finish(false) }
+  })
+}
+
+async function cleanLegacy(client) {
+  const windows = await self.clients.matchAll({type:'window', includeUncontrolled:true})
+  if (windows.length !== 1 || windows[0].id !== client?.id) return
+  const url = new URL(client.url)
+  if (![scope, index].includes(url.origin + url.pathname)) return
+  await Promise.all(legacy.map(key => caches.delete(key)))
+}
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'NODEKEEP_RELEASE') event.ports[0]?.postMessage(release)
+  if (event.data?.type === 'NODEKEEP_STARTED' && event.data.release === release)
+    event.waitUntil(cleanLegacy(event.source))
+})
+
+// Optional assets are not part of the installation download. Only carry
+// forward bytes matching this release; keep the old cache on storage errors.
+async function carryForward(key) {
+  const version = key.slice(lazy.length)
+  if (!/^[0-9a-f]{20}$/.test(version) || version === release) return
+  const target = await caches.open(lazy + release)
+  for (const [file, [size, hash]] of Object.entries(optionalFiles)) {
+    const path = id => new URL('./assets/' + id + '/lazy/' + file, scope).href
+    const hit = await caches.match(path(version), {cacheName:key})
+    if (!hit || hit.status !== 200) continue
+    const bytes = await hit.arrayBuffer()
+    if (bytes.byteLength !== size) continue
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+    if (Array.from(digest, b => b.toString(16).padStart(2,'0')).join('') === hash)
+      await target.put(path(release), new Response(bytes))
+  }
+}
+
 async function install() {
   const registration = self.registration
-  const { active, installing } = registration
+  const { active, installing, waiting } = registration
+  const replaceable = waiting && !(await recognizesRelease(waiting)) ? waiting : null
   function checkInstallTurn() {
     if (
-      registration.waiting ||
+      (registration.waiting && registration.waiting !== replaceable) ||
       (active && active.state !== 'activated') ||
       registration.active !== active ||
       registration.installing !== installing ||
@@ -73,7 +123,7 @@ async function install() {
     await Promise.all(
       Object.entries(checksums).map(async ([path, hash]) => {
         const url = new URL(path, scope).href
-        const response = await fetch(url, { cache: 'no-store', redirect: 'error' })
+        const response = await fetch(url === index ? scope : url, uncached)
         await verify(path, response, hash)
         const cached = incomplete.has(name) ? null : await caches.match(url, { cacheName: name })
         if (cached) await verify(path, cached, hash)
@@ -113,13 +163,17 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       // A live document holds a shared lock even before its first optional fetch.
-      const lazy = 'nodekeep-lazy:' + encodeURIComponent(scope) + ':'
-      if (self.navigator.locks) {
-        for (const key of await caches.keys()) {
-          if (key.startsWith(lazy) && key !== lazy + release) {
-            await self.navigator.locks.request(key,{ifAvailable:true},lock=>lock && caches.delete(key))
-          }
-        }
+      for (const key of await caches.keys()) {
+        if (!key.startsWith(lazy) || key === lazy + release ||
+            !/^[0-9a-f]{20}$/.test(key.slice(lazy.length))) continue
+        try {
+          if (self.navigator.locks) {
+            await self.navigator.locks.request(key, {ifAvailable:true}, async lock => {
+              await carryForward(key)
+              if (lock) await caches.delete(key)
+            })
+          } else await carryForward(key)
+        } catch { /* Optional storage cannot prevent activation. */ }
       }
       if (await caches.match(rollover, { cacheName: name })) {
         // With no skipWaiting, the browser waits for the outgoing worker's clients.
@@ -136,6 +190,36 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+async function currentPage() {
+  if (!self.navigator.onLine) return installedPage()
+  try {
+    const options = {...uncached, signal: AbortSignal.timeout(2000)}
+    const response = await fetch(scope, options)
+    const mime = r => r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    if (response.status !== 200 || mime(response) !== 'text/html') return installedPage()
+    const html = await response.clone().text()
+    if (/\bdata-release\b/i.test(html) || !html.includes('<title>NodeKeep</title>'))
+      return installedPage()
+    const script = /<script\b[^>]*\btype="module"[^>]*\ssrc="(\.\/assets\/[\w.-]+\.js)"/i.exec(html)?.[1]
+    if (!script) return installedPage()
+    const main = await fetch(new URL(script, scope), options)
+    if (main.status !== 200 || !essentialTypes.js.includes(mime(main)) ||
+        !(await main.arrayBuffer()).byteLength) return installedPage()
+    self.registration.waiting?.postMessage({type:'SKIP_WAITING'})
+    return response
+  } catch { return installedPage() }
+}
+
+async function legacyAsset(request) {
+  const response = await fetch(request, {referrerPolicy:'no-referrer'}).catch(() => null)
+  if (response?.ok && !response.headers.get('content-type')?.startsWith('text/html')) return response
+  for (const cacheName of legacy) {
+    const hit = await caches.match(request, {cacheName, ignoreSearch:true})
+    if (hit) return hit
+  }
+  return response ?? Response.error()
+}
+
 async function installedPage() {
   return (
     (await caches.match(index, { cacheName: name })) ??
@@ -146,7 +230,7 @@ async function installedPage() {
   )
 }
 
-async function installedAsset(url, version) {
+async function installedAsset(url, version, request) {
   const cacheName = verifiedPrefix + version
   if (version === release || (await caches.match(index, { cacheName }))) {
     return (await caches.match(url, { cacheName })) ?? new Response(null, { status: 404 })
@@ -154,7 +238,7 @@ async function installedAsset(url, version) {
   // An already open pre-verification tab can still read its exact legacy URLs.
   return (
     (await caches.match(url, { cacheName: prefix + version })) ??
-    new Response(null, { status: 404 })
+    legacyAsset(request)
   )
 }
 
@@ -165,7 +249,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== scopeURL.origin) return
   const page = url.origin + url.pathname
   if (request.mode === 'navigate' && (page === scope || page === index)) {
-    event.respondWith(installedPage())
+    event.respondWith(currentPage())
   } else if (url.pathname.startsWith(assetsPath)) {
     if (/^[0-9a-f]{20}\/lazy\//.test(url.pathname.slice(assetsPath.length))) return
     // Optional unicode subsets use the browser HTTP cache and system fallback.
@@ -173,7 +257,7 @@ self.addEventListener('fetch', (event) => {
     const version = /^([0-9a-f]{20})\/.+/.exec(url.pathname.slice(assetsPath.length))?.[1]
     if (version) {
       url.search = ''
-      event.respondWith(installedAsset(url.href, version))
-    }
+      event.respondWith(installedAsset(url.href, version, request))
+    } else event.respondWith(legacyAsset(request))
   }
 })

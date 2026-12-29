@@ -1220,10 +1220,15 @@ try {
   const root = document.documentElement
   if (window.isSecureContext && 'serviceWorker' in navigator) {
     try {
-      const registration = await navigator.serviceWorker.register('./sw.js', {
+      const scope = new URL('./', location.href).href
+      const previous = await navigator.serviceWorker.getRegistration(scope)
+      const worker = previous?.scope === scope && (previous.active ?? previous.waiting ?? previous.installing)
+      const script = worker?.scriptURL === new URL('sw.js', scope).href ? './sw.js' : './nodekeep-beta-sw.js'
+      const registration = await navigator.serviceWorker.register(script, {
         scope: './',
         updateViaCache: 'none',
       })
+      navigator.serviceWorker.controller?.postMessage({type:'NODEKEEP_STARTED', release:root.dataset.release})
       if (registration.active) void registration.update().catch(() => {})
       root.dataset.offline = 'registered'
     } catch {
