@@ -49,7 +49,7 @@ impl Data {
             Stream::Status => {
                 let status: wire::Status = decode(bytes)?;
                 let now = js_sys::Date::now() as i64;
-                if reconnect { self.metrics = Metrics::new(now); }
+                if reconnect { self.metrics.reconnect(now); }
                 self.metrics.accept(status, self.connections.live.active.len(), now);
             }
         }
@@ -153,7 +153,10 @@ impl Session {
         // need no close handshake before a new session starts.
         self.closing.clear();
         self.foreground = foreground;
-        if self.profile.as_ref() != Some(&backend) {
+        fn identity(b: &Backend) -> (&str, &str, &str) {
+            (&b.id, &b.endpoint, &b.password)
+        }
+        if !crate::metrics::same_source(self.profile.as_ref().map(identity), identity(&backend)) {
             self.reset_backend();
         }
         let cfg = self.data.logs.cfg.clone();

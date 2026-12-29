@@ -354,7 +354,7 @@ async function sweep(db) {
       const files=await transaction(db,'files',s=>s.getAll())
       if(!files.some(f=>f.id===id||f.prior===id)) await discard(db,id)
     }
-    if(navigator.locks) await navigator.locks.request('geo:'+id,{ifAvailable:true},lock=>lock&&clean())
+    if(navigator.locks) await navigator.locks.request('geo:'+id,{ifAvailable:true},lock=>lock&&navigator.locks.request('city-reader:'+id,{ifAvailable:true},reader=>reader&&clean()))
     else if(Date.now()-Number(id.split('-')[0])>86400000) await clean()
   }
 }
@@ -411,15 +411,20 @@ async function download(url,city) {
     const r = await fetch(city?url.slice(6):url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
     if (!r.ok || !r.body) throw Error()
     const total=r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"))
-    let incoming=r.body
+    let incoming=r.body,broken=false
     if(city){
       let received=0
-      incoming=incoming.pipeThrough(new TransformStream({
-        transform(block,controller){
-          if(block.byteLength){received+=block.byteLength;deadline();city.progress(received)}
-          controller.enqueue(block)
-        },flush(){clearTimeout(timer)}
-      })).pipeThrough(new DecompressionStream('gzip'))
+      const source=r.body.getReader()
+      incoming=new ReadableStream({
+        async pull(controller){
+          try{
+            const {value,done}=await source.read()
+            if(done){clearTimeout(timer);controller.close();return}
+            if(value.byteLength){received+=value.byteLength;deadline();city.progress(received)}
+            controller.enqueue(value)
+          }catch(e){broken=true;controller.error(e)}
+        },cancel(e){return source.cancel(e)}
+      }).pipeThrough(new DecompressionStream('gzip'))
     }
     const stream = incoming.getReader()
     let size = 0, index = 0, used = 0, bytes = new Uint8Array(chunkSize), batch = []
@@ -430,7 +435,7 @@ async function download(url,city) {
       batch = []
     }
     for (;;) {
-      const {value,done} = await stream.read().catch(e=>{if(city&&!abort.signal.aborted)throw Error('decompress');throw e})
+      const {value,done} = await stream.read().catch(e=>{if(city&&!broken&&!abort.signal.aborted)throw Error('decompress');throw e})
       if(city)abort.signal.throwIfAborted()
       if (done) break
       size += value.length
@@ -483,7 +488,9 @@ async function publish(url,file,valid) {
     await discard(db,file.id)
     return old
   }
-  if (old?.prior) await discard(db,old.prior)
+  if(url===cityKey){
+    if(old)retireCity(db,old.id)
+  }else if (old?.prior) await discard(db,old.prior)
 }
 window.nkGeoRead = async (id,n) => transaction(await database(),'chunks',store=>store.get([id,n]))
 
@@ -669,17 +676,45 @@ window.nkThemePreset=name=>{
 // this immutable release. The city stream is opened only by a button click.
 let globeCard
 const cityKey='earth:https://cdn.jsdelivr.net/npm/dbip-city-lite/dbip-city-lite.mmdb.gz'
+// Shared leases outlive asynchronous lookups, even after the card has closed.
+// A staged reader uses a separate lock from the exclusive download writer.
+function retireCity(db,id){
+  if(!navigator.locks)return
+  navigator.locks.request('city-reader:'+id,{ifAvailable:true},async lock=>{
+    if(!lock)return
+    const current=await transaction(db,'files',s=>s.get(cityKey))
+    if(current&&current.id!==id)await discard(db,id)
+  }).catch(()=>{})
+}
+async function cityReader(file,staged=false){
+  if(!navigator.locks)return openCity(file)
+  let unlock
+  await new Promise((ok,no)=>{
+    navigator.locks.request('city-reader:'+file.id,{mode:'shared'},()=>new Promise(done=>{unlock=done;ok()})).catch(no)
+  })
+  try{
+    if(!staged){
+      const latest=await transaction(await database(),'files',s=>s.get(cityKey))
+      if(latest&&latest.id!==file.id){unlock();return cityReader(latest)}
+    }
+    const reader=await openCity(file)
+    return {
+      locate:rows=>reader.locate(rows),stop:()=>reader.stop(),
+      free(){try{reader.free()}finally{unlock();database().then(db=>retireCity(db,file.id)).catch(()=>{})}}
+    }
+  }catch(e){unlock();throw e}
+}
 const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
 function makeGlobe(root){
   const zh=document.documentElement.lang.startsWith('zh'),t=(en,cn)=>zh?cn:en
   const center=root.querySelector('#earth-center'),retry=root.querySelector('#ov-earth-retry')
   const flags=root.querySelector('#earth-flags'),card=root.parentElement
-  let state={},renderer,db,disposed=false,staging,requestId=0
+  let state={},renderer,db,disposed=false,staging,reading,again=false,losses=0
   let skyState='',skyId=0,lastRows,animationError=''
   const button=(key,label)=>'<button data-city="'+key+'">'+label+'</button>'
-  const again=t('Retry','重试')
+  const retryText=t('Retry','重试')
   const timers=new Map()
-  function flag(key,text,action,label=again){
+  function flag(key,text,action,label=retryText){
     clearTimeout(timers.get(key))
     flags.querySelector('[data-flag="'+key+'"]')?.remove()
     if(!text)return
@@ -694,22 +729,30 @@ function makeGlobe(root){
   }
   const show=html=>{center.innerHTML=html;center.hidden=!html}
   function consent(bad){
-    show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage.','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('Learn about DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
+    show('<strong>'+t('Download the local city database?','下载本地城市数据库？')+'</strong><p>'+t('All connection endpoints are looked up in this browser. DB-IP City Lite requires a 61.7 MB download and 130.2 MB of storage (260.4 MB during updates).','所有连接端点都只在此浏览器中查询。DB-IP City Lite 下载约需 61.7 MB，解压后约占 130.2 MB 本地存储空间，更新时两份约占 260.4 MB。')+'</p>'+(bad?'<p class=warn>'+t('Damaged cache. Download a fresh copy.','城市数据库缓存损坏，请下载完整副本以恢复定位。')+'</p>':'')+button('download',t('Download database','下载数据库'))+' <a href="https://db-ip.com/db/lite.php" target=_blank rel=noreferrer>'+t('Learn about DB-IP City Lite','了解 DB-IP City Lite')+'</a>')
   }
   function updateView(){
     renderer?.update({...state,rotate:!card.querySelector('#ov-earth-spin').hasAttribute('data-off'),labels:!card.querySelector('#ov-earth-labels').hasAttribute('data-off')})
     state.points=null
   }
+  // 正在查的库不能释放，会报错。查完再放
+  const release=reader=>{if(reader&&reader!==reading)reader.free()}
   async function locate(){
     if(!db||!lastRows||disposed)return
-    const id=++requestId
+    if(reading){again=true;return}
+    again=false
     const [lang,origin,items,busy,empty]=lastRows
     retry.hidden=busy||!!origin
     let points=[]
     if(origin){
-      try{points=JSON.parse(await db.locate(JSON.stringify([lang,origin,items])))}catch{if(!disposed&&id===requestId)flag('db',t('Cannot read city database','无法加载城市数据库。'),'download');return}
+      const using=reading=db
+      let failed=false
+      try{points=JSON.parse(await using.locate(JSON.stringify([lang,origin,items])))}catch{failed=true}
+      reading=null
+      if(disposed||db!==using){using.free();return locate()}
+      if(failed){flag('db',t('Cannot read city database','无法加载城市数据库。'),'download');return}
     }
-    if(disposed||id!==requestId)return
+    if(again)queueMicrotask(locate)
     state.points=points;updateView()
     if(animationError)return
     let text=''
@@ -723,7 +766,7 @@ function makeGlobe(root){
     root.dataset.endpoints=String(points.length)
   }
   function replace(reader){
-    db?.free();db=reader;flag('db','');locate()
+    const old=db;db=reader;release(old);flag('db','');locate()
   }
   async function cached(){
     try{
@@ -731,7 +774,7 @@ function makeGlobe(root){
       if(disposed||animationError)return
       if(!file){consent(false);return}
       show(t('Loading cached city database…','正在加载缓存的城市数据库…'))
-      const reader=await openCity(file)
+      const reader=await cityReader(file)
       if(disposed){reader.free();return}
       replace(reader)
       if(Date.now()-file.updated>=2592000000)flag('db',t('City database update (61.7 MB)','城市库有更新（61.7 MB）'),'download',t('Update','更新'))
@@ -753,14 +796,17 @@ function makeGlobe(root){
       progress(0)
       if(typeof DecompressionStream==='undefined')throw Error('unsupported')
       const quota=await navigator.storage?.estimate?.()
-      if(quota&&quota.quota-quota.usage<146200000)throw Error('space')
+      // Reserve two generations and staging overhead, counting the existing file once.
+      const current=await transaction(await database(),'files',s=>s.get(cityKey))
+      const required=2*130200000+16000000-Math.min(current?.size||0,130200000)
+      if(quota&&quota.quota-quota.usage<required)throw Error('space')
       controller.signal.throwIfAborted()
       staged=await download(cityKey,{abort:controller,progress})
       controller.signal.throwIfAborted()
-      kind='invalid';reader=await openCity(staged)
+      kind='invalid';reader=await cityReader(staged,true)
       controller.signal.throwIfAborted()
       kind='storage';const other=await nkGeoCommit(cityKey,staged,true);staged=null
-      if(other){reader.free();reader=await openCity(other)}
+      if(other){reader.free();reader=null;reader=await cityReader(other)}
       if(disposed){reader.free();return}
       replace(reader);reader=null
     }catch(err){
@@ -778,7 +824,7 @@ function makeGlobe(root){
         unknown:t('Cannot load city database.','无法加载城市数据库。')
       }
       if(db)flag('db',t("Couldn't update city database","城市库更新失败"),'download')
-      else show('<span class=error>'+(errors[err?.message]||errors[err?.name==='QuotaExceededError'?'storage':kind])+'</span> '+button('download',again))
+      else show('<span class=error>'+(errors[err?.message]||errors[err?.name==='QuotaExceededError'?'storage':kind])+'</span> '+button('download',retryText))
     }finally{staging=null}
   }
   async function sky(){
@@ -809,7 +855,7 @@ function makeGlobe(root){
   async function start(){
     if(disposed)return
     animationError=''
-    show(t('Checking local city database…','正在检查本地城市数据库…'))
+    if(!db)show(t('Checking local city database…','正在检查本地城市数据库…'))
     let url
     try{
       const [js,wasm]=await Promise.all(['globe.js','earth.wasm'].map(nkAsset))
@@ -819,11 +865,26 @@ function makeGlobe(root){
       if(disposed)return
       renderer=await mod.mount(root,wasm,null,()=>{})
       if(disposed){renderer.close();return}
-      updateView();mask();sky();cached()
+      // 显卡上下文丢了就换一块画布重来，最多三次
+      const canvas=root.querySelector('.earth-gl')
+      canvas.addEventListener('webglcontextlost',()=>{
+        if(disposed)return
+        renderer.close();renderer=null;skyId++;skyState=''
+        root.querySelector('.earth-names')?.remove()
+        canvas.replaceWith(canvas.cloneNode())
+        if(++losses<=3)setTimeout(start,1000)
+        else{animationError='lost';show('<span class=error>'+t('Could not load globe','地球程序加载失败')+'</span> '+button('program',retryText))}
+      },{once:true})
+      updateView();mask();sky();if(db)locate();else cached()
     }catch(e){
       animationError=e.message||'load'
-      if(!disposed)show('<span class=error>'+(animationError==='WebGL'?t('3D rendering is unavailable in this browser.','当前浏览器无法使用 3D 渲染。'):t('Could not load globe','地球程序加载失败')+'</span> '+button('program',again)))
+      if(!disposed)show('<span class=error>'+(animationError==='WebGL'?t('3D rendering is unavailable in this browser.','当前浏览器无法使用 3D 渲染。'):t('Could not load globe','地球程序加载失败')+'</span> '+button('program',retryText)))
     }finally{if(url)URL.revokeObjectURL(url)}
+  }
+  // Limit page pinch suppression to the map, including consent and overlays.
+  const preventPinch=e=>{if(!e.touches||e.touches.length>1)e.preventDefault()}
+  for(const type of ['touchstart','touchmove','gesturestart','gesturechange']){
+    root.addEventListener(type,preventPinch,{capture:true,passive:false})
   }
   root.addEventListener('click',e=>{
     const op=e.target.closest('[data-city]')?.dataset.city
@@ -840,18 +901,18 @@ function makeGlobe(root){
     if(payload){lastRows=JSON.parse(payload);retry.hidden=lastRows[3]||!!lastRows[1];locate()}
     updateView();if(styleChanged)sky()
   },close(){
-    disposed=true;requestId++;skyId++;clearTimeout(boot);for(const timer of timers.values())clearTimeout(timer)
-    staging?.abort('cancel');renderer?.close();db?.free()
+    disposed=true;skyId++;reading?.stop();clearTimeout(boot);for(const timer of timers.values())clearTimeout(timer)
+    staging?.abort('cancel');renderer?.close();release(db)
     for(const [file,task] of assetsPending)if(file!=='public-suffix.txt')task.controller.abort()
   }}
 }
 window.nkEarth=(payload,flat,space)=>{
   const root=document.getElementById('ov-earth')
   if(!root)return
-  if(globeCard?.root!==root){globeCard?.close();globeCard=makeGlobe(root)}
+  if(globeCard?.root!==root){const old=globeCard;globeCard=null;old?.close();globeCard=makeGlobe(root)}
   globeCard.update(payload,flat,space)
 }
-new MutationObserver(()=>{if(globeCard&&!globeCard.root.isConnected){globeCard.close();globeCard=null}}).observe(document.body,{childList:true,subtree:true})
+new MutationObserver(()=>{if(globeCard&&!globeCard.root.isConnected){const old=globeCard;globeCard=null;old.close()}}).observe(document.body,{childList:true,subtree:true})
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelector('.earth-card[data-full] #ov-earth-full')?.click()})
 
 // Canvas layout uses the same 32 alternating relaxation passes as the design fixture.

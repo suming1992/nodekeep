@@ -457,7 +457,8 @@ impl App{
         let kind=e.type_();
         let key=e.dyn_ref::<KeyboardEvent>().map(|ev|ev.key()).unwrap_or_default();
         let btn=target.closest("button")?;
-        let t=btn.as_ref().unwrap_or(target);
+        let stat=target.closest("#ov-stats [data-tip]")?;
+        let t=btn.as_ref().or(stat.as_ref()).unwrap_or(target);
         let id=t.id();
         // The release link is not a labelable form control. Leave navigation
         // to an explicit click on the link, even when its explanation wraps.
@@ -638,7 +639,7 @@ impl App{
         })?);
         for kind in ["dragover","dragleave","drop","click","change","input","focusin","focusout","keydown","mouseover","mouseout","mousedown","pointermove","touchstart","touchmove","touchend","touchcancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
-                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#overview,#be-start,#be-manager,#cn-labels [data-suggest],#cn-labels [data-history]").ok().flatten().is_some(){
+                if let Some(target)=e.target().and_then(|el|el.dyn_into::<Element>().ok())&&target.closest("#settings,#overview,#ov-stats,#ov-foot,#be-start,#be-manager,#cn-labels [data-suggest],#cn-labels [data-history]").ok().flatten().is_some(){
                     run(|a|a.setting_event(&e,&target))
                 }
             })?)

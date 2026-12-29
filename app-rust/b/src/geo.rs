@@ -287,12 +287,13 @@ pub struct Cities {
     db:Reader,
     cache:RefCell<BTreeMap<IpAddr,V>>,
     lang:RefCell<String>,
+    stopped:std::cell::Cell<bool>,
 }
 #[wasm_bindgen]
 pub async fn open_city(file:JsValue)->Result<Cities>{
     let db=Reader::open(&file).await?;
     if !db.kind.to_ascii_lowercase().contains("city"){return Err(JsValue::NULL)}
-    Ok(Cities{db,cache:Default::default(),lang:Default::default()})
+    Ok(Cities{db,cache:Default::default(),lang:Default::default(),stopped:Default::default()})
 }
 impl Cities{
     async fn get(&self,ip:&str)->Result<V>{
@@ -317,6 +318,7 @@ impl Cities{
 }
 #[wasm_bindgen]
 impl Cities{
+    pub fn stop(&self){self.stopped.set(true)}
     pub async fn locate(&self,raw:String)->Result<String>{
         type Entry=(String,String,bool,u64,u64,u64);
         let (lang,origin,rows):(String,crate::checks::Info,Vec<Entry>)=serde_json::from_str(&raw).map_err(|_|JsValue::NULL)?;
@@ -331,6 +333,7 @@ impl Cities{
         local["direct"]=json!(rows.iter().all(|r|r.2));local["count"]=json!(rows.len());
         let mut routes=BTreeMap::<String,(V,u64,u64,u64,bool,BTreeMap<String,u64>)>::new();
         for (ip,host,direct,down,up,total) in rows{
+            if self.stopped.get(){return Err(JsValue::NULL)}
             let v=self.get(&ip).await?;
             if v.is_null(){continue}
             let key=format!("{:.4},{:.4}",v["lat"].as_f64().unwrap(),v["lng"].as_f64().unwrap());

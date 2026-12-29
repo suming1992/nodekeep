@@ -41,7 +41,7 @@ pub fn units(n:u64,mem:bool,speed:bool,side:bool)->(String,String){
     let s=if side&&speed&&i==0{i=1;format!("{:.1}",v/1000.)}
     else if side{
         let x=(v*10.).floor()/10.;
-        if speed{format!("{x:.1}")}else if x>=1000.{format!("1,{:03}{}",x as u64%1000,if x.fract()>0.{format!(".{}",(x*10.) as u64%10)}else{String::new()})}else{x.to_string()}
+        if speed{x.to_string()}else if x>=1000.{format!("1,{:03}{}",x as u64%1000,if x.fract()>0.{format!(".{}",(x*10.) as u64%10)}else{String::new()})}else{x.to_string()}
     }else{
         let k=if v>=100.{1.}else if v>=10.{10.}else{100.};
         ((v*k).round()/k).to_string()
@@ -107,7 +107,7 @@ impl App{
             if mounted{self.ov.flow=None}
             if !flow.has_attribute("data-paused")&&(self.ov.flow!=Some(k)||self.ov.geo.dirty()){
                 let cfg=crate::connection_page::saved_options(self.storage.as_ref());
-                topology_draw(&crate::connection_page::topology(&session,&cfg,l,enabled,mobile,&mut self.ov.geo),l.text("Source IP|Rule match|Chain entry|Chain exit|Node type|Connections","源 IP|规则匹配|链入口|链出口|节点类型|连接数"));
+                topology_draw(&crate::connection_page::topology(&session,&cfg,l,enabled,mobile,&mut self.ov.geo),l.text("Source IP address|Rule match|Proxy chain entry|Proxy chain exit|Node type|Connection count","源IP地址|规则匹配|代理链入口|代理链出口|节点类型|连接数"));
                 self.ov.flow=Some(k);
             }
         }
@@ -116,6 +116,9 @@ impl App{
         if let Some(v)=&session.data.version{
             update(doc,"ov-version",&format!("sing-box {}",v.version));
             update(doc,"ov-api",&format!("API v{}",v.api));
+            for (id,tip) in [("ov-version",format!("sing-box {}",v.version)),("ov-api",format!("{} v{}",l.text("Native API","原生 API"),v.api))]{
+                if let Some(el)=doc.get_element_by_id(id) && el.get_attribute("data-tip").as_deref()!=Some(&tip){el.set_attribute("data-tip",&tip)?}
+            }
         }
         if doc.get_element_by_id("ov-flow").is_none()&&self.ov.flow.take().is_some(){
             self.ov.geo=Default::default()
@@ -162,7 +165,7 @@ fn network(l:Language)->String{
         }
         rows+=&format!("<div class=ov-address><select id=ov-ip{i}>{opts}</select><div id=ov-result{i}></div></div>");
     }
-    format!("<div class='ov-card network-card'><div class=ov-cols><div class=ov-unit><div class=ov-head><span class=ov-title>{ping}</span><button id=ov-ping data-action=ov-ping>{}</button></div><div id=ov-sites></div></div><div class=ov-unit><div class=ov-head><span class=ov-title>{ip}</span><button id=ov-eye data-action=ov-eye title='{eye}' aria-label='{}'></button><button id=ov-refresh data-action=ov-refresh aria-label='{}'>{}</button></div>{rows}</div></div></div>",icons::BOLT,l.text("Show or hide IP","显示或隐藏 IP"),l.text("Refresh IP","重新查 IP"),icons::ARROW_PATH)
+    format!("<div class='ov-card network-card'><div class=ov-cols><div class=ov-unit><div class=ov-head><span class=ov-title>{ping}</span><button id=ov-ping data-action=ov-ping>{}</button></div><div id=ov-sites></div></div><div class=ov-unit><div class=ov-head><span class=ov-title>{ip}</span><button id=ov-eye data-action=ov-eye data-tip='{eye}' aria-label='{}'></button><button id=ov-refresh data-action=ov-refresh aria-label='{}'>{}</button></div>{rows}</div></div></div>",icons::BOLT,l.text("Show or hide IP","显示或隐藏 IP"),l.text("Refresh IP","重新查 IP"),icons::BOLT)
 }
 fn location(info:&checks::Info,api:usize,show:bool,l:Language)->String{
     let mut fields=Vec::new();
@@ -198,7 +201,7 @@ impl App{
             self.ov.network=Some(key);let ping=element(doc,"ov-ping")?;
             ping.toggle_attribute_with_force("disabled",s.running)?;
             let label=if s.running{l.text("Testing","正在检测")}else{l.text("Retest latency","重新测延迟")};
-            ping.set_attribute("title",label)?;ping.set_attribute("aria-label",label)?;
+            ping.set_attribute("aria-label",label)?;
             let mut sites=String::new();
             for (i,name) in ["Baidu","Cloudflare","GitHub","YouTube"].iter().enumerate(){
                 let times=&s.times[i];
@@ -211,14 +214,16 @@ impl App{
                         Some(0)=>("fail",100,l.text("Speed test timeout","测速超时").into()),
                         Some(&x)=>(grade(x),(100*x/max).max(18),format!("{x}ms"))
                     };
-                    sites+=&format!("<i class={class} style='height:{h}%' title='{title}'></i>");
+                    let tip=if title.is_empty(){String::new()}else{format!("data-tip='{}'",escape(&title))};
+                    sites+=&format!("<i class={class} style='height:{h}%' {tip}></i>");
                 }
                 sites+="</div><div class=ov-avg>";
                 let avg=(good.iter().sum::<u32>() as f64/good.len().max(1) as f64).round() as u32;
-                for (k,x) in [("min",good.iter().copied().min().unwrap_or(0)),("avg",avg),("max",max)]{
-                    let v=if max==0{"--".into()}else{x.to_string()};
-                    sites+=&format!("<span>{k} <b class={}>{v}</b></span>",if max==0{"empty"}else{grade(x)});
-                }
+                if max==0{sites+="<b class=empty>--</b>"}
+                else{for (k,x) in [("min",good.iter().copied().min().unwrap_or(0)),("avg",avg),("max",max)]{
+                    sites+=&format!("<span>{k} <b class={}>{x}ms</b></span>",grade(x));
+                }}
+
                 sites+="</div></div>";
             }
             crate::ui::patch(&element(doc,"ov-sites")?,&sites)?;
@@ -239,7 +244,7 @@ impl App{
     }
     fn ov_rows(&self)->Result{
         let l=self.prefs.language;
-        let names=[l.text("Charts","流量图表"),l.text("Network","网络信息"),l.text("Earth","地球"),l.text("Topology","连接拓扑"),l.text("Connection History","连接历史")];
+        let names=[l.text("Charts card","图表卡片"),l.text("Network card","网络卡片"),l.text("Global connections","全球连接"),l.text("Topology charts","拓扑图表"),l.text("Connection history","连接历史")];
         let mut rows=String::new();
         for (i,(id,v)) in order().into_iter().enumerate(){
             rows+=&format!("<div data-sort-item={i}><span data-sort-handle>{}</span><label>{}<input class=ui-switch role=switch type=checkbox data-action=ov-toggle-{i} {}></label></div>",icons::BARS3,names[id],if v{"checked"}else{""});
@@ -270,9 +275,9 @@ impl App{
                 let btn=element(&self.document,op)?;
                 let l=self.prefs.language;
                 let (icon,label)=if op=="ov-stop"{
-                    if root.toggle_attribute("data-paused")?{(icons::PLAY,l.text("Resume topology","继续拓扑更新"))}else{(icons::PAUSE,l.text("Pause topology","暂停拓扑更新"))}
-                }else if root.toggle_attribute("data-full")?{(icons::ARROWS_POINTING_IN,l.text("Restore topology","还原拓扑画面"))}else{(icons::ARROWS_POINTING_OUT,l.text("Fullscreen","全屏"))};
-                btn.set_inner_html(icon);btn.set_attribute("title",label)?;btn.set_attribute("aria-label",label)?;
+                    if root.toggle_attribute("data-paused")?{(icons::PLAY,l.text("Resume topology updates","继续拓扑更新"))}else{(icons::PAUSE,l.text("Pause topology updates","暂停拓扑更新"))}
+                }else if root.toggle_attribute("data-full")?{(icons::ARROWS_POINTING_IN,l.text("Restore topology view","还原拓扑画面"))}else{(icons::ARROWS_POINTING_OUT,l.text("Expand topology view","扩展拓扑画面"))};
+                btn.set_attribute("aria-pressed",if root.has_attribute(if op=="ov-stop"{"data-paused"}else{"data-full"}){"true"}else{"false"})?;btn.set_inner_html(icon);btn.set_attribute("title",label)?;btn.set_attribute("aria-label",label)?;
             }
             "ov-clear"|"ov-reload"=>return self.stats_action(op),
             _ if op.starts_with("ov-earth-")=>return self.earth_action(&op[9..]),
@@ -344,7 +349,7 @@ impl App{
         let display=desktop&&(expanded||self.flag("show-statistics-when-sidebar-collapsed",true));
         let mode=format!("{display}{expanded}{}{}",m.available,l.text("en","zh"));
         let changed=stats.get_attribute("data-mode").as_deref()!=Some(&mode);
-        let titles=[l.text("Connections","连接"),l.text("Memory usage","内存使用"),l.text("Download","下载"),l.text("Upload","上传"),l.text("Download speed","下载速度"),l.text("Upload speed","上传速度")];
+        let titles=[l.text("Connections","连接"),l.text("Memory usage","内存使用"),l.text("Download","下载"),l.text("Upload","上传"),l.text("DL speed","下载速度"),l.text("UL speed","上传速度")];
         if changed{
             stats.set_attribute("data-mode",&mode)?;
             side.set_inner_html("");foot.set_inner_html("");stats.set_inner_html("");
@@ -357,10 +362,10 @@ impl App{
                     plots+=&format!("</header><button id=ov-pause-{i} data-action=ov-pause-{i} aria-label='{} {name}' aria-pressed=false>{}</button><div class=ov-plot><canvas role=img aria-label='{name}' data-series='{series}'></canvas></div></div>",l.text("Pause","暂停"),icons::PAUSE_CIRCLE);
                 }
                 side.set_inner_html(&plots);
-                foot.set_inner_html(&format!("{}<span id=ov-sver></span><small id=ov-sapi></small>",include_str!("sing-box.svg")));
+                foot.set_inner_html(&format!("{}<span id=ov-sver data-delay=700></span><small id=ov-sapi></small>",include_str!("sing-box.svg").replace("id=\"","id=\"side-").replace("url(#","url(#side-").replace("href=\"#","href=\"#side-")));
                 stats.set_inner_html(&titles.iter().enumerate().map(|(i,t)|format!("<div>{t}<div id=ov-v{i}></div></div>")).collect::<String>());
             }else if display{
-                stats.set_inner_html(&[icons::ARROWS_RIGHT_LEFT,icons::ARROW_DOWN,icons::ARROW_UP,icons::CPU_CHIP].iter().enumerate().map(|(i,svg)|format!("<div id=ov-g{i}>{svg}<span id=ov-v{i}></span><small id=ov-u{i}></small><small id=ov-t{i}></small></div>")).collect::<String>());
+                stats.set_inner_html(&[icons::ARROWS_RIGHT_LEFT,icons::ARROW_DOWN,icons::ARROW_UP,icons::CPU_CHIP].iter().enumerate().map(|(i,svg)|format!("<div id=ov-g{i} data-tip-right>{svg}<span id=ov-v{i}></span><small id=ov-u{i}></small><small id=ov-t{i}></small></div>")).collect::<String>());
             }
         }
         if !display{return Ok(changed)}
@@ -373,14 +378,14 @@ impl App{
             let mut ver=String::new();let mut api=String::new();
             if session.phase==Phase::Online&&let Some(v)=&session.data.version{ver=format!("sing-box {}",v.version);api=format!("API v{}",v.api)}
             update(doc,"ov-sver",&ver);update(doc,"ov-sapi",&api);
-            element(doc,"ov-sver")?.set_attribute("title",&ver)?;
+            element(doc,"ov-sver")?.set_attribute("data-tip",&ver)?;
             foot.toggle_attribute_with_force("hidden",ver.is_empty())?;
             for i in 0..6{
                 let id=format!("ov-v{i}");
                 if i>=2&&!m.available{
                     update(doc,&id,l.text("Unavailable","不可用"));
-                    element(doc,&id)?.set_attribute("title",l.text("Traffic statistics unavailable on this backend","当前后端未提供流量统计"))?;
-                }else{update(doc,&id,&full(i))}
+                    element(doc,&id)?.set_attribute("data-tip",l.text("Traffic statistics unavailable on this backend","当前后端未提供流量统计"))?;
+                }else{element(doc,&id)?.remove_attribute("data-tip")?;update(doc,&id,&full(i))}
             }
         }else{
             for (i,n) in [0,4,5,1].into_iter().enumerate(){
@@ -388,7 +393,7 @@ impl App{
                 let total=if n>1&&!missing{full(n-2)}else{String::new()};
                 let tip=if missing{format!("{} · {}",titles[n],l.text("Unavailable","不可用"))}else if n>1{format!("{} · {} {total}",titles[n],titles[n-2])}else{titles[n].into()};
                 let g=element(doc,&format!("ov-g{i}"))?;
-                g.set_attribute("aria-label",&tip)?;g.set_attribute("title",&tip)?;
+                g.set_attribute("aria-label",&tip)?;g.set_attribute("data-tip",&tip)?;
                 update(doc,&format!("ov-v{i}"),if missing{"—"}else{&values[n].0});
                 update(doc,&format!("ov-u{i}"),if missing{""}else{&values[n].1});
                 update(doc,&format!("ov-t{i}"),&total);
@@ -401,9 +406,9 @@ impl App{
 impl App{
     fn flow_card(&self)->String{
         let l=self.prefs.language;
-        let filter=l.text("Apply connection filter","应用连接筛选");
-        let pause=l.text("Pause topology","暂停拓扑更新");
-        let full=l.text("Fullscreen","全屏");
-        format!("<div id=ov-flow class=ov-card><header class=ov-toolbar><span class=ov-title>{}</span><label title='{filter}'><span>{filter}</span><input type=checkbox role=switch class=ui-switch data-action=ov-filter {}></label><button id=ov-stop data-action=ov-stop title='{pause}' aria-label='{pause}'>{}</button><button id=ov-full data-action=ov-full title='{full}' aria-label='{full}'>{}</button></header><div id=ov-frame><canvas id=ov-sankey></canvas><span>{}</span><div hidden></div></div></div>",l.text("Connection topology","连接拓扑"),if self.flag("topology-apply-connection-filter",true){"checked"}else{""},icons::PAUSE,icons::ARROWS_POINTING_OUT,l.text("No data","暂无数据"))
+        let filter=l.text("Apply connection filters","应用连接筛选");
+        let pause=l.text("Pause topology updates","暂停拓扑更新");
+        let full=l.text("Expand topology view","扩展拓扑画面");
+        format!("<div id=ov-flow class=ov-card><header class=ov-toolbar><span class=ov-title>{}</span><label title='{filter}'><span>{filter}</span><input type=checkbox role=switch class=ui-switch data-action=ov-filter {}></label><button id=ov-stop aria-pressed=false data-action=ov-stop title='{pause}' aria-label='{pause}'>{}</button><button id=ov-full aria-pressed=false data-action=ov-full title='{full}' aria-label='{full}'>{}</button></header><div id=ov-frame><canvas id=ov-sankey></canvas><span>{}</span><div hidden></div></div></div>",l.text("Connection topology","连接拓扑"),if self.flag("topology-apply-connection-filter",true){"checked"}else{""},icons::PAUSE,icons::ARROWS_POINTING_OUT,l.text("No data","暂无数据"))
     }
 }

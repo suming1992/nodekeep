@@ -84,6 +84,7 @@ mod database {
     }
     #[derive(Default)]
     pub struct History{
+        on_clear:Option<Box<dyn FnOnce(bool)>>,
         pending:Vec<Delta>,clear_to:Option<(usize,i64)>,reading:bool,
         pub id:String,
         pub data:Record,
@@ -117,7 +118,7 @@ mod database {
     }
     pub fn open(h:&Shared,id:&str){
         let mut x=h.borrow_mut();
-        if x.reading||x.loaded||id.is_empty(){return}
+        if x.reading||x.loaded||id.is_empty()||x.failed&&js_sys::Date::now()<x.due{return}
         x.reading=true;x.id=id.into();
         let h=h.clone();
         let id=id.to_owned();
@@ -152,7 +153,12 @@ mod database {
             let mut x=h.borrow_mut();
             x.writing=false;
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
-                x.failed=true;x.due=js_sys::Date::now()+30000.;return
+                x.failed=true;x.due=js_sys::Date::now()+30000.;
+                x.clear_to=None;
+                let notify=x.on_clear.take();
+                drop(x);
+                if let Some(done)=notify{done(false)}
+                return
             };
             x.pending.drain(..count);
             if x.clear_to==clear{
@@ -161,17 +167,22 @@ mod database {
                 restore(&mut x,saved);
                 x.dirty=dirty;
             }else if let Some((n,_))=&mut x.clear_to{*n=n.saturating_sub(count)}
+            let notify=if clear.is_some(){x.on_clear.take()}else{None};
             let again=x.clear_to.is_some()||Rc::strong_count(&h)==1;
             drop(x);
+            if let Some(done)=notify{done(true)}
             if again{flush(&h,true)}
         });
     }
-    pub fn clear(h:&Shared){
+    pub fn clear(h:&Shared,notify:Option<Box<dyn FnOnce(bool)>>){
         let mut x=h.borrow_mut();
-        if !x.loaded{return}
-        x.data.groups=Default::default();
-        x.data.started=js_sys::Date::now() as i64;
-        x.clear_to=Some((x.pending.len(),x.data.started));
+        if !x.loaded || x.clear_to.is_some(){
+            drop(x);
+            if let Some(done)=notify{done(false)}
+            return
+        }
+        x.on_clear=notify;
+        x.clear_to=Some((x.pending.len(),js_sys::Date::now() as i64));
         x.changed();x.due=0.;
         drop(x);
         flush(h,true)
@@ -181,7 +192,7 @@ mod database {
         let now=js_sys::Date::now() as i64;
         let before=now-i64::from(days)*86400000;
         if !h.borrow().loaded{return}
-        if h.borrow().data.started<=before{clear(h)}
+        if h.borrow().data.started<=before{clear(h,None)}
         let id=h.borrow().id.clone();
         let body=serde_json::json!([before,now,ids]).to_string();
         spawn_local(async move{let _=transact(&id,"expire",&body).await;});

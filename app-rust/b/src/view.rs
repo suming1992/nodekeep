@@ -38,7 +38,7 @@ pub const NAV: [(Route, &str); 5] = [
 
 pub fn shell() -> impl IntoView {
     view! {
-        <aside id="rail">
+        <aside id="rail" data-control-host="">
             <nav id="primary-nav" aria-label="NodeKeep">
                 <div id="nav-slider" aria-hidden="true"></div>
                 {NAV.into_iter().map(|(route, icon)| view! {

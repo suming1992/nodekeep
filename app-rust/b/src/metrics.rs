@@ -21,6 +21,9 @@ impl Default for Metrics {
 }
 
 impl Metrics {
+    pub fn reconnect(&mut self, now:i64) {
+        if self.series.iter().flatten().all(|p|p.init){ *self=Self::new(now); }
+    }
     pub fn new(now: i64) -> Self {
         Self {
             series: std::array::from_fn(|_| (0..62).rev().map(|i| Point {
@@ -63,4 +66,33 @@ fn independent_histories() {
     assert_eq!(m.speed,[0,0]);
     assert_eq!(m.totals,[800,0]);
     assert!(Metrics::new(200000).series.iter().flatten().all(|p|p.init));
+}
+
+#[test]
+fn reconnect_keeps_samples_until_profile_reset(){
+    let mut metrics=Metrics::default();
+    metrics.reconnect(1000);
+    for time in [1000,2000,3000]{
+        if time==3000{metrics.reconnect(time)}
+        metrics.accept(Status{traffic_available:true,upload:time,..Default::default()},1,time);
+    }
+    assert_eq!(metrics.series[0].iter().filter(|p|!p.init).map(|p|p.ms).collect::<Vec<_>>(),[1000,2000,3000]);
+    metrics=Metrics::default();
+    metrics.reconnect(4000);
+    assert!(metrics.series.iter().flatten().all(|p|p.init && p.value==0));
+    assert_eq!(metrics.series[0][61].ms,4000);
+}
+
+// A display label is not part of the connection identity.
+pub fn same_source(previous: Option<(&str,&str,&str)>, next: (&str,&str,&str))->bool{
+    previous==Some(next)
+}
+#[test]
+fn source_requires_same_backend_address_and_password(){
+    let prior=Some(("a","http://localhost:1234","one"));
+    assert!(same_source(prior,prior.unwrap()));
+    assert!(!same_source(None,prior.unwrap()));
+    for other in [("b","http://localhost:1234","one"),("a","http://localhost:1235","one"),("a","http://localhost:1234","two")]{
+        assert!(!same_source(prior,other));
+    }
 }

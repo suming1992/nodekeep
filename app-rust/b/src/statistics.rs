@@ -40,14 +40,14 @@ impl App{
         for (i,name) in [l.text("By source IP","按源IP"),l.text("By destination","按目标地址"),l.text("By process","按进程"),l.text("By outbound","按出站节点"),l.text("By proxy group","按策略组")].iter().enumerate(){
             types+=&format!("<option value={} {}>{name}</option>",history::TYPES[i],check(group()==i));
         }
-        for (v,n,t) in [("never",0,l.text("Never","永不")),("week",7,l.text("7 days","7 天")),("month",30,l.text("30 days","30 天")),("quarter",90,l.text("90 days","90 天"))]{
+        for (v,n,t) in [("never",0,l.text("Never","永不")),("week",7,l.text("Weekly","每周")),("month",30,l.text("Monthly","每月")),("quarter",90,l.text("Quarterly","每季度"))]{
             intervals+=&format!("<option value={v} {}>{t}</option>",check(days()==n));
         }
-        let labels=["",l.text("Download","下载"),l.text("Upload","上传"),l.text("Total traffic","总流量"),l.text("Connections","连接数")];
+        let labels=["",l.text("Download","下载"),l.text("Upload","上传"),l.text("Total traffic","总流量"),l.text("Connection count","连接数")];
         for i in [0,3,1,2,4]{boxes+=&format!("<div><span class=ov-title id=ov-label{i}>{}</span><div id=ov-sum{i}></div></div>",labels[i])}
         for (i,name) in labels.iter().enumerate(){heads+=&format!("<th><button data-sort-col={i}><span id=ov-col{i}>{name}</span><span id=ov-dir{i}></span></button></th>")}
-        let by=l.text("Group by","聚合方式");
-        let interval=l.text("Auto cleanup","自动清理间隔");
+        let by=l.text("Aggregate by","聚合方式");
+        let interval=l.text("Auto cleanup interval","自动清理间隔");
         format!("<div class='ov-card history-card'><div class=ov-summary><header><div><span class=ov-title>{}</span><button data-action=ov-clear aria-label='{}'>{}</button><button id=ov-help>{}</button></div><div><button id=ov-reload data-action=ov-reload hidden>{}</button>{by}<select id=ov-by aria-label='{by}'>{types}</select></div><div>{interval}<select id=ov-period aria-label='{interval}'>{intervals}</select></div></header><div id=ov-boxes>{boxes}</div></div><div id=ov-scroll><table><thead><tr>{heads}</tr></thead><tbody id=ov-body></tbody></table></div><div id=ov-copy class=ui-notice role=status></div></div>",l.text("Connection statistics","连接统计"),l.text("Clear connection history","清空连接历史"),icons::TRASH,icons::QUESTION_MARK_CIRCLE,icons::ARROW_PATH)
     }
     pub(super) fn stats_refresh(&mut self,mounted:bool)->Result{
@@ -97,10 +97,21 @@ impl App{
         if st.data!=Some(key){
             st.data=Some(key);st.top=None;
             let date=js_sys::Date::new(&(h.data.started as f64).into());
-            let elapsed=((js_sys::Date::now()-h.data.started as f64)/60000.).floor() as u64;
-            let ago=if elapsed<1{l.text("a few seconds ago","几秒前").into()}else{format!("{elapsed}{}",l.text(" min ago","分钟前"))};
-            let info=format!("{}\n{}{:04}-{:02}-{:02} {:02}:{:02} ({ago})",l.text("Only connections while the dashboard is open are counted.","只能统计面板打开期间的连接。"),l.text("Recording started: ","记录开始时间："),date.get_full_year(),date.get_month()+1,date.get_date(),date.get_hours(),date.get_minutes());
-            let help=element(doc,"ov-help")?;help.set_attribute("title",&info)?;help.set_attribute("aria-label",&info)?;
+            let m=(js_sys::Date::now()-h.data.started as f64)/60000.;
+            let hours=m/60.;let days=hours/24.;
+            let many=|n:f64,en:&'static str,zh:&'static str|format!("{n:.0}{}",l.text(en,zh));
+            let ago=if m<0.75{l.text("a few seconds ago","几秒前").to_owned()}
+                else if m<1.5{l.text("a minute ago","1 分钟前").to_owned()}
+                else if m<45.{many(m," minutes ago"," 分钟前")}
+                else if m<90.{l.text("an hour ago","1 小时前").to_owned()}
+                else if hours<22.{many(hours," hours ago"," 小时前")}
+                else if hours<36.{l.text("a day ago","1 天前").to_owned()}
+                else if days<26.{many(days," days ago"," 天前")}
+                else if days<46.{l.text("a month ago","1 个月前").to_owned()}
+                else{many(days/30.4," months ago"," 个月前")};
+
+            let info=format!("{}\n{}{:04}-{:02}-{:02} {:02}:{:02} ({ago})",l.text("Only connections opened while the dashboard is open are counted.","只能统计面板打开期间的连接。"),l.text("Tracking started at: ","记录开始时间："),date.get_full_year(),date.get_month()+1,date.get_date(),date.get_hours(),date.get_minutes());
+            let help=element(doc,"ov-help")?;help.set_attribute("data-tip",&info)?;help.set_attribute("aria-label",&info)?;
             let mut rows=h.data.groups[by].clone();
             for r in session.data.connections.live.active.values(){
                 let raw=history::keys(r)[by];
@@ -124,8 +135,15 @@ impl App{
             }
             let sort=sorting();
             for (i,col) in COLS.iter().enumerate(){
-                update(doc,&format!("ov-dir{i}"),sort.iter().find(|s|s.id==*col).map_or("",|s|if s.desc{" ↓"}else{" ↑"}))
+                let dir=sort.iter().find(|s|s.id==*col).map_or("none",|s|if s.desc{"descending"}else{"ascending"});
+                let cell=element(doc,&format!("ov-dir{i}"))?;
+                if cell.get_attribute("data-dir").as_deref()!=Some(dir){
+                    cell.set_attribute("data-dir",dir)?;
+                    cell.set_inner_html(match dir{"descending"=>icons::ARROW_DOWN_CIRCLE,"ascending"=>icons::ARROW_UP_CIRCLE,_=>""});
+                    if let Some(th)=cell.closest("th")?{th.set_attribute("aria-sort",dir)?}
+                }
             }
+
             st.rows.sort_by(|a,b|{
                 for s in &sort{
                     let Some(i)=COLS.iter().position(|k|*k==s.id)else{continue};
@@ -151,6 +169,9 @@ impl App{
             body+="</tr>";
         }
         body+=&spacer(st.rows.len()-last);
+        if st.rows.is_empty(){
+            body=format!("<tr class=ov-none><td colspan=5><div>{}<span>{}</span></div></td></tr>",icons::CIRCLE_STACK,l.text("No data","暂无数据"));
+        }
         crate::ui::patch(&element(doc,"ov-body")?,&body)?;
         Ok(())
     }
@@ -162,8 +183,14 @@ impl App{
         spawn_local(async move{
             let message=l.text("Are you sure you want to clear connection history for the current backend? This action cannot be undone.","确定要清空当前后端的连接历史数据吗？此操作不可恢复。");
             if crate::ui::confirm_settings(message,"history",None).await.0&&Rc::ptr_eq(&shared,&session.borrow().data.history){
-                history::clear(&shared);
-                crate::ui::notice("history",l.text("Connection history cleared successfully","连接历史数据清空成功"),"success")
+                let shared_copy=Rc::downgrade(&shared);
+                let session=Rc::downgrade(&session);
+                history::clear(&shared,Some(Box::new(move|ok|{
+                    if !session.upgrade().is_some_and(|s|shared_copy.ptr_eq(&Rc::downgrade(&s.borrow().data.history))){return}
+                    if ok{crate::ui::notice("history",l.text("Connection history data cleared successfully","连接历史数据清空成功"),"ok")}
+                    else{crate::ui::notice("history",l.text("Failed to clear connection history","连接历史数据清空失败"),"error")}
+                })));
+
             }
         });
         Ok(())

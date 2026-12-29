@@ -17,11 +17,11 @@ impl App{
         for (i,name) in checks::API.iter().enumerate(){apis+=&format!("<option value='{name}' {}>{name}</option>",if i==checks::source(2){"selected"}else{""})}
         let btn=|id:&str,label:&str,icon:&str|format!("<button id=ov-earth-{id} data-action=ov-earth-{id} aria-label='{label}' title='{label}'>{icon}</button>");
         let style=if setting("earth-visual-mode").as_deref()==Some("space"){"selected"}else{""};
-        format!("<div class='ov-card earth-card'><header class=ov-toolbar><span class=ov-title>{}</span><div class=earth-tools><div>{}{}</div><select id=ov-style><option value=flat>{}</option><option value=space {style}>{}</option></select>{}{}{}</div></header><div id=ov-earth><canvas class=earth-gl></canvas><canvas class=earth-overlay></canvas><div class=earth-top><select id=ov-ip2>{apis}</select><div>{} <code id=earth-local>—</code>{}</div>{}<section role=status id=earth-flags></section></div><div id=earth-center></div><div class=earth-links><a href='https://db-ip.com/db/lite.php' target=_blank rel=noreferrer>DB-IP City Lite</a> · <a href='https://db-ip.com/' target=_blank rel=noreferrer>DB-IP</a> · CC BY 4.0<br><a href='https://www.solarsystemscope.com/textures/' target=_blank rel=noreferrer>Solar System Scope · CC BY 4.0</a></div><div class=earth-legend><span>{}</span><span>{}</span><span>{}</span></div><div id=earth-tip hidden></div><div class=earth-wheel></div></div></div>",
-            t("Global connections","全球连接"),btn("3d","3D","3D"),btn("2d","2D","2D"),t("Flat","扁平"),t("Space","星空"),
-            btn("labels",t("City names","城市名"),icons::MAP_PIN),btn("spin",t("Rotation","自转"),icons::PAUSE),btn("full",t("Fullscreen","全屏"),icons::ARROWS_POINTING_OUT),
-            t("Local IP","本机 IP"),btn("eye",t("Show or hide IP","显示或隐藏 IP"),icons::EYE_SLASH),btn("retry",t("Check local IP","查询本机 IP"),icons::ARROW_PATH),
-            t("Local","本机"),t("Proxied","经代理"),t("Direct","直连"))
+        format!("<div class='ov-card earth-card'><header class=ov-toolbar><span class=ov-title>{}</span><div class=earth-tools><div>{}{}</div><select id=ov-style><option value=space {style}>{}</option><option value=flat {}>{}</option></select>{}{}{}</div></header><div id=ov-earth><canvas class=earth-gl></canvas><canvas class=earth-overlay></canvas><div class=earth-top><select id=ov-ip2>{apis}</select><div>{} <code id=earth-local>—</code>{}</div>{}<section role=status id=earth-flags></section></div><div id=earth-center></div><div class=earth-links><a href='https://db-ip.com/db/lite.php' target=_blank rel=noreferrer>DB-IP City Lite · CC&nbsp;BY&nbsp;4.0</a><br><a href='https://www.solarsystemscope.com/textures/' target=_blank rel=noreferrer>Solar System Scope · CC&nbsp;BY&nbsp;4.0</a></div><div class=earth-legend><span>{}</span><span>{}</span><span>{}</span></div><div id=earth-tip hidden></div><div class=earth-wheel></div></div></div>",
+            t("Global connections","全球连接"),btn("3d","3D","3D"),btn("2d","2D","2D"),t("Space","星空"),if style.is_empty(){"selected"}else{""},t("Flat","扁平"),
+            btn("labels",t("Hide city names","隐藏城市名称"),icons::MAP_PIN),btn("spin",t("Pause globe rotation","停止地球自转"),icons::PAUSE),btn("full",t("Expand globe view","扩展地球画面"),icons::ARROWS_POINTING_OUT),
+            t("Local IP","本机 IP"),btn("eye",t("Show or hide local IP","显示或隐藏本机 IP"),icons::EYE_SLASH),btn("retry",t("Check local IP","查询本机 IP"),icons::ARROW_PATH),
+            t("Local device","本机"),t("Via proxy","经代理"),t("Direct","直连"))
     }
     pub(super) fn earth_action(&mut self,action:&str)->Result{
         let doc=&self.document;
@@ -48,8 +48,21 @@ impl App{
         let l=self.prefs.language;
         if mounted{
             self.ov.globe=Default::default();
-            for (id,title) in [("ov-ip2","IP"),("ov-style",l.text("Style","地球样式"))]{
+            for (id,title) in [("ov-ip2",l.text("Public IP service","公网 IP 服务")),("ov-style",l.text("Globe style","地球样式"))]{
                 crate::controls::enhance(doc,element(doc,id)?.unchecked_ref(),title)?
+            }
+        }
+        if mounted || matches!(action,"spin"|"labels"|"full"){
+            for id in ["spin","labels","full"]{
+                let b=element(doc,&format!("ov-earth-{id}"))?;
+                let off=b.has_attribute("data-off");
+                let (pressed,label)=match id{
+                    "spin"=>(off,if off{l.text("Resume globe rotation","继续地球自转")}else{l.text("Pause globe rotation","停止地球自转")}),
+                    "labels"=>(!off,if off{l.text("Show city names","显示城市名称")}else{l.text("Hide city names","隐藏城市名称")}),
+                    _=>{let full=root.closest(".earth-card[data-full]")?.is_some();(full,if full{l.text("Restore globe view","还原地球画面")}else{l.text("Expand globe view","扩展地球画面")})}
+                };
+                b.set_attribute("aria-pressed",if pressed{"true"}else{"false"})?;
+                b.set_attribute("title",label)?;b.set_attribute("aria-label",label)?;
             }
         }
         let flat=setting("earth-projection").as_deref()==Some("2d");
@@ -57,10 +70,14 @@ impl App{
         let api=checks::source(2);
         let (rev,busy,answer)=checks::STATE.with_borrow(|s|(s.revision,s.busy[api],s.results[api].clone()));
         let local=answer.as_ref().and_then(|v|v.as_ref().ok());
-        let ip=if let Some(info)=local{
-            if self.ov.globe.reveal{&info.ip}else if info.ip.contains(':'){"****:****"}else{"***.***.***.***"}
-        }else{"—"};
-        update(doc,"earth-local",ip);
+        let ip=if busy{l.text("Getting...","获取中...").to_owned()}else{match &answer{
+            Some(Ok(info)) if self.ov.globe.reveal=>info.ip.clone(),
+            Some(Ok(info))=>masked(&info.ip),
+            Some(Err(_))=>l.text("Lookup failed","查询失败").to_owned(),
+            None=>"—".to_owned(),
+        }};
+        update(doc,"earth-local",&ip);
+
         let session=self.session.borrow();
         let k=(session.generation,session.data.revisions[2],rev,api);
         let same=self.ov.globe.key==Some(k);
@@ -79,5 +96,12 @@ impl App{
             payload=serde_json::to_string(&(lang,local,&rows,busy,answer.is_none())).unwrap()
         }
         earth(&payload,flat,space,action);Ok(())
+    }
+}
+fn masked(ip:&str)->String{
+    match ip.parse(){
+        Ok(std::net::IpAddr::V4(ip))=>{let o=ip.octets();format!("{}.{}.*.*",o[0],o[1])}
+        Ok(std::net::IpAddr::V6(ip))=>{let s=ip.segments();format!("{:x}:{:x}:****:****",s[0],s[1])}
+        Err(_)=>"—".into(),
     }
 }

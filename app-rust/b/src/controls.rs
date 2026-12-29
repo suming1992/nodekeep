@@ -402,7 +402,8 @@ impl Controls {
         if kind == "focusin" && target.id() != "ui-tip" && !target.has_attribute("data-tip") {
             self.tip = None;
         }
-        if (kind == "mouseover" || kind == "focusin" && target.matches(":focus-visible")?)
+        if (kind == "mouseover" || kind == "focusin" && target.matches(":focus-visible")?
+            || target.id()=="ov-help" && matches!(kind.as_str(),"click"|"focusin"))
             && target.has_attribute("data-tip") && self.tip.as_ref().is_none_or(|t| !t.anchor.is_same_node(Some(target))) {
             self.tip = None;
             let tip = Floating::new(target,true)?;
@@ -420,6 +421,7 @@ impl Controls {
             tip.place()?;
             self.tip = Some(tip);
         }
+        if kind=="focusout" && target.id()=="ov-help" { self.tip=None; }
         if kind == "mouseout" && target.has_attribute("data-tip")
             && self.tip.as_ref().is_some_and(|t| !t.panel.has_attribute("tabindex")) { self.tip = None; }
         if kind == "click" && target.closest("[data-close-dialog]")?.is_some()
