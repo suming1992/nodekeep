@@ -224,6 +224,7 @@ pub async fn confirm_settings(message:&str,action:&str,skip:Option<bool>)->(bool
         body.insert_adjacent_html("beforeend",&html)?;
         let dialog=doc.get_element_by_id("shared-confirm").unwrap().unchecked_into::<web_sys::HtmlDialogElement>();
         let title=match action{
+            "history"=>if zh{"清空连接历史"}else{"Clear connection history"},
             "delete"=>if zh{"删除后端"}else{"Delete backend"},
             "reset"=>if zh{"恢复默认设置"}else{"Reset settings"},
             "export"=>if zh{"导出设置"}else{"Export settings"},

@@ -1,3 +1,4 @@
+#[path="statistics.rs"] mod statistics;
 use super::*;
 use crate::{icons,proxies::setting};
 type Result<T=()>=std::result::Result<T,JsValue>;
@@ -12,6 +13,7 @@ extern "C"{
 pub(super) struct Dashboard{
     pub drag:Option<crate::controls::SortDrag>,
     pub reveal:bool,
+    stats:statistics::Stats,
     flow:Option<(u64,u64,bool,bool)>,
     geo:crate::geo::Geo,
     network:Option<(u64,bool,u32,u32)>,
@@ -77,6 +79,7 @@ impl App{
                     0=>html+=&chart_card(l),
                     1=>html+=&network(l),
                     3=>html+=&self.flow_card(),
+                    4=>html+=&self.stats_card(),
                     _=>{}
                 }}}
                 list.set_inner_html(&html);
@@ -89,6 +92,7 @@ impl App{
         }
         if mounted{self.ov.reveal=false;self.ov.network=None}
         if doc.get_element_by_id("ov-ping").is_some(){self.refresh_network()?}
+        self.stats_refresh(mounted)?;
         let doc=&self.document;
         let session=self.session.borrow();
         if let Some(flow)=doc.get_element_by_id("ov-flow"){
@@ -258,6 +262,7 @@ impl App{
                 }else if root.toggle_attribute("data-full")?{(icons::ARROWS_POINTING_IN,l.text("Restore topology","还原拓扑画面"))}else{(icons::ARROWS_POINTING_OUT,l.text("Fullscreen","全屏"))};
                 btn.set_inner_html(icon);btn.set_attribute("title",label)?;btn.set_attribute("aria-label",label)?;
             }
+            "ov-clear"|"ov-reload"=>return self.stats_action(op),
             "ov-eye"=>self.ov.reveal=!self.ov.reveal,
             "ov-ping"=>checks::measure(),
             "ov-refresh"=>{let a=checks::source(0);let b=checks::source(1);checks::lookup(a,true);if a!=b{checks::lookup(b,true)}},
@@ -270,6 +275,7 @@ impl App{
         self.dashboard()
     }
     pub(super) fn install_overview(&mut self,host:&EventTarget)->Result{
+        self.stats_install(host)?;
         for kind in ["change","pointerdown","pointermove","pointerup","pointercancel"]{
             self.listeners.push(Listener::new(host,kind,move|e|{
                 let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok())else{return};

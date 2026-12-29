@@ -122,3 +122,28 @@
 #ov-flow[data-full] #ov-frame{height:calc(100dvh - 72px);margin-top:8px;background:none}
 @media(max-width:639px){#ov-flow label span{display:none}}
 @media(max-width:768px) and (orientation:portrait){#ov-flow[data-full] #ov-frame{width:calc(100dvh - 72px);height:calc(100vw - 32px);transform-origin:top left;transform:translateX(calc(100vw - 32px)) rotate(90deg)}}
+#overview input.ui-switch{appearance:none;min-height:0;width:40px;height:24px;margin:0;padding:3px;border-radius:12px;cursor:pointer;flex:none;background:var(--panel);color:inherit;border:1px solid var(--edge)}
+#ov-flow .ov-toolbar{height:32px}
+.ov-summary{padding:16px}
+.ov-summary header,.ov-summary header>div{display:flex;align-items:center;gap:8px;color:var(--ov-dim);font-size:12px;line-height:16px}
+.ov-summary header>div:first-child{margin-right:auto}
+.ov-summary header button{height:24px;width:24px;padding:5px;background:none;border:none;min-height:0;border-radius:50%}
+#overview .ov-summary header button svg{width:14px;height:14px}
+.ov-summary header button:hover{background:#8882}
+#ov-by-trigger{width:128px}
+#ov-period-trigger{width:112px}
+#ov-boxes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:16px}
+#ov-boxes>div{padding:16px;background:light-dark(#fcfcfd,#141415);border-radius:12px}
+#ov-boxes .ov-title{display:block}
+#ov-boxes>div>div{font-size:24px;line-height:32px;font-weight:200;margin-top:6px}
+#ov-scroll{height:384px;overflow:auto;overflow-anchor:none}
+#ov-scroll table{border-collapse:collapse;text-align:left;white-space:nowrap;width:100%;font-size:14px;line-height:20px}
+#ov-scroll th{padding:0;position:sticky;top:0;background:var(--panel);color:var(--ov-dim);height:37px}
+#ov-scroll th button{display:block;border:none;width:100%;background:none;min-height:0;padding:8px 12px;text-align:left;font:inherit;line-height:21px}
+#ov-scroll td{padding:0;border:0;max-width:576px;overflow:hidden;text-overflow:ellipsis}
+#ov-scroll .ov-row td{height:36px;padding:8px 12px}
+.ov-row[data-alt="0"]{background:light-dark(#f8f8f8,#242426)}
+#ov-scroll .ov-row:hover{background:light-dark(#e8e8e8,#333334)}
+#ov-reload:disabled{animation:ov-spin 1s linear infinite}
+@keyframes ov-spin{to{transform:rotate(360deg)}}
+@media(max-width:639px){.ov-summary header{flex-direction:column;align-items:start;gap:12px}.ov-summary header>div{height:32px}.ov-summary header>div:first-child{height:20px}#ov-boxes{grid-template-columns:repeat(2,minmax(0,1fr))}#ov-reload{order:2}}
