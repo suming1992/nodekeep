@@ -129,7 +129,7 @@ Start sing-box and open `http://127.0.0.1:9090/dashboard/` locally or `http://<s
 
 The following behavior comes from the [sing-box 1.14.12 API documentation](https://github.com/SagerNet/sing-box/blob/v1.14.12/docs/configuration/service/api.md) and [dashboard source](https://github.com/SagerNet/sing-box/blob/v1.14.12/service/api/dashboard.go). We have not tested downloading NodeKeep directly from GitHub through sing-box or deploying it on a router.
 
-- **First download.** Choose a new, empty `dashboard.path`. A relative path resolves from the sing-box working directory. Give the account running sing-box write access to the dashboard directory. If the directory contains files but no readable `.etag`, sing-box serves those files as-is and skips downloads and automatic updates.
+- **First download.** Choose a new, empty `dashboard.path`. A relative path resolves from the sing-box working directory. Give the account running sing-box write access to the dashboard directory and its parent directory. If the directory contains files but no readable `.etag`, sing-box serves those files as-is and skips downloads and automatic updates.
 - **Version.** The example follows the latest release. To pin v4.0.0, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.0/nodekeep-dist.zip>.
 - **GitHub access.** If sing-box cannot reach GitHub directly, add `"http_client": {"detour": "<outbound-tag>"}` inside `dashboard`, using the tag of an outbound that can reach GitHub.
 - **Failed download.** The next attempt is scheduled one `update_interval` (default `1d`) from the start of the failed attempt. Restarting sing-box retries immediately if the directory is missing or empty, or if a managed update is already due.
