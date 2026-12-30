@@ -1,8 +1,14 @@
 # 用 Rust 做一次本机浏览器检查
 
+**Browser launch policy.** Only the pinned Rust launcher in `src/launch.rs` may
+start the isolated test Chrome. Until batch 6 is complete, do not run legacy
+scripts, including `browser-fixture.mjs`, `chrome.mjs` or external wrappers.
+Skip comparisons that cannot use the same launcher. Browser runs require
+explicit clearance and a scheduled window.
+
 此库独立于打包器。需要 Rust 1.101.0、锁定缓存和本机已审查的测试 Chrome。先确认没有独占测量或构建窗口。只用合成数据和测试密码。固定启动器只适用于这台 Mac，缺保护目录、浏览器或系统沙箱就停止。不要传入日常浏览器目录。
 
-在仓库根目录运行。第一条只跑纯数据测试，第二条会启动浏览器和回环服务。旧库对照需要另起受控旧服务，平常跳过。
+在仓库根目录运行。第一条只跑离线单测，第二条会启动浏览器和回环服务，须获准后再运行。第 6 批完成前禁止运行旧脚本。
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml

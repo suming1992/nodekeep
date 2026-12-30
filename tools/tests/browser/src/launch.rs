@@ -27,6 +27,7 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
 (allow file-read* (subpath "/Users/apple/.local/share/nodekeep-dev/Google Chrome.app"))
 (deny file-read* file-read-data file-write* (subpath "/Users/apple/Library/Application Support/Google/Chrome")(subpath "/Users/apple/Library/Application Support/Microsoft Edge")(subpath "/Users/apple/Library/Safari"))
 (deny network-outbound (remote ip "*:*"))
+(deny network-outbound (remote unix-socket (subpath "/")))
 (allow network-outbound "#,
     );
     for port in 48100..=48199 {
@@ -54,7 +55,10 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
 (deny process-exec*)
 (allow process-exec* (literal "{CHROME}"))
 "#));
-    for suffix in ["", " (GPU)", " (Renderer)"] {
+    for suffix in [
+        "", " (GPU)", " (Renderer)", " (Aperitif)", " (Aperitif GPU)",
+        " (Aperitif Renderer)", " (Aperitif Alerts)", " (Alerts)",
+    ] {
         let helper = format!("Google Chrome Helper{suffix}");
         rules.push_str(&format!(
             "(allow process-exec* (literal \"{VERSIONS}/{version}/Helpers/{helper}.app/Contents/MacOS/{helper}\"))\n"
@@ -65,6 +69,12 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
 (deny file-read* file-read-data file-write* (regex #"/[Kk]eychains/") (regex #"\.keychain(-db)?($|-)"))
 (deny mach-lookup (global-name-regex #"^com\.apple\.(security|Security|secd|keychain|Keychain|trustd|authd|LocalAuthentication)") (global-name-regex #"[Kk]eychain"))
 "#);
+    rules.push_str(&format!(r#"(allow network-bind (local unix-socket (subpath "{profile}")))
+(allow network-inbound (local unix-socket (subpath "{profile}")))
+(allow network-outbound (remote unix-socket (subpath "{profile}")))
+(deny lsopen)
+(deny mach-lookup (global-name-regex #"^com\.google\.(GoogleUpdater|[Kk]eystone)") (global-name-regex #"^com\.apple\.CoreAuthentication\."))
+"#));
     rules
 }
 pub(crate) struct Process {
@@ -247,9 +257,21 @@ fn offline_policy() {
     }
     let v = checked_version(Path::new("123.0.4.5")).unwrap();
     let rules = policy(Path::new("/private/tmp/nodekeep-test-1-2"), v);
-    assert_eq!(rules.matches("(allow process-exec*").count(), 4);
+    assert_eq!(rules.matches("(allow process-exec*").count(), 9);
     assert!(rules.contains(&format!("(allow process-exec* (literal \"{CHROME}\"))")));
-    assert!(rules.contains("/123.0.4.5/Helpers/Google Chrome Helper (Renderer).app/"));
+    for suffix in ["GPU", "Renderer", "Aperitif", "Aperitif GPU", "Aperitif Renderer", "Aperitif Alerts", "Alerts"] {
+        let name = format!("Google Chrome Helper ({suffix})");
+        assert!(rules.contains(&format!(
+            "(allow process-exec* (literal \"{VERSIONS}/{v}/Helpers/{name}.app/Contents/MacOS/{name}\"))"
+        )));
+    }
+    assert!(!rules.contains("(allow process-exec* (subpath"));
+    assert_eq!(rules.matches("unix-socket").count(), 4);
+    assert!(rules.contains("(deny network-outbound (remote unix-socket (subpath \"/\")))"));
+    assert_eq!(rules.matches("unix-socket (subpath \"/private/tmp/nodekeep-test-1-2\")").count(), 3);
+    assert!(rules.contains("(deny lsopen)"));
+    assert!(rules.contains("GoogleUpdater|[Kk]eystone"));
+    assert!(rules.contains("CoreAuthentication"));
     assert!(rules.contains("(deny mach-lookup"));
     assert!(rules.contains("(deny file-read* file-read-data file-write* (regex #\"/[Kk]eychains"));
     assert!(rules.contains("(deny process-exec* (regex #\"/GoogleUpdater"));
