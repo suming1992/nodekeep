@@ -1,18 +1,12 @@
 use serde::{Serialize, Deserialize};
-use wasm_bindgen::prelude::*;
 use std::cell::RefCell;
 use crate::proxies::setting;
 
 pub const API:[&str;4]=["ipip.net","ip.sb","ipwho.is","ipapi.is"];
 const URL:[&str;4]=["https://myip.ipip.net/json","https://api.ip.sb/geoip","https://ipwho.is","https://api.ipapi.is"];
 const HOST:[&str;4]=["apps.bdimg.com","www.cloudflare.com","github.githubassets.com","yt3.ggpht.com"];
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(catch,js_name=nkCheck)]
-    async fn request(key:usize,url:&str,image:bool)->Result<JsValue,JsValue>;
-    #[wasm_bindgen(js_name=nkCancel)]
-    fn cancel(key:usize);
-}
+#[path="deadline.rs"] mod deadline;
+use deadline::{cancel,request};
 #[derive(Default,Clone,Serialize,Deserialize)]
 pub struct Info {
     pub ip:String,pub country:String,pub region:String,pub city:String,pub org:String,

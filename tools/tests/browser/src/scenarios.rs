@@ -1,4 +1,4 @@
-//! Local-only packaged dashboard checks. No JavaScript injection.
+//! Local-only packaged dashboard checks. Only display::restricted_and_recovery uses a fixed CDP preload.
 use super::*;
 use std::path::PathBuf;
 
@@ -462,3 +462,6 @@ fn immediate_submit() -> Result<()> {
     assert_eq!(dropped, 0);
     result
 }
+
+#[path="display.rs"]
+mod display;

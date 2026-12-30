@@ -65,3 +65,7 @@ mod transfer;
 
 #[cfg(target_arch="wasm32")]
 mod geo;
+#[cfg(any(test,target_arch="wasm32"))]
+mod display_math;
+#[cfg(target_arch="wasm32")]
+mod charts;

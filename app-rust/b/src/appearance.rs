@@ -7,18 +7,12 @@ const COLORS:&str="base-100 base-200 base-300 base-content primary primary-conte
 const DEFAULT:&str=include_str!("custom_theme.json");
 thread_local! {static DRAFT:RefCell<Option<Value>>=const{RefCell::new(None)};}
 
+#[path="paint.rs"] mod paint;
+use paint::{hex_color,paint,preset,store_picture};
 #[wasm_bindgen]
 extern "C" {
-    #[wasm_bindgen(js_name=nkHex)]
-    fn hex_color(value:&str)->String;
-    #[wasm_bindgen(js_name=nkPaint,catch)]
-    fn paint(name:&str,custom:&str,font:&str,emoji:&str,background:&str,opacity:u32,blur:u32)->Result<(),JsValue>;
-    #[wasm_bindgen(js_name=nkThemePreset)]
-    fn preset(name:&str)->String;
     #[wasm_bindgen(js_name=nkDropPicture)]
     pub(super) fn drop_picture(key:&str);
-    #[wasm_bindgen(js_name=nkStorePicture,catch)]
-    async fn store_picture(key:&str,url:&str)->Result<JsValue,JsValue>;
 }
 fn custom(values:&Map)->Option<Value>{
     serde_json::from_str::<Value>(get(values,"custom-themes")).ok()?.get(0).filter(|v|v.is_object()).cloned()

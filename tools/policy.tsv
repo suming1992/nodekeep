@@ -14,7 +14,7 @@ README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
 THIRD_PARTY_NOTICES.md	727e51f1582fa5995ba625c49360aaf4c09319a9	保留 说明文档
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	d8777d394364315bdc2a5b64e3c6b9064dbc5d03	保留 原有配置、协议或静态资源
+app-rust/b/Cargo.toml	46536d2c40f5dc778c97cc7b475dd8ad36549311	187 仅启用现有 web-sys 稳定画布、观察器和请求绑定
 app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
@@ -27,7 +27,7 @@ app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原�
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
-app-rust/b/web/boot.js	c8a78794fc6b02dfae5a6935b25ca996712c0def	7/9 浏览器启动与存储桥
+app-rust/b/web/boot.js	25141eaf9d47b0432057d7e9c37c4d5072d19669	187 显示计算迁移 Rust，仅保留原存储读写和启动桥
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon.ico	03429b61419000325dc411174a90e2737c42e9f9	保留 原有配置、协议或静态资源

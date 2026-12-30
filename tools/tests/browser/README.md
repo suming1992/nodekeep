@@ -190,6 +190,24 @@ Browser.timeout applies to commands and waits. Disconnect sets it to 700 ms
 for the shutdown request. Explicit close reports process shutdown errors.
 Drop attempts cleanup even on early return but cannot report success.
 
+## Display comparison
+
+Use two checked local package directories named `old/dist` and `base/dist` under `NODEKEEP_PACKAGES`. The latter holds the candidate. Keep both outside the checkout. Each case checks its own package against the worker template. Compile once without starting a browser.
+
+1. `export NODEKEEP_PACKAGES=/absolute/path/to/packages`
+2. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib --no-run`
+
+After approval, follow the isolation checklist above separately for each of the four launches. Run one command at a time. Use a fresh output directory for each display test. Stop on anomalies.
+
+1. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::a_login --nocapture`
+2. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::immediate_submit --nocapture`
+3. `NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/recovery" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::restricted_and_recovery --nocapture`
+4. `NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/compare" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::comparison --nocapture`
+
+The recovery case returns a missing WASM file once and restores it before clicking Reload. On a separate target, a fixed test-only CDP preload removes Cache Storage, locks, service workers, subtle crypto and randomUUID before navigation. Check both document reports, including the retained random number generator. The fixture accepts no script input. This simulates missing APIs on loopback. Real LAN HTTP remains untested.
+
+The last case alternates five old and five new navigations in one process on distinct fresh origins. It prints each elapsed time from navigation to a visible running app and checks that the new median does not exceed the old one. Separately, it replays identical traffic samples and connection rows with reduced motion. Compare the paired PNGs in `pairs.html` for each theme. Check labels, curves, flow widths, highlights, tooltip placement and text, wallpaper, opacity and blur. Only the local clock varies in the normalized curve text. These still images cannot establish frame rate.
+
 ## Current dashboard cases
 
 Set NODEKEEP_PACKAGES to a local directory containing 400/dist and 401/dist
@@ -220,12 +238,9 @@ early and cause a false failure. The subsequent version and cache checks
 still reject the wrong release. A version label in an old tab only detects
 an unexpected refresh. It does not establish that every resource still loads.
 
-After an address edit, clicking Submit during the roughly 400 ms debounce
-or the following automatic probe can do nothing. Enter in the setup input
-still submits. This dashboard behavior remains unchanged. Compare a quick
-click and Enter in separate fresh forms, then click after the button becomes
-available. Check the authenticated request and saved record. See
-166/test/REPORT.md (T2) for the observed timeout and successful delayed click.
+The historical debounce failure is covered by `scenarios::immediate_submit`.
+Both click and Enter should submit within the edit window. Check the elapsed
+time and authenticated requests for each independent origin.
 
 ### Manual review before release or any offline worker change
 

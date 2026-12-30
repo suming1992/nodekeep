@@ -3,13 +3,7 @@
 use super::*;
 use crate::{icons,proxies::setting};
 type Result<T=()>=std::result::Result<T,JsValue>;
-#[wasm_bindgen]
-extern "C"{
-    #[wasm_bindgen(js_name=nkTopology)]
-    fn topology_draw(json:&str,labels:&str);
-    #[wasm_bindgen(js_name=nkCurves)]
-    fn curves(json:&str,live:bool);
-}
+use crate::charts::{curves,topology_draw};
 #[derive(Default)]
 pub(super) struct Dashboard{
     pub drag:Option<crate::controls::SortDrag>,
@@ -107,7 +101,7 @@ impl App{
             if mounted{self.ov.flow=None}
             if !flow.has_attribute("data-paused")&&(self.ov.flow!=Some(k)||self.ov.geo.dirty()){
                 let cfg=crate::connection_page::saved_options(self.storage.as_ref());
-                topology_draw(&crate::connection_page::topology(&session,&cfg,l,enabled,mobile,&mut self.ov.geo),l.text("Source IP address|Rule match|Proxy chain entry|Proxy chain exit|Node type|Connection count","源IP地址|规则匹配|代理链入口|代理链出口|节点类型|连接数"));
+                topology_draw(crate::connection_page::topology(&session,&cfg,l,enabled,mobile,&mut self.ov.geo),l.text("Source IP address|Rule match|Proxy chain entry|Proxy chain exit|Node type|Connection count","源IP地址|规则匹配|代理链入口|代理链出口|节点类型|连接数"));
                 self.ov.flow=Some(k);
             }
         }
@@ -144,9 +138,8 @@ impl App{
         let key=(session.generation,session.data.revisions[1],session.phase==Phase::Online);
         if mounted||self.ov.revision!=Some(key){
             self.ov.revision=Some(key);
-            if doc.query_selector("canvas[data-series]")?.is_none(){curves("",false);return Ok(())}
-            let series=m.series.each_ref().map(|q|q.iter().map(|p|(p.ms,p.value,p.init)).collect::<Vec<_>>());
-            curves(&serde_json::to_string(&series).unwrap(),key.2);
+            if doc.query_selector("canvas[data-series]")?.is_none(){curves(None,false);return Ok(())}
+            curves(Some(&m.series),key.2);
         }
         Ok(())
     }
@@ -267,7 +260,7 @@ impl App{
                 let btn=element(&self.document,op)?;
                 let paused=btn.parent_element().unwrap().toggle_attribute("data-paused")?;
                 btn.set_inner_html(if paused{icons::PLAY_CIRCLE}else{icons::PAUSE_CIRCLE});
-                btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves("",self.session.borrow().phase==Phase::Online);
+                btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves(None,self.session.borrow().phase==Phase::Online);
             },
             "ov-filter"=>self.save_ov("topology-apply-connection-filter",if self.flag("topology-apply-connection-filter",true){"false"}else{"true"})?,
             "ov-stop"|"ov-full"=>{

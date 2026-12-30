@@ -20,9 +20,8 @@ pub(super) struct Manager {
     switching:bool,
     race:u64,
 }
-#[derive(serde::Deserialize)]
 struct Fields {
-    protocol:String,host:String,port:String,path:String,label:String,password:String,local:bool
+    protocol:String,host:String,port:String,path:String,label:String,password:String
 }
 impl Fields {
     fn new(b:Option<&Backend>)->Self{
@@ -31,21 +30,22 @@ impl Fields {
         let mut port=u.port();
         if port.is_empty(){port=if protocol=="https"{"443"}else{"80"}.into()}
         Self{protocol,port,host:u.hostname(),path:u.pathname().trim_end_matches('/').into(),
-            label:b.and_then(|b|b.label.clone()).unwrap_or_default(),password:b.map(|b|b.password.clone()).unwrap_or_default(),local:false}
+            label:b.and_then(|b|b.label.clone()).unwrap_or_default(),password:b.map(|b|b.password.clone()).unwrap_or_default()}
     }
 }
 fn run(f:impl FnOnce(&mut App)->Res){
     APP.with(|v|if let Some(app)=v.borrow().as_ref(){guarded(app,f)})
 }
 #[wasm_bindgen]
-pub fn connect_setup(raw:String){
-    if let Ok(fields)=serde_json::from_str::<Fields>(&raw){
-        run(|a|{
-            let local=fields.local;
-            a.fill(&fields)?;
-            a.check_form(Check::Login(local))
-        })
-    }
+pub fn connect_setup(query:web_sys::UrlSearchParams){
+    run(|a|{
+        let loc=a.window.location();
+        let (protocol,host,port,local)=crate::display_math::endpoint(
+            |key|query.get(key),loc.protocol()?.trim_end_matches(':'),loc.hostname()?,loc.port()?);
+        a.fill(&Fields{protocol,host,port,path:query.get("secondaryPath").unwrap_or_default(),
+            password:query.get("secret").unwrap_or_default(),label:query.get("label").unwrap_or_default()})?;
+        a.check_form(Check::Login(local))
+    })
 }
 pub(crate) fn name(b:&Backend)->String{
     b.label.clone().filter(|s|!s.is_empty()).unwrap_or_else(||{
@@ -95,7 +95,7 @@ impl App{
         let doc=&self.document;
         let value=|id|field(doc,id).map(|v|v.value());
         let f=Fields{protocol:element(doc,"be-protocol")?.unchecked_into::<HtmlSelectElement>().value(),
-            host:value("be-host")?,port:value("be-port")?,path:value("be-path")?,label:value("be-label")?,password:value("token")?,local:false};
+            host:value("be-host")?,port:value("be-port")?,path:value("be-path")?,label:value("be-label")?,password:value("token")?};
         self.reload_preferences(false)?;
         self.fill(&f)?;
         self.schedule()

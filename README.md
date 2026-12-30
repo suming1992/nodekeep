@@ -205,6 +205,8 @@ For additional edge cases, offline switching details, and unverified scenarios, 
 
 ## Build and source history
 
+The [Rust application](app-rust/b/README.md#display) draws the overview charts and handles themes, wallpaper, visible-time checks and login fields. The boot module still removes credentials from the address before loading the application and can display recovery instructions if loading fails. See the [local display checks](tools/tests/browser/README.md#display-comparison) for the isolated comparison procedure.
+
 Edit the eight dashboard stylesheets in [styles.rs](tools/src/bin/nk-dashboard/styles.rs). Find the output filename and change the CSS inside its Rust raw string. Preserve the line endings. Commit your edit and run the package and verify commands below in order. Cargo rebuilds the tool and writes static CSS files. The browser loads them through the existing links and imports.
 
 The current dashboard is built from [app-rust/b](app-rust/b/README.md). For a local verification archive, use a clean checkout with Git, Rust 1.101.0 with the wasm32-unknown-unknown target, wasm-bindgen 0.2.130 and cached dependencies for both app-rust/b and tools. Set `NODEKEEP_FONT_ARCHIVE` to the original v4.0.0-beta.14 `dist.zip` for its pinned fonts. From the repository root, run the following commands with a new output directory outside the checkout.

@@ -13,6 +13,20 @@ are stored independently in `nodekeep-rust-b/logs-v1`. Import fills missing
 fields once and leaves the Vue keys untouched. Search text, type and pause
 state are session-only.
 
+## Display
+
+[charts.rs](src/charts.rs) keeps its own immutable metric snapshots and graph rows. Canvas callbacks never borrow the dashboard session. [curves.rs](src/curves.rs) caches paths between samples. [flow.rs](src/flow.rs) holds new rows during hover. [display_math.rs](src/display_math.rs) contains the curve and flow calculations, wallpaper brightness, size validation, endpoint defaults and visible-time clock. [deadline.rs](src/deadline.rs) pauses checks while hidden. [paint.rs](src/paint.rs) renders themes and decodes wallpaper. Existing picture transactions remain in the boot module.
+
+The boot module also strips login material before starting WebAssembly, provides recovery, refreshes installed copies and registers the offline worker. Keep these paths working when WebAssembly fails. No new browser permissions are required.
+
+From the repository root, run each command separately with the cached toolchain below.
+
+1. `cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib`
+2. `cargo +1.101.0 check --offline --locked --manifest-path app-rust/b/Cargo.toml --target wasm32-unknown-unknown`
+3. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib --no-run`
+
+The third command only compiles the fixtures. See [display comparison](../../tools/tests/browser/README.md#display-comparison) before any launch.
+
 ## Editing styles
 
 Find the output filename in [styles.rs](../../tools/src/bin/nk-dashboard/styles.rs).

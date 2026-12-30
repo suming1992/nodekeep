@@ -847,3 +847,65 @@ impl Browser {
         Ok(())
     }
 }
+
+// Private, fixture-only CDP operations. No source, method or property supplied
+// by callers. Install before navigation, on this one fresh target only.
+#[cfg(test)]
+impl Browser {
+    pub(crate) fn restricted_page(&mut self) -> Result<Page> {
+        let p = self.page()?;
+        self.send(Some(&p), "Runtime.enable", json!({}))?;
+        let mut source = String::new();
+        for (owner, field) in [("globalThis", "caches"), ("Navigator.prototype", "locks"),
+            ("Navigator.prototype", "serviceWorker"), ("Crypto.prototype", "subtle"),
+            ("Crypto.prototype", "randomUUID")] {
+            source.push_str(&format!("delete {owner}.{field};"));
+        }
+        source.push_str("console.info('nk-http', 'caches' in globalThis, 'locks' in navigator, 'serviceWorker' in navigator, 'subtle' in crypto, 'randomUUID' in crypto, typeof crypto.getRandomValues)");
+        self.send(Some(&p), "Page.addScriptToEvaluateOnNewDocument", json!({"source":source}))?;
+        Ok(p)
+    }
+
+    pub(crate) fn verify_restricted(&self, p:&Page, documents:usize) -> Result<()> {
+        let mut count=0;
+        for e in self.events(p) {
+            if e["method"]!="Runtime.consoleAPICalled" {continue}
+            let a=&e["params"]["args"];
+            if a[0]["value"]!="nk-http"{continue}
+            let values:Vec<_>=a.as_array().unwrap().iter().map(|v|v["value"].clone()).collect();
+            println!("preload {values:?}");
+            if values!=json!(["nk-http",false,false,false,false,false,"function"]).as_array().unwrap().as_slice(){
+                return Err(bad("incomplete missing API fixture"));
+            }
+            count+=1;
+        }
+        if count!=documents{return Err(bad("missing document confirmation"))}
+        Ok(())
+    }
+
+    pub(crate) fn stable_display(&mut self,p:&Page)->Result<()> {
+        self.send(Some(p),"Emulation.setEmulatedMedia",json!({"features":[
+            {"name":"prefers-reduced-motion","value":"reduce"}]}))?;
+        self.viewport(p,1440,1100,false,1)
+    }
+
+    pub(crate) fn chart_hover(&mut self,p:&Page,kind:&str)->Result<()> {
+        let selector=match kind{
+            "curve"=>".ov-unit canvas[data-series='0']",
+            "node"|"edge"=>"#ov-sankey",
+            _=>return Err(bad("unknown plot"))
+        };
+        let id=self.node(p,selector)?;
+        self.send(Some(p),"DOM.scrollIntoViewIfNeeded",json!({"nodeId":id}))?;
+        let model=self.send(Some(p),"DOM.getBoxModel",json!({"nodeId":id}))?;
+        let q=&model["model"]["content"];
+        let at=|i:usize|q[i].as_f64().ok_or_else(||bad("chart bounds"));
+        let (left,top,w,h)=(at(0)?,at(1)?,at(2)?-at(0)?,at(5)?-at(1)?);
+        let (x,y)=match kind{
+            "curve"=>(w-45.,h*0.5),
+            "node"=>(w*0.05+7.,h*0.25),
+            _=>(w*0.05+23.,h*0.25),
+        };
+        self.mouse(p,json!({"type":"mouseMoved","x":left+x,"y":top+y}))
+    }
+}

@@ -925,7 +925,7 @@ pub(crate) fn saved_options(storage:Option<&Storage>)->Options{
 }
 
 // 拓扑使用同一份来源标签、运行时筛选和字段匹配，忽略连接页暂停快照。
-pub(crate) fn topology(session:&Session,cfg:&Options,lang:Language,apply:bool,mobile:bool,geo:&mut crate::geo::Geo)->String{
+pub(crate) fn topology(session:&Session,cfg:&Options,lang:Language,apply:bool,mobile:bool,geo:&mut crate::geo::Geo)->Vec<[String;4]>{
     let f=&session.connection_filters;
     let data=&session.data.connections.live;
     let backend=session.profile.as_ref().map_or("",|b|&b.id);
@@ -950,7 +950,7 @@ pub(crate) fn topology(session:&Session,cfg:&Options,lang:Language,apply:bool,mo
             }
             if !matches_filters(&display,r,false,enabled,&search,&exclude,None){continue}
         }
-        paths.push((source,&r.rule,r.chain_list.last().unwrap(),exit));
+        paths.push([source,r.rule.clone(),r.chain_list.last().unwrap().clone(),exit.clone()]);
     }
-    serde_json::to_string(&paths).unwrap()
+    paths
 }
