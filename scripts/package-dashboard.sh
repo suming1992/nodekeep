@@ -43,7 +43,7 @@ sha() { node -e 'process.stdout.write(require("crypto").createHash("sha256").upd
 python3 -B "$root/scripts/dashboard-zip.py"
 digest=$(sha nodekeep-dist.zip)
 printf '%s  nodekeep-dist.zip\n' "$digest" > nodekeep-dist.zip.sha256
-manifest=$(node "$root/scripts/nk-archive-verify.mjs" verify-dashboard --zip nodekeep-dist.zip \
+manifest=$(cargo +1.101.0 run --offline --locked --manifest-path "$root/tools/Cargo.toml" --bin nk-archive-verify -- verify-dashboard --zip nodekeep-dist.zip \
     --sha256-file nodekeep-dist.zip.sha256 --expected-dir dist --license "$root/LICENSE" \
     --notices expected-notices.md --print-manifest-sha)
 rm expected-notices.md
