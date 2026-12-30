@@ -13,7 +13,12 @@ const PROCESS: &str = "tools/src/bin/nk-dashboard/process.rs";
 const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
 const GET: &str = "tools/src/bin/nk-release/get.rs";
 const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
+const LAUNCH: &str = "tools/tests/browser/src/launch.rs";
+const LAUNCH_BLOB: &str = "840eddd30086cde55ef11d4fb90fc3240168244b";
 const PINS: &[(&str, &str)] = &[
+    (LAUNCH, LAUNCH_BLOB),
+    ("tools/tests/browser/Cargo.toml", "b695a11e186a5c17627312fa9b75d2e92c77e090"),
+    ("tools/tests/browser/Cargo.lock", "28ac6e5abfb2d58297fdb00dec69441d16e074df"),
     (PROCESS, PROCESS_BLOB),
     (GET, GET_BLOB),
     (VERIFY, "9e05aa6f970580345f1151001e636a70abeee7e3"),
@@ -307,12 +312,24 @@ mod tests {
         for path in paths.split_terminator('\0') {
             let mut text = fs::read_to_string(std::path::Path::new(root).join(path)).unwrap();
             text.push_str("\n// ordinary edit\n");
-            if path == PROCESS || path == GET {
+            if path == PROCESS || path == GET || path == LAUNCH {
                 assert!(source(path, &text).is_err());
                 continue;
             }
             assert!(source(path, &text).is_ok(), "{path}");
         }
+    }
+
+    #[test]
+    fn fixed_browser_launcher_only() {
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let hash = git(&["-C", root, "hash-object", "--no-filters", LAUNCH]).unwrap();
+        assert_eq!(hash.trim(), LAUNCH_BLOB);
+        assert!(check_file(LAUNCH, hash.trim(), None, None).is_ok());
+        let text = fs::read_to_string(std::path::Path::new(root).join(LAUNCH)).unwrap();
+        assert!(source("tools/tests/browser/src/other.rs", &text).is_err());
+        assert!(check_file(LAUNCH, "changed", None, Some("changed")).is_err());
+        assert!(source(LAUNCH, &text.replace("--headless=new", "--other")).is_err());
     }
 
     #[test]

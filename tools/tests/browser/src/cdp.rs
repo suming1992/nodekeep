@@ -1,0 +1,680 @@
+//! One reader handles interleaved target events, including while the test is idle.
+use super::{launch::Process, websocket as ws, *};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    net::{TcpStream, Shutdown},
+    sync::{Arc, Mutex, mpsc},
+    io::BufReader,
+};
+#[derive(Clone)]
+pub struct Page {
+    session: String,
+    target: String,
+}
+#[derive(Clone, Debug)]
+pub enum Action {
+    Allow,
+    Block,
+    Fulfill(Response),
+}
+type Rule = Arc<dyn Fn(&Value) -> Action + Send + Sync>;
+#[derive(Default)]
+struct Feed {
+    events: VecDeque<Value>,
+    rules: BTreeMap<String, Rule>,
+    dropped: usize,
+}
+type Shared = Arc<Mutex<Feed>>;
+type Writer = Arc<Mutex<TcpStream>>;
+pub struct Browser {
+    process: Option<Process>,
+    pub version: String,
+    feed: Shared,
+    writer: Writer,
+    reader: Option<thread::JoinHandle<()>>,
+    replies: mpsc::Receiver<Value>,
+    id: i64,
+    pub timeout: Duration,
+    verified: bool,
+}
+fn local(url: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.split(['/', '?', '#']).next())
+        .is_some_and(|s| {
+            s.len() == 5 && s.bytes().all(|c| c.is_ascii_digit())
+                && s.parse::<u16>().is_ok_and(|p| (48100..=48199).contains(&p))
+        })
+}
+fn write(writer: &Writer, v: &Value) -> Result<()> {
+    ws::send(&mut *writer.lock().unwrap(), true, 1, &serde_json::to_vec(v)?)
+}
+fn intercept(v: &Value, rule: Option<Rule>, id: i64) -> Value {
+    let q = &v["params"];
+    let request = &q["request"];
+    let action = if local(request["url"].as_str().unwrap_or("")) {
+        rule.map_or(Action::Allow, |r| r(request))
+    } else {
+        Action::Block
+    };
+    let (method, mut params) = match action {
+        Action::Allow => ("Fetch.continueRequest", json!({})),
+        Action::Block => {
+            ("Fetch.failRequest", json!({ "errorReason" : "BlockedByClient" }))
+        }
+        Action::Fulfill(r) => {
+            let mut h = vec![json!({ "name" : "Content-Type", "value" : r.mime })];
+            for (k, v) in r.headers {
+                h.push(json!({ "name" : k, "value" : v }))
+            }
+            (
+                "Fetch.fulfillRequest",
+                json!(
+                    { "responseCode" : r.status, "responseHeaders" : h, "body" :
+                    ws::base64(& r.body) }
+                ),
+            )
+        }
+    };
+    params["requestId"] = q["requestId"].clone();
+    json!(
+        { "sessionId" : v["sessionId"], "id" : id, "method" : method, "params" : params }
+    )
+}
+fn read_loop(
+    mut r: BufReader<TcpStream>,
+    writer: Writer,
+    feed: Shared,
+    tx: mpsc::Sender<Value>,
+) -> Result<()> {
+    let mut auto_id = 0i64;
+    loop {
+        let (op, b) = ws::receive(
+            &mut r,
+            true,
+            |op, b| ws::send(&mut *writer.lock().unwrap(), true, op, b),
+        )?;
+        if op == 8 {
+            return Ok(());
+        }
+        let v: Value = serde_json::from_slice(&b)?;
+        if let Some(id) = v["id"].as_i64() {
+            if id > 0 {
+                tx.send(v).map_err(|_| bad("receiver gone"))?;
+                continue;
+            }
+            if v.get("error").is_none() {
+                continue;
+            }
+        }
+        if v["method"] == "Fetch.requestPaused" {
+            let rule = feed
+                .lock()
+                .unwrap()
+                .rules
+                .get(v["sessionId"].as_str().unwrap_or(""))
+                .cloned();
+            auto_id -= 1;
+            write(&writer, &intercept(&v, rule, auto_id))?;
+        }
+        let mut f = feed.lock().unwrap();
+        if f.events.len() == 4096 {
+            f.events.pop_front();
+            f.dropped += 1;
+        }
+        f.events.push_back(v)
+    }
+}
+impl Browser {
+    pub fn launch() -> Result<Self> {
+        Self::connect(Process::start()?)
+    }
+    /// Relaunch using only this instance's private profile. Old page handles expire.
+    pub fn restart(mut self) -> Result<Self> {
+        self.disconnect();
+        Self::connect(self.process.take().unwrap().restart()?)
+    }
+    fn connect(mut process: Process) -> Result<Self> {
+        let pid = process.pid();
+        let (version, path) = process.version(Duration::from_secs(30))?;
+        let r = ws::connect(process.port, &path, false)?;
+        r.get_ref().set_read_timeout(None)?;
+        let writer = Arc::new(Mutex::new(r.get_ref().try_clone()?));
+        let feed = Shared::default();
+        let (tx, replies) = mpsc::channel();
+        let (w, f) = (writer.clone(), feed.clone());
+        let reader = Some(
+            thread::spawn(move || {
+                let _ = read_loop(r, w, f, tx);
+            }),
+        );
+        let mut this = Self {
+            process: Some(process),
+            version,
+            writer,
+            reader,
+            replies,
+            feed,
+            id: 0,
+            timeout: Duration::from_secs(10),
+            verified: false,
+        };
+        let info = this.send(None, "SystemInfo.getProcessInfo", json!({}))?;
+        if !info["processInfo"]
+            .as_array()
+            .is_some_and(|v| {
+                v.iter().any(|p| p["type"] == "browser" && p["id"] == pid)
+            })
+        {
+            return Err(bad("debugger does not belong to child"));
+        }
+        this.verified = true;
+        Ok(this)
+    }
+    fn send(
+        &mut self,
+        page: Option<&Page>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
+        self.id += 1;
+        let mut q = json!({ "id" : self.id, "method" : method, "params" : params });
+        if let Some(p) = page {
+            q["sessionId"] = json!(p.session);
+        }
+        write(&self.writer, &q)?;
+        let start = Instant::now();
+        loop {
+            let v = self
+                .replies
+                .recv_timeout(self.timeout.saturating_sub(start.elapsed()))
+                .map_err(|e| Error::new(
+                    if e == mpsc::RecvTimeoutError::Timeout {
+                        ErrorKind::TimedOut
+                    } else {
+                        ErrorKind::BrokenPipe
+                    },
+                    format!("{method}: {e}"),
+                ))?;
+            if v["id"] != self.id {
+                continue;
+            }
+            if v.get("sessionId") != q.get("sessionId") {
+                return Err(bad("response session"));
+            }
+            if let Some(err) = v.get("error") {
+                return Err(Error::other(format!("{method}: {err}")));
+            }
+            return Ok(v["result"].clone());
+        }
+    }
+    pub fn page(&mut self) -> Result<Page> {
+        check_window()?;
+        let id = self
+            .send(
+                None,
+                "Target.createTarget",
+                json!({ "url" : "about:blank" }),
+            )?["targetId"]
+            .clone();
+        let session = self
+            .send(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId" : id, "flatten" : true }),
+            )?["sessionId"]
+            .clone();
+        let page = Page {
+            session: session.as_str().ok_or_else(|| bad("session"))?.into(),
+            target: id.as_str().ok_or_else(|| bad("target"))?.into(),
+        };
+        for name in [
+            "Page.enable",
+            "Network.enable",
+            "DOM.enable",
+            "DOMStorage.enable",
+            "ServiceWorker.enable",
+            "Fetch.enable",
+        ] {
+            self.send(Some(&page), name, json!({}))?;
+        }
+        self.viewport(&page, 1440, 900, false, 1)?;
+        Ok(page)
+    }
+    pub fn viewport(
+        &mut self,
+        p: &Page,
+        width: u32,
+        height: u32,
+        mobile: bool,
+        cpu: u32,
+    ) -> Result<()> {
+        self.send(
+            Some(p),
+            "Emulation.setDeviceMetricsOverride",
+            json!(
+                { "width" : width, "height" : height, "deviceScaleFactor" : 1, "mobile" :
+                mobile }
+            ),
+        )?;
+        self.send(
+            Some(p),
+            "Emulation.setTouchEmulationEnabled",
+            json!({ "enabled" : mobile }),
+        )?;
+        self.send(Some(p), "Emulation.setCPUThrottlingRate", json!({ "rate" : cpu }))?;
+        Ok(())
+    }
+    pub fn bypass_worker(&mut self, p: &Page, bypass: bool) -> Result<()> {
+        self.send(
+            Some(p),
+            "Network.setBypassServiceWorker",
+            json!({ "bypass" : bypass }),
+        )?;
+        Ok(())
+    }
+    pub fn intercept(
+        &self,
+        p: &Page,
+        rule: impl Fn(&Value) -> Action + Send + Sync + 'static,
+    ) {
+        self.feed.lock().unwrap().rules.insert(p.session.clone(), Arc::new(rule));
+    }
+    pub fn events(&self, p: &Page) -> Vec<Value> {
+        self.feed
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|v| v["sessionId"] == p.session)
+            .cloned()
+            .collect()
+    }
+    pub fn dropped_events(&self) -> usize {
+        self.feed.lock().unwrap().dropped
+    }
+    pub fn goto(&mut self, p: &Page, url: &str) -> Result<()> {
+        check_window()?;
+        if !local(url) {
+            return Err(bad("loopback origin required"));
+        }
+        let v = self.send(Some(p), "Page.navigate", json!({ "url" : url }))?;
+        if let Some(e) = v["errorText"].as_str() {
+            return Err(Error::other(e.to_owned()));
+        }
+        Ok(())
+    }
+    pub fn reload(&mut self, p: &Page) -> Result<()> {
+        self.send(Some(p), "Page.reload", json!({}))?;
+        Ok(())
+    }
+    pub fn offline(&mut self, p: &Page, offline: bool) -> Result<()> {
+        self.send(
+            Some(p),
+            "Network.emulateNetworkConditions",
+            json!(
+                { "offline" : offline, "latency" : 0, "downloadThroughput":- 1,
+                "uploadThroughput":- 1 }
+            ),
+        )?;
+        Ok(())
+    }
+    pub fn node(&mut self, p: &Page, selector: &str) -> Result<i64> {
+        let root = self.send(Some(p), "DOM.getDocument", json!({ "depth" : 0 }))?;
+        let n = self
+            .send(
+                Some(p),
+                "DOM.querySelector",
+                json!({ "nodeId" : root["root"] ["nodeId"], "selector" : selector }),
+            )?;
+        n["nodeId"].as_i64().ok_or_else(|| bad("node"))
+    }
+    pub fn wait(&mut self, p: &Page, selector: &str) -> Result<Duration> {
+        wait_for(
+            self.timeout,
+            Duration::from_millis(50),
+            || match self.node(p, selector) {
+                Err(e) if e.to_string().contains("Could not find node") => Ok(false),
+                r => r.map(|id| id != 0),
+            },
+        )
+    }
+    pub fn attr(
+        &mut self,
+        p: &Page,
+        selector: &str,
+        key: &str,
+    ) -> Result<Option<String>> {
+        let id = self.node(p, selector)?;
+        let v = self.send(Some(p), "DOM.getAttributes", json!({ "nodeId" : id }))?;
+        Ok(
+            v["attributes"]
+                .as_array()
+                .ok_or_else(|| bad("attributes"))?
+                .chunks_exact(2)
+                .find(|a| a[0] == key)
+                .and_then(|a| a[1].as_str())
+                .map(String::from),
+        )
+    }
+    pub fn click_selector(&mut self, p: &Page, selector: &str) -> Result<()> {
+        let id = self.node(p, selector)?;
+        self.send(Some(p), "DOM.scrollIntoViewIfNeeded", json!({ "nodeId" : id }))?;
+        let v = self.send(Some(p), "DOM.getBoxModel", json!({ "nodeId" : id }))?;
+        let q = &v["model"]["border"];
+        let at = |i: usize| q[i].as_f64().ok_or_else(|| bad("box"));
+        self.click(p, (at(0)? + at(4)?) / 2., (at(1)? + at(5)?) / 2.)
+    }
+    pub fn mouse(&mut self, p: &Page, params: Value) -> Result<()> {
+        self.send(Some(p), "Input.dispatchMouseEvent", params)?;
+        Ok(())
+    }
+    pub fn click(&mut self, p: &Page, x: f64, y: f64) -> Result<()> {
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.mouse(
+                p,
+                json!(
+                    { "type" : kind, "x" : x, "y" : y, "button" : "left", "clickCount" :
+                    1 }
+                ),
+            )?
+        }
+        Ok(())
+    }
+    pub fn touch(&mut self, p: &Page, kind: &str, points: &[(f64, f64)]) -> Result<()> {
+        let points: Vec<_> = points
+            .iter()
+            .enumerate()
+            .map(|(id, (x, y))| json!({ "id" : id, "x" : x, "y" : y }))
+            .collect();
+        self.send(
+            Some(p),
+            "Input.dispatchTouchEvent",
+            json!({ "type" : kind, "touchPoints" : points }),
+        )?;
+        Ok(())
+    }
+    pub fn input(&mut self, p: &Page, text: &str) -> Result<()> {
+        self.send(Some(p), "Input.insertText", json!({ "text" : text }))?;
+        Ok(())
+    }
+    pub fn key(&mut self, p: &Page, key: &str, vk: u32) -> Result<()> {
+        for kind in ["rawKeyDown", "keyUp"] {
+            self.send(
+                Some(p),
+                "Input.dispatchKeyEvent",
+                json!({ "type" : kind, "key" : key, "windowsVirtualKeyCode" : vk }),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn screenshot(&mut self, p: &Page) -> Result<Vec<u8>> {
+        let v = self
+            .send(Some(p), "Page.captureScreenshot", json!({ "format" : "png" }))?;
+        ws::decode(v["data"].as_str().ok_or_else(|| bad("screenshot"))?)
+    }
+    pub fn close_page(&mut self, p: Page) -> Result<()> {
+        self.send(None, "Target.closeTarget", json!({ "targetId" : p.target }))?;
+        self.feed.lock().unwrap().rules.remove(&p.session);
+        Ok(())
+    }
+    pub fn close(mut self) -> Result<()> {
+        self.disconnect();
+        self.process.take().unwrap().shutdown()
+    }
+    fn disconnect(&mut self) {
+        if let Some(t) = self.reader.take() {
+            if self.verified {
+                self.timeout = Duration::from_millis(700);
+                let _ = self.send(None, "Browser.close", json!({}));
+            }
+            let _ = self.writer.lock().unwrap().shutdown(Shutdown::Both);
+            let _ = t.join();
+        }
+    }
+}
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
+}
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cached {
+    pub url: String,
+    pub status: u16,
+    pub sha256: String,
+}
+impl Browser {
+    pub fn storage(
+        &mut self,
+        p: &Page,
+        origin: &str,
+    ) -> Result<BTreeMap<String, String>> {
+        if !local(origin) {
+            return Err(bad("origin"));
+        }
+        let r = self
+            .send(
+                Some(p),
+                "DOMStorage.getDOMStorageItems",
+                json!(
+                    { "storageId" : { "securityOrigin" : origin, "isLocalStorage" : true
+                    } }
+                ),
+            )?;
+        r["entries"]
+            .as_array()
+            .ok_or_else(|| bad("storage"))?
+            .iter()
+            .map(|a| Ok((
+                a[0].as_str().ok_or_else(|| bad("key"))?.to_owned(),
+                a[1].as_str().ok_or_else(|| bad("value"))?.to_owned(),
+            )))
+            .collect()
+    }
+    pub fn store(
+        &mut self,
+        p: &Page,
+        origin: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<()> {
+        if !local(origin) {
+            return Err(bad("origin"));
+        }
+        self.send(
+            Some(p),
+            "DOMStorage.setDOMStorageItem",
+            json!(
+                { "storageId" : { "securityOrigin" : origin, "isLocalStorage" : true },
+                "key" : key, "value" : value }
+            ),
+        )?;
+        Ok(())
+    }
+    pub fn cache_snapshot(
+        &mut self,
+        p: &Page,
+        origin: &str,
+        prefixes: &[&str],
+        exact: &[&str],
+    ) -> Result<BTreeMap<String, Vec<Cached>>> {
+        if !local(origin) {
+            return Err(bad("origin"));
+        }
+        let r = self
+            .send(
+                Some(p),
+                "CacheStorage.requestCacheNames",
+                json!({ "securityOrigin" : origin }),
+            )?;
+        let mut out = BTreeMap::new();
+        for cache in r["caches"].as_array().ok_or_else(|| bad("caches"))? {
+            let name = cache["cacheName"].as_str().ok_or_else(|| bad("cache name"))?;
+            if !prefixes.iter().any(|s| name.starts_with(s)) && !exact.contains(&name) {
+                continue;
+            }
+            let id = &cache["cacheId"];
+            let entries = self
+                .send(
+                    Some(p),
+                    "CacheStorage.requestEntries",
+                    json!({ "cacheId" : id }),
+                )?;
+            let mut rows = vec![];
+            for e in entries["cacheDataEntries"]
+                .as_array()
+                .ok_or_else(|| bad("entries"))?
+            {
+                let url = e["requestURL"].as_str().ok_or_else(|| bad("URL"))?;
+                let v = self
+                    .send(
+                        Some(p),
+                        "CacheStorage.requestCachedResponse",
+                        json!(
+                            { "cacheId" : id, "requestURL" : url, "requestHeaders" :
+                            e["requestHeaders"] }
+                        ),
+                    )?;
+                let bytes = ws::decode(
+                    v["response"]["body"].as_str().ok_or_else(|| bad("cached response"))?,
+                )?;
+                rows.push(Cached {
+                    url: url.into(),
+                    status: e["responseStatus"].as_u64().ok_or_else(|| bad("status"))?
+                        as u16,
+                    sha256: digest(&bytes),
+                });
+            }
+            rows.sort();
+            out.insert(name.into(), rows);
+        }
+        Ok(out)
+    }
+    /// Load in the frame's network context and hash the returned bytes, without script injection.
+    pub fn resource(&mut self, p: &Page, url: &str) -> Result<(Value, Vec<u8>)> {
+        if !local(url) {
+            return Err(bad("origin"));
+        }
+        let tree = self.send(Some(p), "Page.getFrameTree", json!({}))?;
+        let v = self
+            .send(
+                Some(p),
+                "Network.loadNetworkResource",
+                json!(
+                    { "frameId" : tree["frameTree"] ["frame"] ["id"], "url" : url,
+                    "options" : { "disableCache" : false, "includeCredentials" : false }
+                    }
+                ),
+            )?;
+        let resource = &v["resource"];
+        let handle = resource["stream"]
+            .as_str()
+            .ok_or_else(|| Error::other(format!("no resource stream {resource}")))?;
+        let result = (|| {
+            let mut bytes = vec![];
+            loop {
+                let chunk = self
+                    .send(
+                        Some(p),
+                        "IO.read",
+                        json!({ "handle" : handle, "size" : 262144 }),
+                    )?;
+                let data = chunk["data"].as_str().ok_or_else(|| bad("data"))?;
+                if chunk["base64Encoded"] == true {
+                    bytes.extend(ws::decode(data)?)
+                } else {
+                    bytes.extend(data.as_bytes())
+                }
+                if bytes.len() > 64 * 1024 * 1024 {
+                    return Err(bad("resource too large"));
+                }
+                if chunk["eof"] == true {
+                    break;
+                }
+            }
+            Ok((resource.clone(), bytes))
+        })();
+        self.send(Some(p), "IO.close", json!({ "handle" : handle }))?;
+        result
+    }
+    pub fn matches_assets(
+        &mut self,
+        p: &Page,
+        base: &str,
+        assets: &BTreeMap<String, String>,
+    ) -> Result<bool> {
+        if !base.ends_with('/') || assets.is_empty() {
+            return Err(bad("empty manifest or missing slash"));
+        }
+        for (name, hash) in assets {
+            let (r, b) = self.resource(p, &format!("{base}{name}"))?;
+            if r["httpStatusCode"] != 200 || digest(&b) != *hash {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+#[test]
+#[ignore = "isolated Chrome only"]
+fn exercise() -> Result<()> {
+    let server = Server::serve(
+        None,
+        |_| Response::new(
+            200,
+            "text/html",
+            "<!doctype html><input id=i><input id=c type=checkbox><img src=/blocked>",
+        ),
+    )?;
+    let mut browser = Browser::launch()?;
+    println!("{}", browser.version);
+    let p = browser.page()?;
+    browser
+        .intercept(
+            &p,
+            |r| {
+                if r["url"].as_str().unwrap().ends_with("/blocked") {
+                    Action::Block
+                } else {
+                    Action::Allow
+                }
+            },
+        );
+    let url = server.url();
+    browser.goto(&p, &url)?;
+    browser.wait(&p, "#i")?;
+    browser.click_selector(&p, "#i")?;
+    browser.input(&p, "synthetic")?;
+    browser.click_selector(&p, "#c")?;
+    browser.wait(&p, "#c:checked")?;
+    browser.store(&p, &url, "test", "fixture")?;
+    assert_eq!(browser.storage(& p,& url) ? ["test"], "fixture");
+    assert!(browser.cache_snapshot(& p,& url,& [""],& []) ?.is_empty());
+    assert!(browser.screenshot(& p) ?.starts_with(b"\x89PNG"));
+    browser.viewport(&p, 390, 844, true, 1)?;
+    browser.touch(&p, "touchStart", &[(100., 200.)])?;
+    browser.touch(&p, "touchEnd", &[])?;
+    let q = browser.page()?;
+    browser
+        .intercept(
+            &q,
+            |_| Action::Fulfill(Response::new(200, "text/html", "<p id=mock>mock</p>")),
+        );
+    browser.goto(&q, &url)?;
+    browser.wait(&q, "#mock")?;
+    browser.close_page(q)?;
+    browser.offline(&p, true)?;
+    browser.offline(&p, false)?;
+    assert!(
+        browser.events(& p).iter().any(| e | e["method"] == "Network.loadingFailed")
+    );
+    browser.close_page(p)?;
+    let mut browser = browser.restart()?;
+    let reopened = browser.page()?;
+    browser.goto(&reopened, &url)?;
+    browser.wait(&reopened, "#i")?;
+    assert_eq!(browser.storage(& reopened, & url) ? ["test"], "fixture");
+    assert!(browser.goto(& reopened, "http://192.0.2.1:48100/").is_err());
+    assert!(browser.goto(& reopened, "http://127.0.0.1:48099/").is_err());
+    browser.close()
+}
