@@ -9,7 +9,10 @@ use std::process::Command;
 const BASE: &str = "d684c26483c02ad0bbb2bded015c3f1051fc51b6";
 const VERIFY: &str = ".github/workflows/verify.yml";
 const POLICY: &str = "tools/src/bin/policy.rs";
+const PROCESS: &str = "tools/src/bin/nk-dashboard/process.rs";
+const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
 const PINS: &[(&str, &str)] = &[
+    (PROCESS, PROCESS_BLOB),
     (VERIFY, "d535000dccb0ba88ed53227bc43c8594f5976a47"),
     (".github/workflows/dashboard-local.yml", "5a83ba7585b30857dfcfdbb96d95d3cf0639c100"),
     ("tools/Cargo.toml", "166176b2e1f5b31c8b632c9324ff8f62c1bce6d9"),
@@ -37,7 +40,7 @@ fn source(path: &str, text: &str) -> Result<(), String> {
     }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     for sig in ["#!/", "#[proc_macro",
-      "inline_js", "eval(", "Runtime.evaluate", "Command::new(", "<script",
+      "inline_js", "eval(", "Runtime.evaluate", "Command::new(", "process::Command", "<script",
       "console.log(", "module.exports", "require(", "javascript:",
       "document.querySelector(", "process.exit("] {
         if compact.contains(sig) { return Err(format!("Rust 命中禁用片段 {sig:?}，请移除或申请独审")); }
@@ -103,9 +106,10 @@ fn content(path: &str, bytes: &[u8]) -> bool {
     let ext = name.rsplit_once('.').map_or("", |(_,e)| e);
     if media(ext,bytes) { return true; }
     let Ok(raw) = std::str::from_utf8(bytes) else { return false; };
+    if raw.contains('\0') { return false; }
     if ext == "md" || matches!(name, ".gitignore" | ".editorconfig") { return true; }
     let text = raw.trim_start_matches('\u{feff}').trim();
-    if text.starts_with("#!") || text.contains('\0') { return false; }
+    if text.starts_with("#!") { return false; }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
     if ["<script", "javascript:", "console.log(", "process.exit(", "module.exports",
         "document.queryselector(", "window.location", "-run:", "eval(", "require(", "alert(", "expression(", "function(){",
@@ -289,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn every_tracked_rust_file_accepts_a_comment() {
+    fn unpinned_tracked_rust_files_accept_a_comment() {
         // Use the checkout as input only. Cargo runs tests from tools/.
         let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
         let paths = git(&["-C",root,"ls-files","-z","--","*.rs"]).unwrap();
@@ -297,15 +301,36 @@ mod tests {
         for path in paths.split_terminator('\0') {
             let mut text = fs::read_to_string(std::path::Path::new(root).join(path)).unwrap();
             text.push_str("\n// ordinary edit\n");
+            if path == PROCESS {
+                assert!(source(path, &text).is_err());
+                continue;
+            }
             assert!(source(path, &text).is_ok(), "{path}");
         }
+    }
+
+    #[test]
+    fn fixed_process_module_only() {
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let hash = git(&["-C",root,"hash-object","--no-filters",PROCESS]).unwrap();
+        assert_eq!(hash.trim(), PROCESS_BLOB);
+        assert!(check_file(PROCESS, hash.trim(), None, None).is_ok());
+        let text = fs::read_to_string(std::path::Path::new(root).join(PROCESS)).unwrap();
+        assert!(source("tools/src/other.rs", &text).is_err());
+        assert!(check_file(PROCESS, "wrong", None, Some("wrong")).is_err());
+        assert!(source("tools/src/other.rs", "use std::process::Command as C;").is_err());
+        assert!(source("tools/src/other.rs", "Command::new(\"git\")").is_err());
     }
 
     #[test]
     fn documents_and_plain_config() {
         for p in ["notes.md",".gitignore","tools/.gitignore",".editorconfig"] {
             assert!(content(p, b"console.log(42)"));
+            assert!(!content(p, b"before\0after"));
         }
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let png = fs::read(std::path::Path::new(root).join("app-rust/b/web/icons/pwa-192x192.png")).unwrap();
+        assert!(png.contains(&0) && content("icon.png", &png));
         assert!(content("a.css", b"body { color: red }"));
         for p in ["notes.txt","a.css","public/icon.png","image.jpg","bin.woff2"] {
             assert!(!content(p,b"console.log(42)"));

@@ -193,3 +193,11 @@ pub fn dist(data: &[u8], expected: Expected<'_>) -> Result<Dist> {
 }
 
 pub use zip::crc32;
+
+/// Keep central-directory order for the pinned dashboard font bundle.
+pub fn ordered_files(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    let entries = zip::parse(data)?;
+    let mut files = zip::extract(&entries)?;
+    Ok(entries.iter().filter(|e| !e.dir())
+        .map(|e| (e.name.to_owned(), files.remove(e.name).unwrap())).collect())
+}
