@@ -16,6 +16,8 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 
 ## Quick start
 
+To let sing-box download and serve NodeKeep, skip to [Option B](#option-b-let-sing-box-host-nodekeep). To serve NodeKeep yourself, follow these steps and use [Option A](#option-a-serve-nodekeep-yourself).
+
 1. **Download** `nodekeep-dist.zip`, `nodekeep-dist.zip.sha256`, and `dist-build-info.txt` from [v4.0.0](https://github.com/suming1992/nodekeep/releases/tag/v4.0.0).
 2. **Verify** the SHA-256 checksum of `nodekeep-dist.zip` against `nodekeep-dist.zip.sha256`.
 3. **Extract** `nodekeep-dist.zip` and serve the entire `dist/` folder over HTTP/HTTPS (do not open `index.html` via `file://`).
@@ -71,7 +73,11 @@ Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. Do not place real A
 
 ### 1. Configure the sing-box API service
 
-Enable a sing-box 1.14+ `api` service on loopback with a non-empty secret and list only the dashboard origin(s) you use (scheme, host, and port, without a path):
+Choose one of the following sing-box 1.14+ `api` services. Replace `<your-api-secret>` with a strong, unique secret. The examples listen on `127.0.0.1` for local access only. For another device on a trusted LAN, set `listen` to the server's LAN IP or `0.0.0.0` (all IPv4 interfaces). Restrict access with a firewall, use TLS to protect the secret in transit, and never expose the API to untrusted networks.
+
+#### Option A. Serve NodeKeep yourself
+
+If the dashboard and API differ in scheme, host, or port, the browser makes cross-origin requests. Limit `access_control_allow_origin` to the exact dashboard origins you use, without paths. This example serves `dist/` separately on port 8080.
 
 ```json
 {
@@ -91,14 +97,48 @@ Enable a sing-box 1.14+ `api` service on loopback with a non-empty secret and li
 }
 ```
 
-Replace `http://127.0.0.1:8080` with the exact dashboard origin you use (adjusting scheme, host, and port if different), keep `listen` on loopback whenever possible, use a strong secret, and avoid exposing the API to untrusted networks. If the dashboard uses HTTPS while sing-box listens on HTTP loopback, configure TLS or local access according to your browser's mixed-content and private-network rules.
+Replace `http://127.0.0.1:8080` with the exact dashboard origin you use (adjusting scheme, host, and port if different). If the dashboard uses HTTPS while sing-box listens on HTTP loopback, configure TLS or local access according to your browser's mixed-content and private-network rules.
+
+#### Option B. Let sing-box host NodeKeep
+
+Use the native API service's `dashboard.download_url`. Leave the legacy `clash_api.external_ui_download_url` setting untouched.
+
+```json
+{
+  "services": [
+    {
+      "type": "api",
+      "tag": "api",
+      "listen": "127.0.0.1",
+      "listen_port": 9090,
+      "secret": "<your-api-secret>",
+      "dashboard": {
+        "enabled": true,
+        "path": "nodekeep",
+        "download_url": "https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip",
+        "update_interval": "1d"
+      }
+    }
+  ]
+}
+```
+
+Start sing-box and open `http://127.0.0.1:9090/dashboard/` locally or `http://<server-IP>:<port>/dashboard/` from another device after enabling LAN access. Use the same scheme, host, and port for the API in **Setup**. Same-origin requests need no CORS entry. In sing-box 1.14.12, omitting `access_control_allow_origin` defaults to `*` for cross-origin requests.
+
+The following behavior comes from the [sing-box 1.14.12 API documentation](https://github.com/SagerNet/sing-box/blob/v1.14.12/docs/configuration/service/api.md) and [dashboard source](https://github.com/SagerNet/sing-box/blob/v1.14.12/service/api/dashboard.go). We have not tested direct downloads by sing-box or router deployments.
+
+- **First download.** Choose a new, empty `path`. If the directory contains files but no readable `.etag`, sing-box serves those files as-is and skips downloads and automatic updates.
+- **Version.** The example follows the latest release. To pin v4.0.0, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.0/nodekeep-dist.zip>.
+- **GitHub access.** If sing-box cannot reach GitHub directly, add `"http_client": {"detour": "<outbound-tag>"}` inside `dashboard`, using the tag of an outbound that can reach GitHub.
+- **Failed download.** The next attempt is scheduled one `update_interval` (default `1d`) from the start of the failed attempt. Restarting sing-box retries immediately if the directory is missing or empty, or if a managed update is already due.
+- **Changing the URL.** For a managed installation, sing-box schedules the next check from the modification time of `.etag`. Changing `download_url` alone does not force an immediate download. Wait for the next check or restart with a new, empty `path`.
 
 ### 2. First-visit Setup form
 
-1. Open the dashboard URL where you serve `dist/`. If no backend is saved yet, the **Setup** form appears.
+1. Open your self-hosted URL or the sing-box `/dashboard/` URL. If no backend is saved yet, the **Setup** form appears.
 2. Fill in the fields for **sing-box gRPC**:
    - **Protocol**: `HTTP` or `HTTPS`
-   - **Host**: domain or IP address without protocol or port (for example `127.0.0.1`)
+   - **Host**: defaults to `127.0.0.1` (the device running the browser). From another device, enter the sing-box server's LAN IP without protocol or port.
    - **Port**: numeric port from 1 to 65535 (for example `9090`)
    - **Secondary path (optional)**: reverse-proxy path starting with `/` (leave blank if unused)
    - **Label**: optional display name
@@ -118,7 +158,7 @@ To switch, reorder, add, edit, or delete backends later, open the backend select
 
 - **Password / Wrong password**: the backend rejected the credentials. Re-enter the exact `secret` from your sing-box config and click **Save** or **Retry**.
 - **Unreachable (browser offline)**: check your device network connection.
-- **Unreachable (backend unreachable)**: if the dashboard origin is missing from `access_control_allow_origin`, the browser only reports that the backend is unreachable. Check that `access_control_allow_origin` includes the exact dashboard scheme, host, and port with no trailing path. Also confirm host, port, protocol, and that sing-box 1.14+ is running.
+- **Unreachable (backend unreachable)**: for cross-origin requests, check that any configured `access_control_allow_origin` list includes the exact dashboard scheme, host, and port without a path. Also confirm host, port, protocol, and that sing-box 1.14+ is running.
 - **Timed out**: the backend did not respond in time; verify reachability, firewall rules, or reverse-proxy timeouts.
 - **Protocol mismatch**: the server responded, but it is not the sing-box native gRPC-Web API, or **Secondary path (optional)** is wrong. Legacy Clash/Mihomo/DAE endpoints are not supported.
 
