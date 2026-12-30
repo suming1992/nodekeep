@@ -2,7 +2,7 @@
 
 Use Rust 1.101.0, cached locked dependencies, synthetic data and test passwords.
 Only the pinned launcher in `src/launch.rs` may start the dedicated Chrome.
-Never run old scripts, including `browser-fixture.mjs`, `chrome.mjs` or external
+Never run retired browser scripts or external
 wrappers. Skip comparisons that cannot use this launcher. Never launch from an
 earlier revision or run Chrome with `--no-sandbox` outside the required
 `sandbox-exec` policy. Use loopback ports 48100–48199 only.
