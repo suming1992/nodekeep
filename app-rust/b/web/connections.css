@@ -255,3 +255,10 @@
  #connections[data-layout=table] #cn-geo-retry{order:3;margin-left:0}
  #connections[data-layout=table]:has(#cn-geo-retry:not([hidden])) #cn-search-box{flex-basis:calc(100% - 216px)}
 }
+
+/* Keep the GeoIP error below the wrapped toolbar and sticky table header.
+   Other notices keep their stack and take precedence when it grows. */
+body:has(#connections) #ui-messages > .failure[data-key=geo] {
+  position: absolute;
+  inset: max(100%, 152px) 0 auto;
+}
