@@ -85,6 +85,7 @@ impl Gpu{
 }
 #[derive(Default)]
 struct Routes{
+    flat_paths:batch::FlatPaths<Path2d>,
     points:Array,rows:Vec<f64>,cities:Vec<String>,dots:Vec<f64>,commands:Vec<f64>,
     font:String,colors:[Option<Vec<String>>;4],halos:[Option<Canvas>;3],hits:bool,
 }
@@ -102,6 +103,7 @@ impl View{
         }
     }
     fn resize(&mut self){
+        if self.flat{self.routes.flat_paths.clear()}
         let (w,h)=(self.root.client_width() as f64,self.root.client_height() as f64);
         if w==0.||h==0.{return}
         let scale=self.win.device_pixel_ratio().min(2.);
@@ -197,9 +199,13 @@ fn image(data:J)->R<Promise>{
 impl Renderer{
     pub fn update(&self,data:J){
         let mut v=self.0.borrow_mut();
-        v.flat=get(&data,"flat").is_truthy();v.space=get(&data,"space").is_truthy();
+        let flat=get(&data,"flat").is_truthy();
+        if v.flat!=flat{v.routes.flat_paths.clear()}
+        v.flat=flat;v.space=get(&data,"space").is_truthy();
         v.rotate=get(&data,"rotate").is_truthy();v.labels=get(&data,"labels").is_truthy();
         if let Ok(points)=get(&data,"points").dyn_into::<Array>(){
+            // Even a same-length update may change endpoints or direct grouping.
+            if v.flat{v.routes.flat_paths.clear()}
             v.updated=v.win.performance().map_or_else(Date::now,|p|p.now());
             if points.length()>0{
                 let pt=points.get(0);

@@ -19,13 +19,27 @@ impl View{
         r.hits=true;
         let colors=r.colors[stars as usize*2+dark as usize].get_or_insert_with(||colors::palette(stars,dark).into_iter()
             .map(|[r,g,b,a]|format!("rgba({r},{g},{b},{a})")).collect());
-        let mut paths:[Option<Path2d>;26]=std::array::from_fn(|_|None);
-        for c in r.commands[..count].chunks_exact(3){
-            let slot=&mut paths[c[0].abs() as usize-1];
-            if slot.is_none(){*slot=Some(Path2d::new()?)}
-            let path=slot.as_ref().unwrap();
-            if c[0]<0.{path.move_to(c[1],c[2])}else{path.line_to(c[1],c[2])}
-        }
+        let key=[self.home,self.lat,az,tilt,d,self.w,self.h,self.tx,self.ty,self.base];
+        let paths=if self.flat&&let Some(mut paths)=r.flat_paths.take(key){
+            for c in r.commands[..count].chunks_exact(3){
+                let index=c[0].abs() as usize-1;
+                if index!=12&&index!=25{continue}
+                let slot=&mut paths[index];
+                if slot.is_none(){*slot=Some(Path2d::new()?)}
+                let path=slot.as_ref().unwrap();
+                if c[0]<0.{path.move_to(c[1],c[2])}else{path.line_to(c[1],c[2])}
+            }
+            paths
+        }else{
+            let mut paths:[Option<Path2d>;26]=std::array::from_fn(|_|None);
+            for c in r.commands[..count].chunks_exact(3){
+                let slot=&mut paths[c[0].abs() as usize-1];
+                if slot.is_none(){*slot=Some(Path2d::new()?)}
+                let path=slot.as_ref().unwrap();
+                if c[0]<0.{path.move_to(c[1],c[2])}else{path.line_to(c[1],c[2])}
+            }
+            paths
+        };
         ctx.set_line_join("round");
         let strokes=|lit:bool,w:f64,opacity:f64,add:bool,offset:usize|->R{
             ctx.set_global_composite_operation(if add{"lighter"}else{"source-over"})?;
@@ -42,6 +56,7 @@ impl View{
         strokes(false,if stars{1.05}else{1.45},0.96,false,0)?;
         if stars{strokes(true,9.,1.,true,26)?}
         strokes(true,2.6,0.96,stars,0)?;
+        if self.flat{r.flat_paths.save(key,paths)}
         ctx.set_global_composite_operation("source-over")?;ctx.set_global_alpha(1.);
         let mut used=0;
         let children=self.names.children();

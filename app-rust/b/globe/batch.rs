@@ -7,6 +7,23 @@ use super::{acos,angle,cos,floor,pow,sin,K,PI};
 const STRIDE:usize=6;
 pub const COMMANDS:usize=3*(72+16);
 
+// Per-view flat projection only. The two traffic slots depend on phase.
+pub struct FlatPaths<T>(Option<([f64;10],[Option<T>;26])>);
+impl<T> Default for FlatPaths<T>{
+    fn default()->Self{Self(None)}
+}
+impl<T> FlatPaths<T>{
+    pub fn clear(&mut self){self.0=None}
+    pub fn take(&mut self,key:[f64;10])->Option<[Option<T>;26]>{
+        self.0.take().filter(|(last,_)|*last==key).map(|(_,paths)|paths)
+    }
+    pub fn save(&mut self,key:[f64;10],mut paths:[Option<T>;26]){
+        paths[12]=None;
+        paths[25]=None;
+        self.0=Some((key,paths));
+    }
+}
+
 struct Scene{
     flat:bool,home:f64,src:f64,d:f64,w:f64,h:f64,tx:f64,ty:f64,
     yaw:[f64;2],pitch:[f64;2],base:f64,phase:f64,
@@ -142,6 +159,25 @@ pub fn sun(day:f64,minutes:f64,home:f64,az:f64,tilt:f64)->[f64;3]{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn flat_paths_expire_and_exclude_both_traffic_slots(){
+        let mut cache=FlatPaths::default();
+        let key=[1.;10];
+        let paths=std::array::from_fn(Some);
+        cache.save(key,paths);
+        let reused=cache.take(key).unwrap();
+        for i in 0..26{assert_eq!(reused[i],(i!=12&&i!=25).then_some(i));}
+        for i in 0..key.len(){
+            cache.save(key,paths);
+            let mut changed=key;
+            changed[i]+=1.;
+            assert!(cache.take(changed).is_none());
+            assert!(cache.take(key).is_none());
+        }
+        cache.save(key,paths);
+        cache.clear();
+        assert!(cache.take(key).is_none());
+    }
     #[test]
     fn flat_overlap_and_directions(){
         let mut s=Scene{flat:true,home:0.,src:0.,d:5.,w:800.,h:400.,tx:0.,ty:0.,yaw:[0.,1.],pitch:[0.,1.],base:5.,phase:0.5};
