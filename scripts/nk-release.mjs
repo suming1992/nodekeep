@@ -568,7 +568,7 @@ class GitHubApi {
     const res = await this.rawFetch(url, {
       headers: {
         Authorization: `Bearer ${this.token}`,
-        Accept: 'application/octet-stream',
+        Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'NodeKeep-Release-Workflow',
       },
@@ -588,18 +588,16 @@ class GitHubApi {
       if (this.baseUrl === DEFAULT_API_BASE) {
         assert(/^https:\/\//.test(downloadUrl), 'artifact redirect must be HTTPS')
       }
+      // The short-lived URL is itself a credential. Do not retain it in logs
+      // or expose transport errors that may contain its path or query.
       const res2 = await this.rawFetch(downloadUrl, {
-        headers: { 'User-Agent': 'NodeKeep-Release-Workflow' }, // deliberately no Authorization header
+        headers: { 'User-Agent': 'NodeKeep-Release-Workflow' },
         redirect: 'follow',
-      })
-      this.requestLog.push({
-        method: 'GET',
-        url: safeUrl(downloadUrl),
-        status: res2.status,
-        kind: 'artifact-blob',
-      })
+      }).catch(() => fail('signed artifact request failed'))
+      this.requestLog.push({ method: 'GET', status: res2.status, kind: 'artifact-blob' })
       if (res2.status !== 200) fail(`artifact download failed with HTTP ${res2.status}`)
-      return Buffer.from(await res2.arrayBuffer())
+      const data = await res2.arrayBuffer().catch(() => fail('signed artifact read failed'))
+      return Buffer.from(data)
     }
     if (res.status === 200) return Buffer.from(await res.arrayBuffer())
     fail(`artifact download returned HTTP ${res.status}`)

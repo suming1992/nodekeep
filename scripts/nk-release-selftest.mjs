@@ -796,6 +796,9 @@ function makeMockServer(initialState) {
       const rest = pathname.slice(`${repoBase}/actions/artifacts/`.length)
       const [idPart, what] = rest.split('/')
       if (what === 'zip') {
+        if (!hasAuth) return sendJson(401, { message: 'missing authorization' })
+        if (req.headers.accept !== 'application/vnd.github+json')
+          return sendJson(415, { message: 'unsupported artifact media type' })
         if (fault.artifactDownload === 'no-redirect') {
           res.writeHead(200, { 'Content-Type': 'application/zip' })
           return res.end(state.outerZip)
@@ -813,6 +816,11 @@ function makeMockServer(initialState) {
       return sendJson(200, found)
     }
     if (req.method === 'GET' && pathname.startsWith('/_blob/artifact/')) {
+      if (fault.dropArtifactConnection) return res.destroy()
+      if (hasAuth || req.headers.cookie || req.headers['proxy-authorization'])
+        return sendJson(403, { message: 'credentials forwarded' })
+      if (url.searchParams.get('sig') !== SIGNED_QUERY_SECRET || fault.expiredArtifact)
+        return sendJson(403, { message: rawUrl })
       return (() => {
         res.writeHead(200, { 'Content-Type': 'application/zip' })
         res.end(state.outerZip)
@@ -1244,6 +1252,26 @@ async function runReleaseTests() {
     verifyWorkflow = yaml.parse(
       readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml'), 'utf8'),
     )
+    await withServer(makeFixture(REPO_ROOT), async (apiBase) => {
+      const endpoint = `${apiBase}/repos/${TARGET_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip`
+      const headers = { Authorization: `Bearer ${TEST_TOKEN}` }
+      const wrong = await fetch(endpoint, {
+        headers: { ...headers, Accept: 'application/octet-stream' },
+        redirect: 'manual',
+      })
+      assert.equal(wrong.status, 415)
+      check('artifact API rejects octet-stream with HTTP 415')
+      const redirect = await fetch(endpoint, {
+        headers: { ...headers, Accept: 'application/vnd.github+json' },
+        redirect: 'manual',
+      })
+      assert.equal(redirect.status, 302)
+      const location = redirect.headers.get('location')
+      assert(new URL(location).origin === apiBase)
+      const forwarded = await fetch(location, { headers, redirect: 'manual' })
+      assert.equal(forwarded.status, 403)
+      check('signed artifact endpoint rejects forwarded credentials')
+    })
     // Normal preflight + publish
     {
       const fixture = makeFixture(REPO_ROOT)
@@ -1689,6 +1717,22 @@ async function runReleaseTests() {
           allowedUploadOrigin: 'http://192.0.2.1:1',
         }),
       /loopback only/,
+    )
+    await preflightReject(
+      'expired signed artifact URL does not leak its path or signature',
+      (s) => {
+        s.faults.expiredArtifact = true
+      },
+      null,
+      /^artifact download failed with HTTP 403$/,
+    )
+    await preflightReject(
+      'signed artifact transport errors omit the entire URL',
+      (s) => {
+        s.faults.dropArtifactConnection = true
+      },
+      null,
+      /^signed artifact request failed$/,
     )
     await preflightReject('different workers', null, null, /worker mismatch/, (files) =>
       files.set('nodekeep-beta-sw.js', Buffer.from('different worker')),
