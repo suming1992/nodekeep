@@ -1,6 +1,9 @@
 # Changelog
 
-# Changelog
+## [4.0.2](https://github.com/suming1992/nodekeep/releases/tag/v4.0.2)
+
+- Clicking **Submit** immediately after editing the backend address now works on the first click.
+- Rust now handles the display of traffic charts, flow diagrams, themes and wallpapers. The appearance and controls are unchanged. Tooltips may shift by less than one pixel.
 
 ## [3.31.0](https://github.com/suming1992/zashboard/compare/v3.30.0...v3.31.0) (2026-12-16)
 
