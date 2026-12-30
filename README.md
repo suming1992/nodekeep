@@ -72,7 +72,7 @@ cat dist-build-info.txt
 
 Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.2` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
 
-Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. Do not place real API secrets in URLs, shared configs, or bookmarks.
+Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. We have not tested v4.0.2 on a real iPhone, on Windows or Android, or in Safari or Firefox. Do not place real API secrets in URLs, shared configs, or bookmarks.
 
 ## Connect sing-box native gRPC-Web
 
@@ -169,7 +169,7 @@ To switch, reorder, add, edit, or delete backends later, open the backend select
 - **Timed out**: the backend did not respond in time; verify reachability, firewall rules, or reverse-proxy timeouts.
 - **Protocol mismatch**: the server responded, but it is not the sing-box native gRPC-Web API, or **Secondary path (optional)** is wrong. Legacy Clash/Mihomo/DAE endpoints are not supported.
 
-## Upgrading from v4.0.0, beta.14, or v3.32.5
+## Upgrading from v4.0.1, v4.0.0, beta.14, or v3.32.5
 
 Serve `dist/` from the same protocol, host, port, and directory path so existing browser settings carry over automatically without clearing site data (backends, passwords, language, theme, background image, and icon settings are preserved in place; old data is not modified).
 
@@ -189,7 +189,7 @@ After replacing files online:
 
 ## Rollback
 
-Keep your complete previous verified directory (`v4.0.0`, `beta.14`, or `v3.32.5`) before upgrading.
+Keep your complete previous verified directory (`v4.0.1`, `v4.0.0`, `beta.14`, or `v3.32.5`) before upgrading.
 
 - Replace the entire directory with the previous verified package in one step.
 - **Do not clear browser site data.** Your previous backends, passwords, and settings remain intact, though changes made in the Rust edition are not written back to `beta.14` or `v3.32.5`.
@@ -206,7 +206,7 @@ Keep your complete previous verified directory (`v4.0.0`, `beta.14`, or `v3.32.5
 - With no filters active, disconnecting all connections while the list is paused also closes connections that arrived during the pause.
 - After reconnecting, unpaused logs reflect what the backend resends.
 
-For additional edge cases, offline switching details, and unverified scenarios, see [docs/offline-switch.md](docs/offline-switch.md).
+For additional edge cases and offline switching details, see [docs/offline-switch.md](docs/offline-switch.md).
 
 ## Build and source history
 
