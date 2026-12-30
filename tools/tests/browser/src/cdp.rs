@@ -158,7 +158,6 @@ impl Browser {
         Self::connect(Process::start(false)?)
     }
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn launch_webgl() -> Result<Self> {
         Self::connect(Process::start(true)?)
     }

@@ -465,3 +465,67 @@ fn immediate_submit() -> Result<()> {
 
 #[path="display.rs"]
 mod display;
+
+fn globe_site()->Result<Site>{
+    let dir=PathBuf::from(std::env::var_os("NODEKEEP_GLOBE_DIST").ok_or_else(||bad("NODEKEEP_GLOBE_DIST"))?);
+    Site::checked(&dir)
+}
+
+#[test]
+#[ignore="local package only, no browser"]
+fn globe_assets()->Result<()>{
+    let site=globe_site()?;
+    let prefix=format!("/assets/{}/lazy/",site.release()?);
+    let js=site.file(&(prefix.clone()+"globe.js"),false);
+    let code=std::str::from_utf8(&js.body).map_err(|_|bad("binding encoding"))?;
+    assert!(code.contains("export function mount(")&&code.contains("initSync"));
+    assert!(!code.lines().any(|l|l.trim_start().starts_with("import ")));
+    assert!(!code.contains("snippets/"));
+    assert!(site.file(&(prefix+"earth.wasm"),false).body.starts_with(b"\0asm"));
+    Ok(())
+}
+
+#[test]
+#[ignore="one approved synthetic SwiftShader globe launch only"]
+fn globe_card()->Result<()>{
+    check_window()?;
+    let site=globe_site()?;
+    let server=Server::serve(None,move|r|if r.path=="/seed"{
+        Response::new(200,"text/html","<title>Seed</title>")
+    }else{site.file(&r.path,false)})?;
+    let mut state=mock::State::default();
+    state.token=Some("synthetic-test".into());
+    let backend=mock::Mock::mounted(state,None,"/edge")?;
+    let mut b=Browser::launch_webgl()?;
+    let p=b.page()?;
+    let origin=server.url();
+    b.viewport(&p,1280,800,false,1)?;
+    b.goto(&p,&format!("{origin}/seed"))?;
+    b.wait(&p,"title")?;
+    assert!(b.storage(&p,&origin)?.is_empty());
+    let cards=["ChartsCard","NetworkCard","EarthGlobeCard","TopologyCharts","ConnectionHistory"]
+        .map(|card|json!({"card":card,"visible":card=="EarthGlobeCard"}));
+    for (key,value) in [
+        ("overview-card-order",json!(cards).to_string()),("split-overview-page","true".into()),
+        ("auto-theme","false".into()),("default-theme","light".into()),("auto-ip-check","false".into()),
+        ("auto-connection-check","false".into()),("language","en-US".into())
+    ]{b.store(&p,&origin,&format!("config/{key}"),&value)?;}
+    b.goto(&p,&format!("{origin}/?type=singbox&hostname=127.0.0.1&port={}&secondaryPath=%2Fedge&label=Globe&secret=synthetic-test",backend.server.port))?;
+    b.wait(&p,"#connection-status[data-phase=online]")?;
+    b.goto(&p,&format!("{origin}/#/overview"))?;
+    let consent="#earth-center button[data-city=download]";
+    b.wait(&p,consent)?;
+    assert_eq!(b.text(&p,"#earth-center strong")?.as_deref(),Some("Download the local city database?"));
+    for mode in ["2d","3d"]{
+        b.click_selector(&p,&format!("#ov-earth-{mode}"))?;
+        b.wait(&p,&format!("#ov-earth[data-map='{mode}']"))?;
+        thread::sleep(Duration::from_millis(1100));
+    }
+    b.goto(&p,&format!("{origin}/#/connections"))?;
+    b.wait(&p,"body:not(:has(#ov-earth))")?;
+    b.goto(&p,&format!("{origin}/#/overview"))?;
+    b.wait(&p,consent)?;
+    assert_eq!(b.dropped_events(),0);
+    b.close_page(p)?;
+    b.close()
+}
