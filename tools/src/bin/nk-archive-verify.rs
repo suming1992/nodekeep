@@ -75,3 +75,7 @@ fn main() -> ExitCode {
         Err(err) => { eprintln!("nk-archive-verify: {err}"); ExitCode::FAILURE }
     }
 }
+
+#[cfg(test)]
+#[path = "nk-archive-verify/legacy.rs"]
+mod legacy;
