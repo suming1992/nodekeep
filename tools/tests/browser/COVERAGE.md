@@ -8,7 +8,7 @@ The protected update matrix uses missing, HTML, wrong bytes, truncated WASM and 
 
 | Old line | Call | Route | Replacement or reason |
 |---:|---|---|---|
-| 282 | assert | A | Aggregate of 32 records now split into mixed import, disabled empty host, saved invalid URL repair and authenticated login. No per-URL login, old edit route, exact probe count or single-field feedback. The form and storage model changed. |
+| 282 | assert | A | Aggregate of 32 records now split into mixed import, disabled empty host, saved invalid URL repair and authenticated login. Of ten persisted invalid addresses, only `http:///x/api` is exercised today. No per-URL login, old edit route, exact probe count or single-field feedback. The form and storage model changed. |
 
 ## app-rust/b/tests/review-cache-limits.mjs
 

@@ -211,12 +211,53 @@ Then select a single approved test using the same command form as above.
 Reserve ports 48130–48134, 48140 and 48150 inside the approved range.
 Read [the assertion map](COVERAGE.md) for combined checks and omissions.
 
+### Known timing limits
+
+The activation wait matches a worker under the scope without identifying
+the new version. A delayed message from the old worker can end the wait
+early and cause a false failure. The subsequent version and cache checks
+still reject the wrong release. A version label in an old tab only detects
+an unexpected refresh. It does not establish that every resource still loads.
+
+After an address edit, clicking Submit during the roughly 400 ms debounce
+or the following automatic probe can do nothing. Enter in the setup input
+still submits. This dashboard behavior remains unchanged. Compare a quick
+click and Enter in separate fresh forms, then click after the button becomes
+available. Check the authenticated request and saved record. See
+166/test/REPORT.md (T2) for the observed timeout and successful delayed click.
+
 ### Manual review before release or any offline worker change
 
-Check interrupted installs with an incomplete cache and with a committed
-cache retaining its marker. Review recovery after forced termination,
-waiting-update contention and browser history restoration. Recheck upgrades
-and rollback from v3.32.5 and beta.14. Historical runs do not verify the
-current worker. Also review duplicate release IDs, unusual MIME and index
-errors, the old Vue coexistence and return-path cases if supported again,
-and card inheritance variants. No legacy test scripts are permitted.
+Use the approval, isolation and shutdown checks above for every launch.
+Use a fresh test profile per route, synthetic credentials and a loopback
+server. Keep the same origin and profile across each transition. Record
+release IDs, response hashes, worker state and cache keys before and after.
+A cold offline check means stopping the site, confirming connection refusal
+and reopening with the same profile. Keep the local mock running if needed.
+Do not run archived scripts. If a fault needs unavailable instrumentation,
+record it as untested. Evidence paths below are relative to the private
+nodekeep-verify archive. R stands for 86/b/review-rollover-recovery.
+
+| Prerequisite | Action | Expected result | Earlier record |
+|---|---|---|---|
+| Three active generations and a disposable worker interruption fixture | Interrupt a fourth install after the rollover marker but before the index. Verify no pending install remains. Serve the next build. | The orphan disappears before the next waiting slot is used. All three old caches survive unchanged until clients close. The next release opens offline. | R/recovery-orphan.json |
+| A committed fourth generation with a leftover marker | Interrupt after the index is written and activation completes, before marker cleanup. Verify the old active worker and no waiting worker, then install another version. | The committed cache retains its bytes, the next update activates and both versions remain usable offline. | R/recovery-active.json |
+| A fourth generation already waiting with old tabs open | Offer a fifth version, stop the site, close all but one old tab, then close the last. | The fifth cannot displace the waiting worker. The fourth takes over only after the last client closes. | R/rolling.json |
+| An installed release and a server able to pause a WASM response | Hold the next WASM during navigation, reload, release it and navigate back from outside the scope. | The old page opens while blocked and stays on its version until refreshed. A new navigation after activation opens the new release. Record history restoration separately. | R/rolling.json |
+| A known cache snapshot and a disposable server with a conflicting response | Serve altered icon bytes under the same release ID and request an update. | Verification rejects the collision and the original snapshot is identical. | R/rolling.json |
+| A working old install and an independent fresh origin | In turn serve index 404, incorrect release ID, wrong index bytes or bad WASM as octet-stream. Repeat under a nested mount. | The installed page still opens offline, the candidate leaves no cache and a fresh visit fails visibly. Repair the response and verify the upgrade. | R/update-eight-root.json, R/update-octet-wrong.json |
+| Old and new releases with optional assets | Warm one optional asset, leave another cold, upgrade and disconnect the site. Inspect an old tab and a new page. | Required assets verify and both pages stay usable. Record which optional files remain available separately from required files. | 166/dev/cache-final.log and 166/dev/octet-final.log |
+| Each of v3.32.5 and beta.14, separately at / and /panel/ | Save a backend, password, dark theme and language. Replace the site with v4.0.1, refresh and cold-open offline. | The panel shows v4.0.1, reconnects, preserves old keys and migrates settings into settings-v2. Both upgrades were tested with the current worker logic. | 134/test/RELEASE-4.0.1-REPORT.md §5b |
+| A retained previous package and a working upgraded profile | Restore the previous package on the same path, refresh and cold-open offline, then upgrade again. | Each step shows the intended version without losing credentials or preferences. Record rollback to Vue separately from upgrades. | 134/test/RELEASE-4.0.1-REPORT.md §5a for 4.0.x, 118/test/STAGE7-RETRY120-61BFDC5F-REPORT.md §1.3 for an earlier candidate and Vue |
+| Old stable card settings and a reversed beta order | Seed both with the storage API. Open card settings, toggle one, reload and compare the original raw keys. Repeat without beta keys. | Beta takes priority when present. Supported cards retain order and visibility. The toggle persists and original keys stay unchanged. Audit same-value writes by source review. | 7d1b3421 test/overview-card-order.mjs (historical specification) |
+| One saved invalid endpoint per clean profile | Seed each of the ten historical strings, observe requests before editing, repair it and reload. | No connection to the invalid target, no extra record and the original ID survives repair. | 7d1b3421 app-rust/b/tests/review-address.mjs, 166/dev/original4.log (obsolete form failures) |
+
+The interrupted-install records above use early workers. Repeat those
+checks against the release candidate. If legacy deployments return, also
+review the following retired cases.
+
+| Prerequisite | Action | Expected result | Earlier record |
+|---|---|---|---|
+| Adjacent Vue and Rust scopes and a build with a configurable return link | Change only the link, deploy and open both scopes offline. | The release ID changes, the link points to the new path and Vue cache bytes and unrelated entries stay unchanged. | R/rolling.json |
+| The old unbounded cache format and several open clients | Upgrade from the pre-limit build, keep tabs open, disconnect and then close them. | Old pages remain usable until the final close. The bounded worker then activates and cleans up. | R/migration.json |
+| A pre-protection worker and a broken entry | Observe the online entry during the fault, stop the site and reopen. | Record the historical online exposure separately. Offline access must retain the old release. | 86/b/review-fixes/update-transition.json |
