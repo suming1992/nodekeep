@@ -416,20 +416,31 @@ impl Card{
         let c=self.clone();
         spawn_local(async move{
             let result=c.mount().await;
+            if !c.current_mount(){return}
             c.state.borrow_mut().starting=false;
-            if !c.live(){return}
             if let Err(e)=result{c.failed(message(&e)=="WebGL");return}
             c.view(J::NULL);c.texture(false);c.texture(true);
             if c.state.borrow().db.is_truthy(){c.locate()}
             else if c.cached().await.is_err()&&c.live(){c.consent(true)}
         })
     }
+    // start serializes attempts on a card. A replacement has a different Rc.
+    fn current_mount(self:&Rc<Self>)->bool{
+        self.live()&&self.state.borrow().starting&&CURRENT.with_borrow(|slot|
+            slot.as_ref().is_some_and(|card|Rc::ptr_eq(card,self)))
+    }
     async fn mount(self:&Rc<Self>)->Result{
         for api in ["ResizeObserver","IntersectionObserver","MutationObserver","AbortController","Path2D","matchMedia"]{
             if !get(&global(),api).is_function(){return Err(J::NULL)}
         }
         let modules=run(&bridge(),"loadGlobe",&[]).await?;
-        if !self.live(){return Ok(())}
+        if !self.current_mount(){return Ok(())}
+        let module=get(&modules,"0");
+        let compiled=get(&modules,"1").dyn_into::<js_sys::WebAssembly::Module>()?;
+        let opts:J=js_sys::Object::new().into();
+        if !Reflect::set(&opts,&"module_or_path".into(),&compiled)?{return Err(J::NULL)}
+        run(&module,"default",&[opts]).await?;
+        if !self.current_mount(){return Ok(())}
         let canvas=query(&self.root,".earth-gl").ok_or(J::NULL)?;
         let weak=Rc::downgrade(self);
         let lost=Listener::new(&canvas,"webglcontextlost",move|e|{
@@ -444,12 +455,8 @@ impl Card{
             if let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok())&&let Ok(new)=el.clone_node(){let _=el.replace_with_with_node_1(&new);}
             if retry{later(&c,1000,Card::start)}else{c.failed(false)}
         })?;
-        let module=get(&modules,"0");
-        let opts:J=js_sys::Object::new().into();
-        set(&opts,"module",get(&modules,"1"));
-        call(&module,"initSync",&[opts])?;
         let renderer=call(&module,"mount",&[self.root.clone().into()])?;
-        if !self.live(){let _=call(&renderer,"close",&[]);return Ok(())}
+        if !self.current_mount(){let _=call(&renderer,"close",&[]);return Ok(())}
         self.loss.replace(Some(lost));
         self.state.borrow_mut().renderer=renderer;
         Ok(())

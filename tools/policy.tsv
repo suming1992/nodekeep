@@ -27,7 +27,7 @@ app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原�
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
-app-rust/b/web/boot.js	da332e87128522aae65c68e0abf4a3d69f988c01	197 地球卡片迁入 Rust，沿用加载与存储接口
+app-rust/b/web/boot.js	dfc9b6477f1b0d74e4c02a0097a12efbce56568e	197 仅更正地球共享实例与独立挂载状态的注释
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon.ico	03429b61419000325dc411174a90e2737c42e9f9	保留 原有配置、协议或静态资源

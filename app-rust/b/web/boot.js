@@ -475,7 +475,7 @@ async function cityReader(file,staged=false){
   }catch(e){unlock();throw e}
 }
 const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
-// One import and compilation per document. Each mount owns its renderer and WASM instance.
+// One shared WASM instance per document. Each mount owns its renderer state.
 let globeModule,earthModule
 async function importGlobe(js){
   const url=URL.createObjectURL(new Blob([js],{type:'text/javascript'}))
