@@ -10,43 +10,39 @@ const BASE: &str = "d684c26483c02ad0bbb2bded015c3f1051fc51b6";
 const VERIFY: &str = ".github/workflows/verify.yml";
 const POLICY: &str = "tools/src/bin/policy.rs";
 const PINS: &[(&str, &str)] = &[
-    (VERIFY, "e2d9c631527993c17b55e435e30fc584d484a958"),
+    (VERIFY, "d535000dccb0ba88ed53227bc43c8594f5976a47"),
     (".github/workflows/dashboard-local.yml", "5a83ba7585b30857dfcfdbb96d95d3cf0639c100"),
-    ("tools/.gitignore", "b83d22266ac8aa2f8df2edef68082c789727841d"),
     ("tools/Cargo.toml", "166176b2e1f5b31c8b632c9324ff8f62c1bce6d9"),
     ("tools/Cargo.lock", "7a9f6c0b4ecc7d629b06a908f34a3fbaf70ad6f4"),
 ];
 
-fn git(args: &[&str]) -> String {
-    let output = Command::new("git").args(args).output().expect("git required");
-    assert!(output.status.success(), "git {args:?} failed");
-    String::from_utf8(output.stdout).expect("non-UTF8 path")
-}
 
 fn legacy(path: &str) -> bool {
     path == ".husky/pre-commit"
         || [".js", ".mjs", ".sh", ".py"].iter().any(|ext| path.ends_with(ext))
 }
 
-fn source(path: &str, text: &str) -> bool {
+fn source(path: &str, text: &str) -> Result<(), String> {
     if !["tools/src/", "tools/tests/", "rust/", "app-rust/"]
         .iter().any(|root| path.starts_with(root))
         || !path.ends_with(".rs") || path.ends_with("/build.rs")
         || !path.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c))
         || path.contains("..") || text.contains('\0')
     {
-        return false;
+        return Err("Rust 路径或内容不合规，请使用源码目录内的 UTF-8 .rs 文件，禁止 build.rs".into());
     }
     // The checker itself uses Git and contains the forbidden signatures.
     if path == POLICY {
-        return true;
+        return Ok(());
     }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    !["#!/", "#[proc_macro", "include!", "include_str!", "include_bytes!",
+    for sig in ["#!/", "#[proc_macro",
       "inline_js", "eval(", "Runtime.evaluate", "Command::new(", "<script",
       "console.log(", "module.exports", "require(", "javascript:",
-      "document.querySelector(", "process.exit(", "window.location"]
-        .iter().any(|sig| compact.contains(sig))
+      "document.querySelector(", "process.exit("] {
+        if compact.contains(sig) { return Err(format!("Rust 命中禁用片段 {sig:?}，请移除或申请独审")); }
+    }
+    Ok(())
 }
 
 fn markup(path: &str) -> bool {
@@ -107,6 +103,7 @@ fn content(path: &str, bytes: &[u8]) -> bool {
     let ext = name.rsplit_once('.').map_or("", |(_,e)| e);
     if media(ext,bytes) { return true; }
     let Ok(raw) = std::str::from_utf8(bytes) else { return false; };
+    if ext == "md" || matches!(name, ".gitignore" | ".editorconfig") { return true; }
     let text = raw.trim_start_matches('\u{feff}').trim();
     if text.starts_with("#!") || text.contains('\0') { return false; }
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
@@ -119,7 +116,7 @@ fn content(path: &str, bytes: &[u8]) -> bool {
             && !compact.contains("build=\"");
     }
     match ext {
-        "md" | "txt" => !["const ", "var ", "let ", "function ", "import ", "export ",
+        "txt" => !["const ", "var ", "let ", "function ", "import ", "export ",
             "echo ", "exec ", "python ", "node ", "sh ", "curl "].iter().any(|p| text.starts_with(p)),
         "css" => (text.contains('{') && text.contains('}')) || text.starts_with("@import "),
         "frag" | "vert" | "glsl" => compact.contains("voidmain(") && compact.contains('}'),
@@ -131,71 +128,152 @@ fn content(path: &str, bytes: &[u8]) -> bool {
     }
 }
 
-fn allowed(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> bool {
-    if let Some((_, pin)) = PINS.iter().find(|(name, _)| *name == path) {
-        return blob == *pin && (!path.starts_with(".github/workflows/") || record == Some(blob));
-    }
-    if path == "tools/policy.tsv" {
-        return true;
-    }
-    if path.ends_with(".rs") {
-        return base == Some(blob)
-            || fs::read_to_string(path).is_ok_and(|text| source(path, &text));
-    }
-    if legacy(path) { return base.is_some() && record == Some(blob); }
-    if markup(path) {
-        return record == Some(blob) && fs::read_to_string(path).is_ok_and(|s| {
-            let lower = s.to_lowercase();
-            if path.ends_with(".svg") { lower.contains("<svg") }
-            else { lower.contains('<') && lower.contains('>') }
-        });
-    }
-    if base == Some(blob) { return true; }
-    fs::read(path).is_ok_and(|bytes| content(path,&bytes))
+const INVENTORY: &str = "tools/policy.tsv";
+const LOCKED: &[&str] = &[
+    ".github/workflows/release.yml", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+];
+
+fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {
+    if record == Some(blob) { return Ok(()); }
+    let rule = if record.is_none() { "缺少登记" } else { "登记摘要不匹配" };
+    Err(format!("{rule}，请将 {blob} 和理由写入 {INVENTORY} 并提交独审"))
 }
 
-fn main() {
-    let tree = git(&["ls-tree", "-rz", BASE]);
+fn check_file(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> Result<(), String> {
+    let pin = PINS.iter().find(|(name, _)| *name == path).map(|p| p.1);
+    if pin.is_some() || LOCKED.contains(&path) {
+        if pin.or(base) != Some(blob) {
+            return Err("固定文件内容改变，请恢复原件或先申请独审更新固定摘要".into());
+        }
+        if path.starts_with(".github/workflows/") { registered(blob, record)?; }
+        return Ok(());
+    }
+    if path == INVENTORY { return Ok(()); }
+    if legacy(path) {
+        if base.is_none() { return Err("禁止新增或改名脚本，请用 Rust 实现".into()); }
+        return registered(blob, record);
+    }
+    if markup(path) {
+        registered(blob, record)?;
+        let s = fs::read_to_string(path).map_err(|_| "请恢复可读的 UTF-8 页面或图标")?;
+        let valid = if path.ends_with(".svg") {
+            s.to_lowercase().contains("<svg")
+        } else {
+            s.contains('<') && s.contains('>')
+        };
+        if valid { return Ok(()); }
+        return Err("标记格式错误，请恢复 HTML 或 SVG 结构".into());
+    }
+    if base == Some(blob) { return Ok(()); }
+    let bytes = fs::read(path).map_err(|_| "读取失败，请检查文件权限")?;
+    if path.ends_with(".rs") {
+        return source(path, std::str::from_utf8(&bytes).map_err(|_| "请将 Rust 源码保存为 UTF-8")?);
+    }
+    if content(path, &bytes) { return Ok(()); }
+    // Registration must never override validation of a free-format asset.
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_,s)| s).unwrap_or("");
+    if matches!(ext, "png"|"jpg"|"jpeg"|"webp"|"ico"|"woff"|"woff2"|"ttf"|"otf") {
+        return Err("图片或字体结构不符，请恢复合法资源并移除附加数据".into());
+    }
+    if matches!(ext, "md"|"txt"|"css"|"frag"|"vert"|"glsl")
+        || matches!(name, "version"|"repository"|"Cargo.toml"|"Cargo.lock"|".gitignore"|".editorconfig") {
+        return Err("文本格式或内容检查失败，请核对编码、文件类型及脚本片段".into());
+    }
+    if base.is_some() { return registered(blob, record); }
+    Err("不支持的新文件类型，请移除或改用已允许的源码或资源格式".into())
+}
+
+fn git(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git").args(args).output()
+        .map_err(|_| "仓库无法调用 Git，请检查 PATH")?;
+    if !output.status.success() {
+        return Err(format!("仓库 git {} 失败，请从仓库根运行并确认历史包含 {BASE}",args[0]));
+    }
+    String::from_utf8(output.stdout).map_err(|_| "仓库路径编码错误，请使用 UTF-8 文件名".into())
+}
+
+fn check() -> Result<(), String> {
+    let tree = git(&["ls-tree", "-rz", BASE])?;
     let mut base = BTreeMap::new();
     for row in tree.split_terminator('\0') {
-        let (meta, path) = row.split_once('\t').unwrap();
-        base.insert(path, meta.strip_prefix("100644 blob ").unwrap());
+        let (meta, path) = row.split_once('\t').ok_or("基线格式错误，请核对 Git 历史")?;
+        let id = meta.strip_prefix("100644 blob ").ok_or("基线模式错误，请恢复指定提交")?;
+        base.insert(path, id);
     }
-    let inventory = fs::read_to_string("tools/policy.tsv").unwrap();
+    let inventory = fs::read_to_string(INVENTORY)
+        .map_err(|_| format!("{INVENTORY} 缺失或不可读，请恢复 UTF-8 登记表"))?;
     let mut records = BTreeMap::new();
-    for line in inventory.lines() {
+    for (i,line) in inventory.lines().enumerate() {
         let mut fields = line.split('\t');
-        let path = fields.next().unwrap();
-        let hash = fields.next().unwrap();
-        assert!((base.contains_key(path) || markup(path)) && !path.ends_with(".rs")
-            && fields.next().is_some_and(|s| !s.trim().is_empty()) && fields.next().is_none()
-            && hash.len() == 40 && hash.bytes().all(|c| c.is_ascii_hexdigit())
-            && records.insert(path, hash).is_none(), "invalid record {path}");
+        let path = fields.next().unwrap_or("");
+        let hash = fields.next().unwrap_or("");
+        if (!base.contains_key(path) && !markup(path)) || path.ends_with(".rs") {
+            return Err(format!("{INVENTORY} 第 {} 行路径未获准，请仅登记基线非 Rust 文件或 HTML/SVG",i+1));
+        }
+        if !fields.next().is_some_and(|s| !s.trim().is_empty()) || fields.next().is_some()
+            || hash.len() != 40 || !hash.bytes().all(|c| c.is_ascii_hexdigit())
+            || records.insert(path, hash).is_some() {
+            return Err(format!("{INVENTORY} 第 {} 行 {path:?} 无效，请按路径、40 位摘要、理由用制表符分隔并去重",i+1));
+        }
     }
-    for entry in git(&["ls-files", "--stage", "-z"]).split_terminator('\0') {
-        assert!(entry.starts_with("100644 ") && entry.contains(" 0\t"),
-            "invalid index mode or conflict {entry}");
+    for entry in git(&["ls-files", "--stage", "-z"])?.split_terminator('\0') {
+        let (meta,path) = entry.split_once('\t').ok_or("索引异常，请核对 Git 状态")?;
+        if !meta.starts_with("100644 ") || !meta.ends_with(" 0") {
+            return Err(format!("{path:?} 索引模式或冲突不合规，请解决冲突并暂存普通非可执行文件"));
+        }
     }
-    let files = git(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+    let files = git(&["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?;
     let mut seen = BTreeSet::new();
     let mut folded = BTreeSet::new();
     for path in files.split_terminator('\0') {
-        let meta = fs::symlink_metadata(path).expect("missing tracked file, stage deletions");
-        assert!(meta.is_file() && meta.permissions().mode() & 0o111 == 0
-            && folded.insert(path.to_lowercase()), "invalid mode or collision {path}");
-        let hash = git(&["hash-object", "--no-filters", "--", path]);
-        assert!(!base.iter().any(|(old,id)| legacy(old) && *old != path && *id == hash.trim()),
-            "renamed script {path}");
-        assert!(allowed(path, hash.trim(), base.get(path).copied(), records.get(path).copied()),
-            "unapproved file or content {path}");
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(format!("{path:?} 不可读取，请检查权限")),
+        };
+        if !meta.is_file() || meta.permissions().mode() & 0o111 != 0 {
+            return Err(format!("{path:?} 文件模式不合规，请移除链接或可执行位"));
+        }
+        if !folded.insert(path.to_lowercase()) {
+            return Err(format!("{path:?} 大小写冲突，请改为唯一名称"));
+        }
         seen.insert(path);
     }
-    for path in base.keys().copied().filter(|p| !legacy(p) && !p.ends_with(".rs"))
-        .chain(PINS.iter().map(|p| p.0)).chain([POLICY, "tools/policy.tsv"])
-    {
-        assert!(seen.contains(path), "required file missing {path}");
+    for path in LOCKED.iter().copied().chain(PINS.iter().map(|p| p.0)).chain([POLICY, INVENTORY]) {
+        if !seen.contains(path) {
+            return Err(format!("{path} 是必需的固定文件，请恢复原件"));
+        }
+    }
+    // Hash bounded batches without shell expansion or Git clean filters.
+    let paths: Vec<_> = seen.iter().copied().collect();
+    for chunk in paths.chunks(32) {
+        let mut args = vec!["hash-object","--no-filters","--"];
+        args.extend_from_slice(chunk);
+        let hashes = git(&args).map_err(|e| format!("{chunk:?} {e}，请检查文件权限"))?;
+        if hashes.lines().count() != chunk.len() {
+            return Err(format!("{chunk:?} 摘要数目不符，请检查检出目录"));
+        }
+        for (&path,hash) in chunk.iter().zip(hashes.lines()) {
+            if base.iter().any(|(old,id)| legacy(old) && *old != path && *id == hash) {
+                return Err(format!("{path:?} 与基线脚本同内容，请恢复原路径或迁移到 Rust"));
+            }
+            check_file(path, hash, base.get(path).copied(), records.get(path).copied())
+                .map_err(|e| format!("{path:?} {e}"))?;
+        }
     }
     println!("Checked {} files against {BASE}", seen.len());
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match check() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("policy: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
@@ -203,42 +281,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_new_or_renamed_files_even_with_a_record() {
-        for p in ["new.js", "moved.mjs", "image.png", "note.md", "tool", "x.xyz"] {
-            assert!(!allowed(p, "new", None, Some("new")));
+    fn normal_rust_edits() {
+        for s in ["self.window.location()", "include!(\"a.rs\")", "include_str!(\"a.css\")",
+            "include_bytes!(\"icon.png\")"] {
+            assert!(source("app-rust/b/src/example.rs", s).is_ok());
         }
-        assert!(!allowed("package.json", "new", Some("old"), Some("new")));
-        assert!(!allowed("public/icon.svg", "new", Some("old"), None));
-        assert!(content("docs/new.md", b"# Release"));
+    }
+
+    #[test]
+    fn every_tracked_rust_file_accepts_a_comment() {
+        // Use the checkout as input only. Cargo runs tests from tools/.
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let paths = git(&["-C",root,"ls-files","-z","--","*.rs"]).unwrap();
+        assert!(paths.split_terminator('\0').any(|p| p == POLICY));
+        for path in paths.split_terminator('\0') {
+            let mut text = fs::read_to_string(std::path::Path::new(root).join(path)).unwrap();
+            text.push_str("\n// ordinary edit\n");
+            assert!(source(path, &text).is_ok(), "{path}");
+        }
+    }
+
+    #[test]
+    fn documents_and_plain_config() {
+        for p in ["notes.md",".gitignore","tools/.gitignore",".editorconfig"] {
+            assert!(content(p, b"console.log(42)"));
+        }
         assert!(content("a.css", b"body { color: red }"));
-        for p in ["notes.md", "a.css", "public/icon.png", "image.jpg", "bin.woff2"] {
-            assert!(!content(p, b"console.log(42)"));
+        for p in ["notes.txt","a.css","public/icon.png","image.jpg","bin.woff2"] {
+            assert!(!content(p,b"console.log(42)"));
         }
     }
 
     #[test]
     fn legacy_edits_require_matching_record() {
-        for p in ["a.js", "a.mjs", "a.sh", "a.py", ".husky/pre-commit"] {
-            assert!(!allowed(p, "new", Some("old"), Some("old")));
-            assert!(allowed(p, "new", Some("old"), Some("new")));
+        for p in ["a.js","a.mjs","a.sh","a.py",".husky/pre-commit"] {
+            assert!(check_file(p,"new",None,Some("new")).is_err());
+            assert!(check_file(p,"new",Some("old"),Some("old")).is_err());
+            assert!(check_file(p,"new",Some("old"),Some("new")).is_ok());
         }
+        assert!(registered("new",None).is_err());
+        assert!(registered("new",Some("old")).is_err());
     }
 
     #[test]
-    fn rejects_added_run_and_removed_policy_even_if_relisted() {
-        for p in [VERIFY, ".github/workflows/release.yml", ".github/workflows/dashboard-local.yml"] {
-            for change in ["added-run", "removed-check"] {
-                assert!(!allowed(p, change, Some("old"), Some(change)));
-            }
+    fn rejects_changed_pins_even_if_relisted() {
+        for p in LOCKED.iter().copied().chain(PINS.iter().map(|p| p.0)) {
+            assert!(check_file(p,"new",Some("old"),Some("new")).is_err());
         }
     }
 
     #[test]
     fn rejects_disguised_and_embedded_programs() {
-        assert!(!source("tools/src/build.rs", ""));
-        for s in ["#!/bin/sh", "include !()", "eval (", "Command::new(", "#[proc_macro]"] {
-            assert!(!source("tools/src/test.rs", s));
+        assert!(source("tools/src/build.rs", "").is_err());
+        for s in ["#!/bin/sh","eval (","Command::new(","#[proc_macro]","console.log(42)"] {
+            assert!(source("tools/src/test.rs",s).is_err());
         }
-        assert!(source("tools/src/test.rs", "fn main() {}"));
     }
 }

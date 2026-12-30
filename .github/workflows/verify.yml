@@ -19,6 +19,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: rustc -V
       - name: Compile source policy with the runner Rust toolchain
         run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
       - name: Check tracked sources and workflow pins
