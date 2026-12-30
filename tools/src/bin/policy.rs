@@ -14,7 +14,7 @@ const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
 const GET: &str = "tools/src/bin/nk-release/get.rs";
 const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const LAUNCH: &str = "tools/tests/browser/src/launch.rs";
-const LAUNCH_BLOB: &str = "6c31613b8b08b5bb0ac647dc39b733f0c63089a2";
+const LAUNCH_BLOB: &str = "86f9faf8ea373dd5d8b8dc70de1cd63f5dc369b1";
 const PINS: &[(&str, &str)] = &[
     (LAUNCH, LAUNCH_BLOB),
     ("tools/tests/browser/Cargo.toml", "b695a11e186a5c17627312fa9b75d2e92c77e090"),
@@ -329,7 +329,16 @@ mod tests {
         let text = fs::read_to_string(std::path::Path::new(root).join(LAUNCH)).unwrap();
         assert!(source("tools/tests/browser/src/other.rs", &text).is_err());
         assert!(check_file(LAUNCH, "changed", None, Some("changed")).is_err());
-        assert!(source(LAUNCH, &text.replace("--headless=new", "--other")).is_err());
+        assert_eq!(text.matches("Command::new(").count(), 1);
+        for guard in [
+            "/usr/bin/sandbox-exec", "--headless=new", "--use-mock-keychain",
+            "--password-store=basic", "--remote-debugging-address=127.0.0.1",
+            "(deny process-exec*)", "(deny signal)", "(deny file-write*)",
+            "(deny mach-lookup", "GoogleUpdater", "Chrome framework=",
+        ] {
+            assert!(text.contains(guard), "missing {guard}");
+            assert!(source(LAUNCH, &text.replace(guard, "--other")).is_err());
+        }
     }
 
     #[test]

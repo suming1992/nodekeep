@@ -7,7 +7,17 @@ use std::{
 };
 const CHROME: &str = "/Users/apple/.local/share/nodekeep-dev/Google Chrome.app/Contents/MacOS/Google Chrome";
 const BASE: &str = "/private/tmp";
-fn policy(profile: &std::path::Path) -> String {
+const VERSIONS: &str = "/Users/apple/.local/share/nodekeep-dev/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions";
+fn checked_version(target: &std::path::Path) -> Result<&str> {
+    let v = target.to_str().ok_or_else(|| bad("Chrome version encoding"))?;
+    if v.split('.').count() != 4
+        || !v.split('.').all(|n| n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_ok())
+    {
+        return Err(bad("unexpected Chrome framework version"));
+    }
+    Ok(v)
+}
+fn policy(profile: &std::path::Path, version: &str) -> String {
     let mut rules = String::from(
         r#"(version 1)(allow default)
 (deny file-write* (subpath "/Users/apple"))
@@ -15,7 +25,7 @@ fn policy(profile: &std::path::Path) -> String {
 (deny file-read* (subpath "/Users/apple/Documents")(subpath "/Users/apple/Desktop")(subpath "/Users/apple/.ssh")(subpath "/Users/apple/.config")(subpath "/Users/apple/Library/Keychains"))
 (allow file-read* (literal "/Users/apple")(literal "/Users/apple/.local")(literal "/Users/apple/.local/share")(literal "/Users/apple/.local/share/nodekeep-dev"))
 (allow file-read* (subpath "/Users/apple/.local/share/nodekeep-dev/Google Chrome.app"))
-(deny file-read* file-write* (subpath "/Users/apple/Library/Application Support/Google/Chrome")(subpath "/Users/apple/Library/Application Support/Microsoft Edge")(subpath "/Users/apple/Library/Safari"))
+(deny file-read* file-read-data file-write* (subpath "/Users/apple/Library/Application Support/Google/Chrome")(subpath "/Users/apple/Library/Application Support/Microsoft Edge")(subpath "/Users/apple/Library/Safari"))
 (deny network-outbound (remote ip "*:*"))
 (allow network-outbound "#,
     );
@@ -32,6 +42,7 @@ fn policy(profile: &std::path::Path) -> String {
 (allow file-write* (subpath "{profile}") (literal "/dev/null"))
 (deny file-read-data (subpath "/private/tmp") (subpath "/Volumes"))
 (allow file-read-data (subpath "{profile}"))
+(deny file-read* file-read-data file-write* (subpath "{profile}/Keychains")(subpath "{profile}/Library/Keychains")(subpath "/Library/Keychains")(subpath "/System/Library/Keychains")(subpath "/private/var/Keychains"))
 (deny signal)
 (allow signal (target same-sandbox))
 (deny appleevent-send)
@@ -41,9 +52,19 @@ fn policy(profile: &std::path::Path) -> String {
 (allow network-bind {local})
 (allow network-inbound {local})
 (deny process-exec*)
-(allow process-exec* (subpath "/Users/apple/.local/share/nodekeep-dev/Google Chrome.app"))
-(deny process-exec* (regex #"/GoogleUpdater\.app/"))
+(allow process-exec* (literal "{CHROME}"))
 "#));
+    for suffix in ["", " (GPU)", " (Renderer)"] {
+        let helper = format!("Google Chrome Helper{suffix}");
+        rules.push_str(&format!(
+            "(allow process-exec* (literal \"{VERSIONS}/{version}/Helpers/{helper}.app/Contents/MacOS/{helper}\"))\n"
+        ));
+    }
+    rules.push_str(r#"
+(deny process-exec* (regex #"/GoogleUpdater\.app/"))
+(deny file-read* file-read-data file-write* (regex #"/[Kk]eychains/") (regex #"\.keychain(-db)?($|-)"))
+(deny mach-lookup (global-name-regex #"^com\.apple\.(security|Security|secd|keychain|Keychain|trustd|authd|LocalAuthentication)") (global-name-regex #"[Kk]eychain"))
+"#);
     rules
 }
 pub(crate) struct Process {
@@ -79,7 +100,17 @@ impl Process {
         if !self.profile.symlink_metadata()?.is_dir() {
             return Err(bad("profile replaced"));
         }
+        // No separate --version invocation. Refuse unknown layouts before exec.
+        let current = fs::read_link(PathBuf::from(VERSIONS).join("Current"))?;
+        let version = checked_version(&current)?;
+        if fs::canonicalize(CHROME)? != std::path::Path::new(CHROME)
+            || fs::canonicalize(PathBuf::from(VERSIONS).join(version))?
+                != PathBuf::from(VERSIONS).join(version)
+        {
+            return Err(bad("redirected Chrome installation"));
+        }
         let port = listener.local_addr()?.port();
+        eprintln!("sandbox-exec Chrome framework={version} loopback={port}");
         self.port = port;
         drop(listener);
         self.child = Some(
@@ -89,7 +120,7 @@ impl Process {
                 .env("TMPDIR", &self.profile)
                 .args([
                     "-p",
-                    &policy(&self.profile),
+                    &policy(&self.profile, version),
                     CHROME,
                     "--headless=new",
                     "--no-sandbox",
@@ -155,10 +186,13 @@ impl Process {
                     })
                     .filter(|p| p.starts_with("/devtools/browser/"))
                     .ok_or_else(|| bad("debug endpoint"))?;
-                return Ok((
-                    v["Browser"].as_str().unwrap_or_default().into(),
-                    path.into(),
-                ));
+                let browser = v["Browser"].as_str().ok_or_else(|| bad("missing Browser"))?;
+                let reported = browser.strip_prefix("Chrome/")
+                    .or_else(|| browser.strip_prefix("HeadlessChrome/"))
+                    .ok_or_else(|| bad("unexpected Browser"))?;
+                checked_version(std::path::Path::new(reported))?;
+                eprintln!("CDP Browser={browser} loopback={}", self.port);
+                return Ok((browser.into(), path.into()));
             }
             thread::sleep(Duration::from_millis(40));
         }
@@ -204,6 +238,21 @@ impl Drop for Process {
             eprintln!("cleanup: {e}")
         }
     }
+}
+#[test]
+fn offline_policy() {
+    use std::path::Path;
+    for invalid in ["", "1.2.3", "1.2.3.", "1.2.3.4/../", "1.2.3.4\"()", "+1.2.3.4"] {
+        assert!(checked_version(Path::new(invalid)).is_err());
+    }
+    let v = checked_version(Path::new("123.0.4.5")).unwrap();
+    let rules = policy(Path::new("/private/tmp/nodekeep-test-1-2"), v);
+    assert_eq!(rules.matches("(allow process-exec*").count(), 4);
+    assert!(rules.contains(&format!("(allow process-exec* (literal \"{CHROME}\"))")));
+    assert!(rules.contains("/123.0.4.5/Helpers/Google Chrome Helper (Renderer).app/"));
+    assert!(rules.contains("(deny mach-lookup"));
+    assert!(rules.contains("(deny file-read* file-read-data file-write* (regex #\"/[Kk]eychains"));
+    assert!(rules.contains("(deny process-exec* (regex #\"/GoogleUpdater"));
 }
 #[test]
 #[ignore = "isolated Chrome only"]
