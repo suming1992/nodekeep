@@ -108,7 +108,8 @@ impl Logs {
     // A single frame is one transaction. All fallible work precedes reset,
     // sequence assignment and publication, including JS label replacement.
     pub fn accept(&mut self, batch: Log, reconnect: bool) -> Result<(), JsValue> {
-        let reset = reconnect || batch.reset;
+        // Paused snapshots survive replay, including an empty reset frame.
+        let reset = !self.paused && (reconnect || batch.reset);
         let received = batch.messages.len();
         let threshold = self.cfg.threshold();
         let mut sequence = self.sequence;

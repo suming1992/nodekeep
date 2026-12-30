@@ -152,14 +152,15 @@ impl Session {
         backend.endpoint = endpoint;
         self.data.logs.remember([backend.password.as_str()]);
         // Cancel the previous availability check, including on A-B-A switches.
-        self.stop();
+        let same = crate::metrics::same_source(self.profile.as_ref().map(identity), identity(&backend));
+        self.stop_inner(same && self.data.logs.paused);
         // stop detached all listeners and requested close. Old generations
         // need no close handshake before a new session starts.
         self.closing.clear();
         fn identity(b: &Backend) -> (&str, &str, &str) {
             (&b.id, &b.endpoint, &b.password)
         }
-        if !crate::metrics::same_source(self.profile.as_ref().map(identity), identity(&backend)) {
+        if !same {
             self.reset_backend();
         }
         let cfg = self.data.logs.cfg.clone();
@@ -205,10 +206,12 @@ impl Session {
         }
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self) { self.stop_inner(false); }
+
+    fn stop_inner(&mut self, preserve_logs: bool) {
         self.log_retry = Retry::default();
         self.subscribed = false;
-        self.data.logs.start();
+        if !preserve_logs { self.data.logs.start(); }
         self.generation += 1;
         self.in_flight=Default::default();
         self.recovery_deadline = None;
