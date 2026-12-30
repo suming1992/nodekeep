@@ -347,3 +347,82 @@ fn mutations_and_abrupt_end() -> Result<()> {
     }
     Ok(())
 }
+
+/// Replay the same initial row and two pushes over both transports.
+fn pushed_frames(port: u16, local: Option<&Mock>) -> Result<Vec<String>> {
+    let mut connections = post(port, "SubscribeConnections", &EMPTY_REQUEST)?;
+    let mut logs = post(port, "SubscribeLog", &EMPTY_REQUEST)?;
+    for response in [&mut connections, &mut logs] {
+        let (line, headers) = head(response)?;
+        assert!(line.starts_with("HTTP/1.1 200 "));
+        assert_eq!(headers["transfer-encoding"], "chunked");
+        assert_eq!(headers["content-type"], CONTENT_TYPE);
+    }
+    let mut ws_connections = open(port, "SubscribeConnections")?;
+    let mut ws_logs = open(port, "SubscribeLog")?;
+    let mut rows = Vec::new();
+    let mut capture = |label: &str, http: &mut BufReader<TcpStream>,
+                       socket: &mut BufReader<TcpStream>| -> Result<Vec<u8>> {
+        let data = chunk(http)?;
+        let (opcode, payload) = message(socket)?;
+        rows.push(format!("HTTP {label} {}", hex(&data)));
+        rows.push(format!("WS {label} {opcode:02x} {}", hex(&payload)));
+        assert_eq!(opcode, 2);
+        assert_eq!(payload, data);
+        let decoded = frames(&data)?;
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].0, 0);
+        Ok(decoded[0].1.to_vec())
+    };
+    let first = capture("initial", &mut connections, &mut ws_connections)?;
+    assert_eq!(ConnectionEvents::decode(first.as_slice())?.events[0].id, "sim-1");
+    if let Some(mock) = local {
+        wait_for(Duration::from_secs(1), Duration::from_millis(5), || {
+            Ok(mock.state.lock().unwrap().active("SubscribeLog") == 2)
+        })?;
+        let mut state = mock.state.lock().unwrap();
+        let row = ConnectionRow {
+            id: "sim-2".into(), domain: "sim-beta.test".into(),
+            downlink: 5400000, uplink: 24000, rule: "direct".into(),
+            ..Default::default()
+        };
+        state.events(ConnectionEvents {
+            events: vec![ConnectionEvent {
+                id: row.id.clone(), connection: Some(row), ..Default::default()
+            }], reset: false,
+        }, true);
+        let messages = [(3, "info line alpha"), (4, "warn line beta"), (3, "info line gamma")]
+            .into_iter().map(|(level, text)| LogMessage {
+                level, message: format!("sim diag {text}"),
+            }).collect();
+        assert_eq!(state.publish("SubscribeLog", &Log { messages, reset: false }), 2);
+    }
+    let next = capture("new", &mut connections, &mut ws_connections)?;
+    assert_eq!(ConnectionEvents::decode(next.as_slice())?.events[0].id, "sim-2");
+    let logs = capture("logs", &mut logs, &mut ws_logs)?;
+    assert_eq!(Log::decode(logs.as_slice())?.messages.len(), 3);
+    for (name, mut socket) in [("connections", ws_connections), ("logs", ws_logs)] {
+        ws::send(socket.get_mut(), true, 8, &[])?;
+        let (op, bytes) = message(&mut socket)?;
+        assert_eq!(op, 8);
+        rows.push(format!("WS {name} close {op:02x} {}", hex(&bytes)));
+    }
+    Ok(rows)
+}
+
+#[test]
+#[ignore = "requires the isolated legacy server on 48186 and timed pushes"]
+fn compare_legacy_pushes() -> Result<()> {
+    let legacy = pushed_frames(48186, None)?;
+    let mut state = State::default();
+    state.connections = vec![ConnectionRow {
+        id: "sim-1".into(), domain: "sim-alpha.test".into(), downlink: 120000,
+        rule: "rule-sim".into(), ..Default::default()
+    }];
+    let mock = Mock::start(state, None)?;
+    let rust = pushed_frames(mock.server.port, Some(&mock))?;
+    for row in &legacy { println!("legacy {row}"); }
+    for row in &rust { println!("rust {row}"); }
+    assert_eq!(legacy, rust);
+    Ok(())
+}

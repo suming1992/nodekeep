@@ -356,6 +356,25 @@ impl Browser {
                 .map(String::from),
         )
     }
+    /// Read descendant text nodes, without evaluating code or entering shadow trees.
+    pub fn text(&mut self, p: &Page, selector: &str) -> Result<Option<String>> {
+        let id = self.node(p, selector)?;
+        if id == 0 {
+            return Ok(None);
+        }
+        let result = self.send(
+            Some(p),
+            "DOM.describeNode",
+            json!({"nodeId": id, "depth": -1, "pierce": false}),
+        )?;
+        descendant_text(&result["node"]).map(Some)
+    }
+
+    pub fn title(&mut self, p: &Page) -> Result<String> {
+        let raw = self.text(p, "head > title")?.unwrap_or_default();
+        Ok(html_title(&raw))
+    }
+
     pub fn click_selector(&mut self, p: &Page, selector: &str) -> Result<()> {
         let id = self.node(p, selector)?;
         self.send(Some(p), "DOM.scrollIntoViewIfNeeded", json!({ "nodeId" : id }))?;
@@ -677,4 +696,51 @@ fn exercise() -> Result<()> {
     assert!(browser.goto(& reopened, "http://192.0.2.1:48100/").is_err());
     assert!(browser.goto(& reopened, "http://127.0.0.1:48099/").is_err());
     browser.close()
+}
+
+fn html_title(raw: &str) -> String {
+    raw.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn descendant_text(node: &Value) -> Result<String> {
+    let mut out = String::new();
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        match current["nodeType"].as_u64() {
+            Some(3 | 4) => {
+                out.push_str(current["nodeValue"].as_str().ok_or_else(|| bad("text node"))?);
+            }
+            Some(1) => {
+                let children = match current.get("children") {
+                    Some(v) => v.as_array().ok_or_else(|| bad("DOM children"))?.as_slice(),
+                    None => &[],
+                };
+                if let Some(count) = current.get("childNodeCount")
+                    && count.as_u64() != Some(children.len() as u64)
+                {
+                    return Err(bad("incomplete DOM subtree"));
+                }
+                pending.extend(children.iter().rev());
+            }
+            Some(7 | 8) => {}
+            _ => return Err(bad("unexpected DOM node")),
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn synthetic_dom_responses() -> Result<()> {
+    let result = json!({"node":{"nodeType":1, "childNodeCount":3, "children":[
+        {"nodeType":3,"nodeValue":"NodeKeep "},
+        {"nodeType":8,"nodeValue":"ignored"},
+        {"nodeType":1,"children":[{"nodeType":3,"nodeValue":"加载失败。\n请重新加载。"}]}
+    ],"shadowRoots":[{"nodeType":3,"nodeValue":"ignored"}]}});
+    assert_eq!(descendant_text(&result["node"])?, "NodeKeep 加载失败。\n请重新加载。");
+    assert_eq!(html_title(" \tLocal\n fault\r "), "Local fault");
+    assert_eq!(descendant_text(&json!({"nodeType":1,"childNodeCount":0}))?, "");
+    assert!(descendant_text(&json!({"nodeType":1,"childNodeCount":1})).is_err());
+    assert!(descendant_text(&json!({"nodeType":3})).is_err());
+    assert!(descendant_text(&Value::Null).is_err());
+    Ok(())
 }
