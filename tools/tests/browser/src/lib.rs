@@ -49,3 +49,6 @@ pub fn check_window() -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scenarios;

@@ -314,3 +314,45 @@ impl Site {
     }
 }
 pub type Requests = Arc<Mutex<Vec<Request>>>;
+
+#[cfg(test)]
+impl Site {
+    pub(crate) fn checked(root: &Path) -> Result<Self> {
+        let site = Site::load(root)?;
+        let id = site.release()?;
+        let files = &site.0;
+        let worker = std::str::from_utf8(&files["sw.js"]).map_err(|_| bad("worker encoding"))?;
+        assert_eq!(files["nodekeep-beta-sw.js"], worker.as_bytes());
+        let prefix = format!("assets/{id}/");
+        let mut sums = BTreeMap::new();
+        let mut optional = BTreeMap::new();
+        for (name, bytes) in files {
+            if name.starts_with("assets/") { assert!(name.starts_with(&prefix)); }
+            if let Some(key) = name.strip_prefix(&format!("{prefix}lazy/")) {
+                optional.insert(key, json!([bytes.len(), digest(bytes)]));
+            } else if !name.starts_with(&format!("{prefix}fonts/"))
+                && !name.starts_with("licenses/")
+                && !matches!(name.as_str(), "LICENSE" | "THIRD_PARTY_NOTICES.md" |
+                    "THIRD_PARTY_NOTICES.txt" | "sw.js" | "nodekeep-beta-sw.js") {
+                sums.insert(format!("./{name}"), digest(bytes));
+            }
+        }
+        assert_eq!((sums.len(), optional.len()), (22, 8));
+        let checks = worker.lines().find_map(|l| l.strip_prefix("const checksums = "))
+            .ok_or_else(|| bad("checksums"))?;
+        let actual: BTreeMap<String,String> = serde_json::from_str(checks)?;
+        assert_eq!(actual, sums);
+        // Reconstruct the packager's asset order with the entry page last.
+        let entry = sums.remove("./index.html").unwrap();
+        let mut ordered = serde_json::to_string(&sums)?;
+        ordered.pop();
+        ordered.push_str(&format!(",\"./index.html\":\"{entry}\"}}"));
+        let template = include_str!("../../../../app-rust/b/web/sw.js");
+        let expected = template.replace("@RELEASE@", id)
+            .replace("'@OPTIONAL@'", &serde_json::to_string(&optional)?)
+            .replace("'@CHECKSUMS@'", &ordered);
+        if expected != worker { return Err(bad("worker template or manifest differs")); }
+        println!("{} {id} required=22 optional=8 worker={}", root.display(), digest(worker.as_bytes()));
+        Ok(site)
+    }
+}

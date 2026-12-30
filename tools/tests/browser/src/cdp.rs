@@ -468,7 +468,7 @@ impl Browser {
             return Err(bad("field is not editable"));
         }
         self.send(Some(p), "DOM.focus", json!({"nodeId":id}))?;
-        if self.node(p, ":focus:is(input,textarea)")? != id {
+        if self.node(p, &format!(":is({selector}):focus:is(input,textarea)"))? == 0 {
             return Err(bad("expected a focused input or textarea"));
         }
         self.chord(p, "a", 65, 4)?;
@@ -477,8 +477,7 @@ impl Browser {
     pub fn fill(&mut self, p: &Page, selector: &str, value: &str) -> Result<()> {
         self.clear(p, selector)?;
         if !value.is_empty() {
-            let focused = self.node(p, ":focus:is(input,textarea)")?;
-            if focused == 0 || focused != self.node(p, selector)? {
+            if self.node(p, &format!(":is({selector}):focus:is(input,textarea)"))? == 0 {
                 return Err(bad("field lost focus"));
             }
             self.input(p, value)?;
@@ -838,4 +837,13 @@ fn page_event_cleanup() {
     for _ in 0..4096 { feed.record(json!({"sessionId":"live"})); }
     feed.forget("live".into());
     assert_eq!(feed.dropped, 1);
+}
+
+#[cfg(test)]
+impl Browser {
+    pub(crate) fn update_worker(&mut self, p: &Page, scope: &str) -> Result<()> {
+        if !local(scope) { return Err(bad("worker scope")); }
+        self.send(Some(p), "ServiceWorker.updateRegistration", json!({"scopeURL":scope}))?;
+        Ok(())
+    }
 }

@@ -641,6 +641,9 @@ fn stream(s: &mut Socket, ws: bool, rx: mpsc::Receiver<Push>) -> Result<bool> {
 }
 impl Mock {
     pub fn start(state: State, port: Option<u16>) -> Result<Self> {
+        Self::mounted(state, port, "")
+    }
+    pub(crate) fn mounted(state: State, port: Option<u16>, mount: &'static str) -> Result<Self> {
         let state = Arc::new(Mutex::new(state));
         let shared = state.clone();
         let server = Server::start(
@@ -656,7 +659,7 @@ impl Mock {
                     .split('?')
                     .next()
                     .unwrap()
-                    .strip_prefix(&format!("{SERVICE}/")) else {
+                    .strip_prefix(&format!("{mount}{SERVICE}/")) else {
                     let mut v = Response::new(
                         404,
                         "application/json",
