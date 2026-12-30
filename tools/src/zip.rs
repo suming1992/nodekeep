@@ -149,3 +149,10 @@ pub fn extract(entries: &[Entry<'_>]) -> Result<Files> {
     }
     Ok(files)
 }
+
+pub(super) fn check_streams(entries: &[Entry<'_>]) -> Result<()> {
+    for entry in entries.iter().filter(|e| !e.dir() && !e.stored()) {
+        reject!(super::deflate::check(entry.payload).is_none(), "invalid deflate data: {}", entry.name);
+    }
+    Ok(())
+}

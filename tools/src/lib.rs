@@ -14,6 +14,7 @@ macro_rules! reject {
 }
 
 mod zip;
+mod deflate;
 
 pub fn sha256(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -81,6 +82,7 @@ pub fn outer(data: &[u8], expected: &[&str]) -> Result<Files> {
         .zip(sorted(expected.iter().copied())) {
         reject!(*a != b, "unexpected or missing artifact archive entry: {a}");
     }
+    zip::check_streams(&entries)?;
     zip::extract(&entries)
 }
 
