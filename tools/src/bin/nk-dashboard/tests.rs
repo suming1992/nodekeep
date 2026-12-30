@@ -27,6 +27,21 @@ fn reject_dirty_untracked_and_ignored_inputs() -> Result<()> {
 }
 
 #[test]
+fn reject_changed_commit_before_writing_info() -> Result<()> {
+    let repo = Temp::new()?;
+    process::fixture(&repo.0)?;
+    let mut before = process::checkout(&repo.0)?;
+    // Keep the branch and abbreviated SHA identical to isolate the full commit check.
+    let last = before.head.pop().unwrap();
+    before.head.push(if last == '0' { '1' } else { '0' });
+    let out = Temp::new()?;
+    let err = finish(&config(), &before, &out.0, &repo.0).unwrap_err();
+    assert_eq!(err.to_string(), "checkout changed during packaging");
+    assert!(!out.0.join(INFO).exists());
+    Ok(())
+}
+
+#[test]
 fn version_and_destination() -> Result<()> {
     for bad in ["01.0.0", "4.0.1\n", "1.2", "1.2.3-beta.01", "1.2.3-beta", "1.2.3-rc.0"] {
         assert!(!valid_version(bad));

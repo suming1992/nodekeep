@@ -36,7 +36,10 @@ impl std::error::Error for Measuring {}
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Result<Self> {
-        let path = std::path::absolute(env::temp_dir())?.join(format!("nk-{}-{}",
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::path::absolute(env::temp_dir())?.join(format!("nk-{}-{id}-{}",
             std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos()));
         fs::create_dir(&path)?;
         Ok(Self(path))
@@ -109,14 +112,23 @@ impl Config {
     }
 }
 
+fn create_output(dir: &Path) -> Result<()> {
+    fs::create_dir(dir).map_err(|e| format!(
+        "cannot create output directory {} (choose a new directory): {e}", dir.display()).into())
+}
+
 fn package(cfg: &Config, source: &Checkout, dir: &Path, requested: &str) -> Result<()> {
     ensure!(requested == cfg.version, "version must match app-rust/b/version");
-    fs::create_dir(dir)?;
+    create_output(dir)?;
     build(cfg, &dir.join("dist"))?;
     archive::write_zip(dir)?;
     let digest = sha256(&fs::read(dir.join(ZIP))?);
     fs::write(dir.join(SHA), format!("{digest}  {ZIP}\n"))?;
-    ensure!(source == &process::checkout(Path::new("."))?, "checkout changed during packaging");
+    finish(cfg, source, dir, Path::new("."))
+}
+
+fn finish(cfg: &Config, source: &Checkout, dir: &Path, root: &Path) -> Result<()> {
+    ensure!(source == &process::checkout(root)?, "checkout changed during packaging");
     let info = metadata::local(cfg, source, dir)?;
     fs::write(dir.join(INFO), info)?;
     metadata::verify(cfg, source, dir)?;
@@ -124,6 +136,8 @@ fn package(cfg: &Config, source: &Checkout, dir: &Path, requested: &str) -> Resu
 }
 
 fn run() -> Result<()> {
+    ensure!(Path::new(APP).is_dir(), "run nk-dashboard from the repository root (expected {APP} in {})",
+        env::current_dir()?.display());
     let cfg = Config::load()?;
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
@@ -153,7 +167,7 @@ fn main() {
 
 fn build(cfg: &Config, out: &Path) -> Result<()> {
     let fonts = fonts::read(env::var_os("NODEKEEP_FONT_ARCHIVE").as_deref().map(Path::new))?;
-    fs::create_dir(out)?;
+    create_output(out)?;
     let stage = Temp::new()?;
     process::build(&stage.0)?;
     assets::stage(cfg, &stage.0, out, fonts)

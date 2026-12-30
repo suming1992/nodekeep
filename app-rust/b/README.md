@@ -181,6 +181,8 @@ reset marker. The mobile dock does not change the desktop preference.
 
 ## 正式版构建和本机复核
 
+web/index.html 中的 `@RELEASE@` 版本占位符固定为 12 处。增删带版本路径的资源时，同步调整 tools/src/bin/nk-dashboard/assets.rs 中 index.html 的预期数量，否则打包会停止。
+
 仓库名和不带 v 的版本号分别保存在 app-rust/b/repository 和 app-rust/b/version，各为单行纯文本，不加末尾换行。设置页的“查看发布”打开发布列表，不检查更新。
 
 本机预备 Rust 1.101.0、wasm32-unknown-unknown、锁文件对应的 Cargo 缓存、wasm-bindgen 0.2.130 和 Git。将 NODEKEEP_FONT_ARCHIVE 指向已有的 v4.0.0-beta.14 正式 dist.zip。在干净提交执行 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package 新目录` 和 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify 新目录`。本机始终不可分发。解压目录 dist/、符号目录 app-rust/b/target/symbols/ 不上传。ZIP 按路径排序、时间与权限固定、不压缩，避免系统压缩库差异。字体按需加载，苹方仅用设备已有字体。

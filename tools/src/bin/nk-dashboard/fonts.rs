@@ -58,7 +58,33 @@ pub fn verify(out: &Path, prefix: &Path, fonts: &Assets) -> Result<()> {
 }
 
 pub fn read(path: Option<&Path>) -> Result<Assets> {
-    load(&fs::read(path.ok_or("missing font archive")?)?)
+    let path = path.ok_or("set NODEKEEP_FONT_ARCHIVE to the beta.14 dist.zip path")?;
+    let data = fs::read(path).map_err(|e| format!("cannot read NODEKEEP_FONT_ARCHIVE {}: {e}", path.display()))?;
+    load(&data)
+}
+
+#[test]
+fn reject_changed_font_bytes() -> Result<()> {
+    let dir = Temp::new()?;
+    let prefix = Path::new("assets");
+    let fonts = vec![("fonts/a.woff".into(), vec![1])];
+    fs::create_dir_all(dir.0.join("assets/fonts"))?;
+    let file = dir.0.join("assets/fonts/a.woff");
+    fs::write(&file, [1])?;
+    verify(&dir.0, prefix, &fonts)?;
+    fs::write(file, [2])?;
+    assert_eq!(verify(&dir.0, prefix, &fonts).unwrap_err().to_string(), "unknown font");
+    Ok(())
+}
+
+#[test]
+fn reject_missing_font() -> Result<()> {
+    let dir = Temp::new()?;
+    let fonts = vec![("fonts/a.woff".into(), vec![1]), ("fonts/b.woff".into(), vec![2])];
+    fs::create_dir_all(dir.0.join("assets/fonts"))?;
+    fs::write(dir.0.join("assets/fonts/a.woff"), [1])?;
+    assert_eq!(verify(&dir.0, Path::new("assets"), &fonts).unwrap_err().to_string(), "missing font");
+    Ok(())
 }
 
 #[test]

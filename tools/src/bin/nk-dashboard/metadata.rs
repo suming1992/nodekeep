@@ -61,7 +61,7 @@ pub fn verify(cfg: &Config, source: &Checkout, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn context(cfg: &Config, source: &Checkout, get: impl Fn(&str) -> Option<String>) -> Result<()> {
+fn context(cfg: &Config, source: &Checkout, os: &str, get: impl Fn(&str) -> Option<String>) -> Result<()> {
     let head = &source.head;
     ensure!(head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
         "invalid checkout SHA");
@@ -76,6 +76,7 @@ fn context(cfg: &Config, source: &Checkout, get: impl Fn(&str) -> Option<String>
     ] {
         ensure!(get(key).as_deref() == Some(value), "incorrect workflow context: {key}");
     }
+    ensure!(os == "linux", "requires hosted Linux runner");
     Ok(())
 }
 
@@ -87,9 +88,7 @@ pub(super) fn promote(text: &str) -> String {
 }
 
 pub fn official(cfg: &Config, source: &Checkout, dir: &Path) -> Result<()> {
-    context(cfg, source, |key| env::var(key).ok())?;
-    ensure!(cfg!(target_os = "linux"),
-        "requires hosted Linux runner");
+    context(cfg, source, env::consts::OS, |key| env::var(key).ok())?;
     verify(cfg, source, dir)?;
     let info = dir.join(INFO);
     let expected = local(cfg, source, dir)?;
@@ -118,25 +117,27 @@ mod tests {
             ("GITHUB_REF", MAIN), ("GITHUB_SHA", &head),
         ];
         let get = |k: &str| vars.iter().find(|(key,_)| k == *key).map(|(_,v)| v.to_string());
-        context(&cfg, &source, get).unwrap();
+        context(&cfg, &source, "linux", get).unwrap();
+        assert_eq!(context(&cfg, &source, "macos", get).unwrap_err().to_string(),
+            "requires hosted Linux runner");
         for (wrong,_) in vars {
-            assert!(context(&cfg, &source, |k| if k == wrong { Some("other".into()) } else { get(k) }).is_err(), "{wrong}");
+            assert!(context(&cfg, &source, "linux", |k| if k == wrong { Some("other".into()) } else { get(k) }).is_err(), "{wrong}");
         }
         source.reference = "refs/heads/test".into();
-        assert!(context(&cfg, &source, get).is_err());
+        assert!(context(&cfg, &source, "linux", get).is_err());
         source.reference = MAIN.into();
         for bad in ["A".repeat(40), "a".repeat(39)] {
             source.head = bad;
-            assert!(context(&cfg, &source, get).is_err());
+            assert!(context(&cfg, &source, "linux", get).is_err());
         }
         source.head = good;
         cfg.version = "0.0.0-local".into();
-        assert!(context(&cfg, &source, get).is_err());
+        assert!(context(&cfg, &source, "linux", get).is_err());
         cfg.version = "4.0.1-beta.1".into();
-        assert!(context(&cfg, &source, get).is_err());
+        assert!(context(&cfg, &source, "linux", get).is_err());
         cfg.version = "4.0.1".into();
         cfg.repository = "fork/nodekeep".into();
-        assert!(context(&cfg, &source, get).is_err());
+        assert!(context(&cfg, &source, "linux", get).is_err());
     }
 
     #[test]
