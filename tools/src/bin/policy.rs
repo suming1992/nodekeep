@@ -14,7 +14,7 @@ const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
 const PINS: &[(&str, &str)] = &[
     (PROCESS, PROCESS_BLOB),
     (VERIFY, "d535000dccb0ba88ed53227bc43c8594f5976a47"),
-    (".github/workflows/dashboard-local.yml", "5a83ba7585b30857dfcfdbb96d95d3cf0639c100"),
+    (".github/workflows/dashboard-local.yml", "5365f1f51af12d173c382d81389b47e4c7e5d459"),
     ("tools/Cargo.toml", "166176b2e1f5b31c8b632c9324ff8f62c1bce6d9"),
     ("tools/Cargo.lock", "7a9f6c0b4ecc7d629b06a908f34a3fbaf70ad6f4"),
 ];

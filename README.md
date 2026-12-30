@@ -205,12 +205,12 @@ For additional edge cases, offline switching details, and unverified scenarios, 
 
 ## Build and source history
 
-The current dashboard is built from [app-rust/b](app-rust/b/README.md). For a local verification archive, use a clean checkout with Node.js 24, Python 3.10+, Rust 1.101.0 with the wasm32-unknown-unknown target, wasm-bindgen 0.2.130 and cached Cargo dependencies. Set `NODEKEEP_FONT_ARCHIVE` to the original v4.0.0-beta.14 `dist.zip` for its pinned fonts. From the repository root, run the following commands with a new output directory outside the checkout.
+The current dashboard is built from [app-rust/b](app-rust/b/README.md). For a local verification archive, use a clean checkout with Git, Rust 1.101.0 with the wasm32-unknown-unknown target, wasm-bindgen 0.2.130 and cached dependencies for both app-rust/b and tools. Set `NODEKEEP_FONT_ARCHIVE` to the original v4.0.0-beta.14 `dist.zip` for its pinned fonts. From the repository root, run the following commands with a new output directory outside the checkout.
 
 ```sh
 out=$(mktemp -d)/dashboard
-sh scripts/package-dashboard.sh "$out"
-node scripts/dashboard-selftest.mjs "$out"
+cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package "$out"
+cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify "$out"
 ```
 
 Local archives are for verification only. See the [release process](docs/release-process.md) for the official build and checks. The root pnpm manifest supports verification and development tools.

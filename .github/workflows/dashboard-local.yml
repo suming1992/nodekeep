@@ -24,10 +24,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "$(node scripts/dashboard-config.mjs repository)"
+          test "$GITHUB_REPOSITORY" = "$(cat app-rust/b/repository)"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           gh release download v4.0.0-beta.14 --repo "$GITHUB_REPOSITORY" --pattern dist.zip --output "$NODEKEEP_FONT_ARCHIVE"
-          python3 -B -c 'import sys; sys.path.insert(0, "app-rust/b"); import package; package.beta_fonts()'
+          echo "7dbb7342e5d3f64c87e0a95413a47b9bb665cfe4432c6479cb600b7a3290918b  $NODEKEEP_FONT_ARCHIVE" | sha256sum -c -
       - name: Prepare pinned tools and locked dependencies
         working-directory: app-rust/b
         run: |
@@ -45,9 +45,9 @@ jobs:
           set -euo pipefail
           (cd app-rust/b && cargo test --offline --locked --lib)
           cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
-          sh scripts/package-dashboard.sh "$RUNNER_TEMP/dashboard"
-          node scripts/dashboard-selftest.mjs "$RUNNER_TEMP/dashboard"
-          node scripts/dashboard-official.mjs "$RUNNER_TEMP/dashboard"
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package "$RUNNER_TEMP/dashboard"
+          node scripts/nk-archive-verify.mjs verify-dashboard --zip "$RUNNER_TEMP/dashboard/nodekeep-dist.zip" --sha256-file "$RUNNER_TEMP/dashboard/nodekeep-dist.zip.sha256" --expected-dir "$RUNNER_TEMP/dashboard/dist" --license LICENSE --notices THIRD_PARTY_NOTICES.md
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- official "$RUNNER_TEMP/dashboard"
       - uses: actions/upload-artifact@v4
         with:
           name: rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}
