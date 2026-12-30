@@ -1,21 +1,79 @@
-# 用 Rust 做一次本机浏览器检查
+# Local Rust browser tests
 
-**Browser launch policy.** Only the pinned Rust launcher in `src/launch.rs` may
-start the isolated test Chrome. Until batch 6 is complete, do not run legacy
-scripts, including `browser-fixture.mjs`, `chrome.mjs` or external wrappers.
-Skip comparisons that cannot use the same launcher. Browser runs require
-explicit clearance and a scheduled window.
+Use Rust 1.101.0, cached locked dependencies, synthetic data and test passwords.
+Only the pinned launcher in `src/launch.rs` may start the dedicated Chrome.
+Never run old scripts, including `browser-fixture.mjs`, `chrome.mjs` or external
+wrappers. Skip comparisons that cannot use this launcher. Never launch from an
+earlier revision or run Chrome with `--no-sandbox` outside the required
+`sandbox-exec` policy. Use loopback ports 48100–48199 only.
 
-此库独立于打包器。需要 Rust 1.101.0、锁定缓存和本机已审查的测试 Chrome。先确认没有独占测量或构建窗口。只用合成数据和测试密码。固定启动器只适用于这台 Mac，缺保护目录、浏览器或系统沙箱就停止。不要传入日常浏览器目录。
+## Before and after each run
 
-在仓库根目录运行。第一条只跑离线单测，第二条会启动浏览器和回环服务，须获准后再运行。第 6 批完成前禁止运行旧脚本。
+1. Obtain approval and register the Beijing time window on the main ticket.
+   Warn the owner that a system dialog may appear. Avoid minutes 38 through 45
+   of every hour. Check the time before each launch. Stop if a build or
+   measurement window is reserved, a guard is missing, or the reviewed hashes,
+   Chrome version or isolation prerequisites cannot be verified.
+2. Record a baseline and compare it after each run. Include Chrome crash reports
+   in `~/Library/Logs/DiagnosticReports`, test processes and helpers, other browser
+   processes and start times, `/private/tmp/nodekeep-test-*`, listeners on
+   48100–48199, and `com.google.Chrome.*` directories in the system temporary
+   directory. Record the GoogleUpdater log's last line. Compare modification
+   times only for `Google/Chrome` and `Microsoft Edge` under
+   `~/Library/Application Support`, and `com.google.Chrome.plist` and
+   `com.microsoft.edgemac.plist` under `~/Library/Preferences`.
+3. Use `/usr/bin/log show --info --debug` with the run's start and end times.
+   In zsh, bare `log` can invoke a different command. Before starting, verify
+   that UserNotificationCenter's latest AutomaticTermination record has
+   `_kLSApplicationWouldBeTerminatedByTALKey=1`. If uncertain, stop.
+   Check for new SecurityAgent activity, UserNotificationCenter
+   `makeKeyWindow` or a change to 0, CoreServicesUIAgent requests for the test,
+   ReportCrash and ReportCrashService events, GoogleUpdater launches, and
+   sandboxd and kernel denials. Distinguish the existing hourly updater job
+   from one started by the test.
+4. **Count crash reports after every launch**, including internal restarts,
+   then again after shutdown and a short delay for reports to reach disk.
+   Monitor multi-launch tests independently. If per-launch checks cannot be
+   made, skip them. Check cleanup even on failure or a zero exit status.
+5. **Stop and report any anomaly. Do not retry.** Stop on a new dialog or crash,
+   a keychain prompt, a test-triggered updater, successful personal-profile access,
+   changed settings or directories, an unblocked external request, an affected
+   unrelated process, leftovers or inconclusive checks. Record explicit denials
+   by target and count. A blocked Crashpad metadata read with no successful
+   access or change is expected. Never relax the policy. Ask the owner to
+   dismiss an unexpected-quit dialog with **Ignore** or **OK**. Never click
+   **Reopen** because it can start Chrome outside the sandbox. Do not interact
+   with authorization dialogs.
+
+## Choose a command from the repository root
+
+The first command runs data tests only.
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml
+```
+
+**Warning: the second command starts Chrome four times in succession.**
+Use it only with explicit approval for all four launches and independent
+monitoring. Serial execution does not pause between launches.
+
+```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml -- --include-ignored --skip compare_legacy --test-threads=1
 ```
 
-在临时 Rust 项目用路径依赖指向此目录，或把下面代码暂存到本目录的 examples/check.rs。后者用同一清单执行 cargo run --offline --locked --example check，结束后移除临时例子。
+Prefer one named test per run. Choose **one** line, then complete the checks
+above. Each of these tests starts Chrome twice. Neither fits a single-launch
+approval.
+
+```sh
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact cdp::exercise --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact launch::abnormal_exit --nocapture
+```
+
+## One launch with a click assertion
+
+Use this crate as a path dependency in a local Rust project. For a blank-only
+check, keep only launch, read `browser.version`, and close without creating a page.
 
 ```rust
 use nodekeep_browser::{Browser, Response, Result, Server};
@@ -37,8 +95,36 @@ fn main() -> Result<()> {
 }
 ```
 
-- 真包先用 `Site::load` 读取普通目录快照，`site.file(&request.path, false)` 返回文件或 404。修改部署时切换快照。用 `release`、`assets` 和 `matches_assets` 核对版本与在线资源。离线用 `cache_snapshot` 对比 URL、状态、SHA-256，再用新页验证能启动。
-- `page` 默认保留服务工作线程，按需用 `bypass_worker`。用 `viewport` 切换尺寸、触屏和 CPU 限速，`offline` 切换单页网络，`restart` 仅复用本次临时目录。用 `events` 按页看记录，检查 `dropped_events` 为零。拦截回调在读线程上运行，应快速返回 Allow、Block 或 Fulfill。不可在回调中等待浏览器。
-- `mock::Mock::start(mock::State::default(), None)` 启用两条文档网段连接。用 `state.lock()` 修改状态并调用 `broadcast`、`events` 或 `push`，等待前释放锁。代码示例见 src/tests.rs。Drop 处理正常返回、错误和展开式 panic。强杀测试主进程后仍需核对本次 PID、端口和目录。
-- 只允许回环 48100–48199。Chrome 的内层沙箱不能嵌套，启动器在 macOS sandbox-exec 的网络与文件限制下使用 --no-sandbox。只跑可信本地样本，严禁脱离外层保护运行。启动文件与两份清单锁的摘要由 policy 固定，更改须独立审查。
-- 估算普通断言 JS 10–20 分钟，Rust 15–30 分钟。断网或多页 JS 30–60 分钟，Rust 45–90 分钟。含编写、增量编译和调试，不含首次构建与排队。尚未做各五例交叉计时。
+Use `Site::load` for a static snapshot and `site.file(&request.path, false)`
+for a file or 404. Replace the snapshot to change releases. Compare `release`,
+`assets` and `matches_assets`. Check URLs, status and SHA-256 via
+`cache_snapshot`, then verify offline startup in a fresh page.
+
+Use `viewport` for size, touch and CPU throttling. A restart reuses only the
+test profile. Inspect page `events` and verify zero `dropped_events`. Return
+Allow, Block or Fulfill promptly in interception callbacks. Never wait on the
+browser from its reader thread.
+
+`mock::Mock::start(mock::State::default(), None)` supplies two example
+connections on documentation networks. Release `state.lock()` before waiting.
+See `src/tests.rs` for `broadcast`, `events` and `push`. Do not clear the mock
+request history while subscribers are active. This can panic the mock.
+
+## Known limits
+
+- Interception and offline mode apply only to the current page. Service workers
+  and popups are outside their scope. Use `bypass_worker` when appropriate.
+  The outer sandbox still blocks external traffic.
+- The launcher supports only this Mac and depends on the deprecated macOS
+  `sandbox-exec` tool.
+- Killing the test parent can leave Chrome, directories and ports behind.
+  Manually verify ownership and clean up only this run's resources. A PID
+  alone does not prove ownership. Leave historical reports and profiles alone.
+- Clicks target the element center without checking for an overlay.
+- The version response has a one-second read timeout. A busy machine can cause
+  a false failure. Verify cleanup and report it before any newly approved run.
+
+Estimated writing, incremental build and debugging time for a simple assertion
+is 15–30 minutes in Rust and 10–20 in JavaScript. For offline or multi-page
+tests, allow 45–90 and 30–60 minutes respectively. These are estimates,
+excluding initial builds and queue time.
