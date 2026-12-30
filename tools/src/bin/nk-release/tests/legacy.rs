@@ -120,12 +120,6 @@ fn fixture(case: &str) -> Fixture{
         ("git/ref/heads/main".into(), json!({"object": {"sha": if case == "R124"{OTHER}else{SHA}}})),
         (format!("git/trees/{SHA}?recursive=1"), json!({"tree": tree,"truncated": case == "tree"}))];
     steps.extend(blobs);
-    steps.push(("git/ref/tags/v4.0.1".into(), Value::Null));
-    steps.push(("releases?per_page=100&page=1".into(), json!([])));
-    if case == "page2"{
-        steps[10].1 = json!(vec![json!({"tag_name": "other"});100]);
-        steps.push(("releases?per_page=100&page=2".into(), json!([{"tag_name": "v4.0.1","draft": true}])));
-    }
     let run = json!({"id": 42,
             "workflow_id": 5,"run_attempt": 1,"name": "Build stable Rust dashboard","path": ".github/workflows/dashboard-local.yml","event": "workflow_dispatch",
             "head_branch": "main",
@@ -150,6 +144,14 @@ fn fixture(case: &str) -> Fixture{
             ("actions/runs/42/artifacts?per_page=100&page=1".into(), json!({"artifacts": [artifact]})),
             ("actions/artifacts/7".into(), artifact),
             ("actions/artifacts/7/zip".into(), Value::Null)]);
+    steps.push((SIGNED.into(), Value::Null));
+    steps.push(("git/ref/heads/main".into(), json!({"object":{"sha":if case=="reread"{OTHER}else{SHA}}})));
+    steps.push(("git/ref/tags/v4.0.1".into(), Value::Null));
+    steps.push(("releases?per_page=100&page=1".into(), json!([])));
+    if case == "page2"{
+        steps[19].1 = json!(vec![json!({"tag_name": "other"});100]);
+        steps.push(("releases?per_page=100&page=2".into(), json!([{"tag_name": "v4.0.1","draft": true}])));
+    }
     Fixture{root, inputs, steps, bytes}
 }
 fn encode(b: &[u8]) -> String{
@@ -214,36 +216,40 @@ fn check(case: &str, stop: usize, reason: &str){
         "markup" => set("APPROVAL_RECORD","owner|approval"),
         "R122" => set("EXPECTED_DIST_SHA256","ABC"),
         "R123" => set("VERIFY_RUN_ID",""),
-        "R125" => steps[9].1 = json!({"ref": "refs/tags/v4.0.1"}),
-        "R126" => steps[10].1 = json!([{"tag_name": "v4.0.1","draft": false}]),
-        "R103" => steps[11].1["path"] = json!(".github/workflows/verify.yml"),
-        "R104" => steps[11].1["event"] = json!("push"),
-        "R105" => steps[14].1["jobs"][0]["run_id"] = json!(43),
-        "R106" => steps[15].1["artifacts"][0]["name"] = json!(format!("rust-dashboard-{SHA}-2")),
-        "R127" => steps[11].1["path"] = json!(".github/workflows/other.yml"),
-        "R128" => steps[12].1["id"] = json!(99999),
-        "R129" => steps[11].1["name"] = json!("Verify Other"),
-        "R130" => steps[11].1["event"] = json!("pull_request"),
-        "R131" => steps[11].1["head_branch"] = json!("feature"),
-        "R132" => steps[11].1["conclusion"] = json!("failure"),
-        "R133" => steps[11].1["run_attempt"] = json!(2),
-        "R134" => steps[14].1["jobs"][0]["conclusion"] = json!("failure"),
-        "R135" => steps[15].1["artifacts"][0]["name"] = json!("other-dist"),
-        "R136" => {let mut extra = steps[16].1.clone();extra["id"] = json!(8);steps[15].1["artifacts"].as_array_mut().unwrap().push(extra);}
-        "R137" => steps[15].1["artifacts"][0]["expired"] = json!(true),
-        "R138" => steps[16].1["digest"] = json!(format!("sha256:{BAD}")),
+        "R125" => steps[18].1 = json!({"ref": "refs/tags/v4.0.1"}),
+        "R126" => steps[19].1 = json!([{"tag_name": "v4.0.1","draft": false}]),
+        "R103" => steps[9].1["path"] = json!(".github/workflows/verify.yml"),
+        "R104" => steps[9].1["event"] = json!("push"),
+        "R105" => steps[12].1["jobs"][0]["run_id"] = json!(43),
+        "R106" => steps[13].1["artifacts"][0]["name"] = json!(format!("rust-dashboard-{SHA}-2")),
+        "R127" => steps[9].1["path"] = json!(".github/workflows/other.yml"),
+        "R128" => steps[10].1["id"] = json!(99999),
+        "R129" => steps[9].1["name"] = json!("Verify Other"),
+        "R130" => steps[9].1["event"] = json!("pull_request"),
+        "R131" => steps[9].1["head_branch"] = json!("feature"),
+        "R132" => steps[9].1["conclusion"] = json!("failure"),
+        "R133" => steps[9].1["run_attempt"] = json!(2),
+        "R134" => steps[12].1["jobs"][0]["conclusion"] = json!("failure"),
+        "R135" => steps[13].1["artifacts"][0]["name"] = json!("other-dist"),
+        "R136" => {let mut extra = steps[14].1.clone();extra["id"] = json!(8);steps[13].1["artifacts"].as_array_mut().unwrap().push(extra);}
+        "R137" => steps[13].1["artifacts"][0]["expired"] = json!(true),
+        "R138" => steps[14].1["digest"] = json!(format!("sha256:{BAD}")),
         "R141" => set("EXPECTED_DIST_SHA256", BAD),
         "R142" => set("EXPECTED_SHA256_FILE_SHA256", BAD),
         "R143" => set("EXPECTED_BUILD_INFO_SHA256", BAD),
-        "source" => steps[11].1["head_repository"]["full_name"] = json!("other/repo"),
-        "disabled" => steps[12].1["state"] = json!("disabled_manually"),
-        "job_sha" => steps[14].1["jobs"][0]["head_sha"] = json!(OTHER),
+        "source" => steps[9].1["head_repository"]["full_name"] = json!("other/repo"),
+        "disabled" => steps[10].1["state"] = json!("disabled_manually"),
+        "job_sha" => steps[12].1["jobs"][0]["head_sha"] = json!(OTHER),
         _ => {}
     }
     let mut calls = 0;
-    let result = preflight(&root.0, &inputs, &mut |url, token|{
+    let output = root.0.join("output");
+    let summary = root.0.join("summary");
+    inputs.insert("GITHUB_OUTPUT".into(),output.to_str().unwrap().into());
+    inputs.insert("GITHUB_STEP_SUMMARY".into(),summary.to_str().unwrap().into());
+    let result = execute_at(&root.0, &["preflight".into()], &inputs, &mut |url, token|{
             calls += 1;
-            if calls == steps.len()+1{
+            if calls == 17{
                 assert_eq!(token, None,"{case}");
                 assert_eq!(url, SIGNED);
                 return match case{
@@ -261,9 +267,19 @@ fn check(case: &str, stop: usize, reason: &str){
             }
             Ok(reply(if value.is_null(){404}else{200}, None, serde_json::to_vec(value).unwrap()))
         });
-    match result{
-        Ok(lock) => {assert_eq!(case,"R059","unexpected success");assert_eq!(lock.lines(), LOCK);assert_eq!(lock.digest(), DIGEST);}
-        Err(e) => {assert!(!reason.is_empty()&&e.starts_with(reason),"{case}: {e}");assert!(!e.contains("private")&&!e.contains("canary")&&!e.contains("offline-credential"));}
+    match result {
+        Ok(()) => {
+            assert_eq!(case, "R059", "unexpected success");
+            assert_eq!(fs::read_to_string(output).unwrap(), LOCK);
+            let text = fs::read_to_string(summary).unwrap();
+            assert!(text.contains(LOCK) && text.contains(DIGEST));
+            assert!(!text.contains("offline-credential") && !text.contains("canary"));
+        }
+        Err(e) => {
+            assert!(!reason.is_empty() && e.starts_with(reason), "{case}: {e}");
+            assert!(!e.contains("private") && !e.contains("canary") && !e.contains("offline-credential"));
+            assert!(!output.exists() && !summary.exists(), "{case}");
+        }
     }
     assert_eq!(calls, stop,"{case}");
 }
@@ -275,28 +291,28 @@ macro_rules! cases{
         )*}
 }
 cases!{
-    r057,"R057", 18,"artifact download returned HTTP 415";
-    r059,"R059", 19,"";
-    r094,"R094", 19,"artifact download failed with HTTP 403";
-    r095,"R095", 19,"signed artifact request failed";
-    r096,"R096", 19,"worker mismatch";
-    r097,"R097", 19,"missing boot.js";
-    r098,"R098", 19,"missing dashboard.js";
-    r099,"R099", 19,"missing dashboard_bg.wasm";
+    r057,"R057", 16,"artifact download returned HTTP 415";
+    r059,"R059", 20,"";
+    r094,"R094", 17,"artifact download failed with HTTP 403";
+    r095,"R095", 17,"signed artifact request failed";
+    r096,"R096", 17,"worker mismatch";
+    r097,"R097", 17,"missing boot.js";
+    r098,"R098", 17,"missing dashboard.js";
+    r099,"R099", 17,"missing dashboard_bg.wasm";
     r100,"R100", 9,"README release link version mismatch";
     r101,"R101", 9,"notices version mismatch";
     r102,"R102", 3,"untracked app-rust/b/version";
-    r103,"R103", 12,"run: workflow path must be .github/workflows/dashboard-local.yml";
-    r104,"R104", 12,"run: event must be workflow_dispatch";
-    r105,"R105", 15,"unique package job not found in attempt";
-    r106,"R106", 16,"expected exactly one artifact named rust-dashboard-";
-    r107,"R107", 19,"unexpected or missing artifact archive entry";
-    r108,"R108", 19,"wrong build repository";
-    r109,"R109", 19,"not stable";
-    r110,"R110", 19,"wrong archive name";
-    r111,"R111", 19,"build-info version must equal Rust version";
-    r112,"R112", 19,"expected manual build";
-    r113,"R113", 19,"wrong distribution note";
+    r103,"R103", 10,"run: workflow path must be .github/workflows/dashboard-local.yml";
+    r104,"R104", 10,"run: event must be workflow_dispatch";
+    r105,"R105", 13,"unique package job not found in attempt";
+    r106,"R106", 14,"expected exactly one artifact named rust-dashboard-";
+    r107,"R107", 17,"unexpected or missing artifact archive entry";
+    r108,"R108", 17,"wrong build repository";
+    r109,"R109", 17,"not stable";
+    r110,"R110", 17,"wrong archive name";
+    r111,"R111", 17,"build-info version must equal Rust version";
+    r112,"R112", 17,"expected manual build";
+    r113,"R113", 17,"wrong distribution note";
     r114,"R114", 0,"confirm_repository must equal suming1992/nodekeep";
     r115,"R115", 0,"confirm_repository must equal suming1992/nodekeep";
     r116,"R116", 0,"release workflow must run on refs/heads/main only";
@@ -308,33 +324,33 @@ cases!{
     r122,"R122", 0,"expected_dist_sha256 must be 64 lowercase hex characters";
     r123,"R123", 0,"missing required input/env VERIFY_RUN_ID";
     r124,"R124", 1,"main SHA is fedcba9876543210fedcba9876543210fedcba98";
-    r125,"R125", 10,"tag v4.0.1 already exists; refusing preflight";
-    r126,"R126", 11,"a release/draft for v4.0.1 already exists; refusing preflight";
-    r127,"R127", 12,"run: workflow path must be .github/workflows/dashboard-local.yml";
-    r128,"R128", 13,"workflow identity id mismatch";
-    r129,"R129", 12,"run: workflow name must be Build stable Rust dashboard";
-    r130,"R130", 12,"run: event must be workflow_dispatch";
-    r131,"R131", 12,"run: head_branch must be main";
-    r132,"R132", 12,"run: run conclusion must be success";
-    r133,"R133", 12,"run: run_attempt 2 differs from locked attempt 1";
-    r134,"R134", 15,"attempt job failed or incomplete: package";
-    r135,"R135", 16,"expected exactly one artifact named rust-dashboard-";
-    r136,"R136", 16,"expected exactly one artifact named rust-dashboard-";
-    r137,"R137", 16,"artifact is expired";
-    r138,"R138", 17,"artifact-by-id digest mismatch";
-    r139,"R139", 16,"artifact created_at is outside locked attempt window";
-    r140,"R140", 19,"downloaded artifact archive SHA-256 differs from locked artifact digest";
-    r141,"R141", 19,"nodekeep-dist.zip SHA-256 differs from independent expected digest";
-    r142,"R142", 19,"nodekeep-dist.zip.sha256 SHA-256 differs from independent expected digest";
-    r143,"R143", 19,"dist-build-info.txt SHA-256 differs from independent expected digest";
+    r125,"R125", 20,"tag v4.0.1 already exists; refusing preflight";
+    r126,"R126", 20,"a release/draft for v4.0.1 already exists; refusing preflight";
+    r127,"R127", 10,"run: workflow path must be .github/workflows/dashboard-local.yml";
+    r128,"R128", 11,"workflow identity id mismatch";
+    r129,"R129", 10,"run: workflow name must be Build stable Rust dashboard";
+    r130,"R130", 10,"run: event must be workflow_dispatch";
+    r131,"R131", 10,"run: head_branch must be main";
+    r132,"R132", 10,"run: run conclusion must be success";
+    r133,"R133", 10,"run: run_attempt 2 differs from locked attempt 1";
+    r134,"R134", 13,"attempt job failed or incomplete: package";
+    r135,"R135", 14,"expected exactly one artifact named rust-dashboard-";
+    r136,"R136", 14,"expected exactly one artifact named rust-dashboard-";
+    r137,"R137", 14,"artifact is expired";
+    r138,"R138", 15,"artifact-by-id digest mismatch";
+    r139,"R139", 14,"artifact created_at is outside locked attempt window";
+    r140,"R140", 17,"downloaded artifact archive SHA-256 differs from locked artifact digest";
+    r141,"R141", 17,"nodekeep-dist.zip SHA-256 differs from independent expected digest";
+    r142,"R142", 17,"nodekeep-dist.zip.sha256 SHA-256 differs from independent expected digest";
+    r143,"R143", 17,"dist-build-info.txt SHA-256 differs from independent expected digest";
     r144,"R144", 4,"fixed release notes must be a regular tracked file (mode 100644)";
     r145,"R145", 4,"tracked path missing or duplicated in git tree: fixed release notes";
     r146,"R146", 4,"verify workflow must be a regular tracked file (mode 100644)";
-    r147,"R147", 19,"artifact archive must contain exactly the expected files";
-    r148,"R148", 19,"dist-build-info.txt keys do not match the required set exactly";
-    r149,"R149", 19,"build-info distributable must be true";
-    r150,"R150", 19,"sha256 file must be exactly one line";
-    r151,"R151", 19,"archive too small for zip EOCD";
+    r147,"R147", 17,"artifact archive must contain exactly the expected files";
+    r148,"R148", 17,"dist-build-info.txt keys do not match the required set exactly";
+    r149,"R149", 17,"build-info distributable must be true";
+    r150,"R150", 17,"sha256 file must be exactly one line";
+    r151,"R151", 17,"archive too small for zip EOCD";
     r232,"R232", 8,"release notes contain forbidden control characters";
     r233,"R233", 9,"release notes version mismatch";
     markup,"markup", 0,"unsafe approval record markup";
@@ -342,14 +358,15 @@ cases!{
     blob,"blob", 8,"blob content does not match git blob sha";
     local,"local", 8,"local docs/release-notes.md differs from tracked blob";
     license,"license", 9,"LICENSE must retain full MIT text";
-    page_two,"page2", 12,"a release/draft for v4.0.1 already exists";
-    source,"source", 12,"run: head repository mismatch";
-    disabled,"disabled", 13,"workflow identity must be active";
-    job_sha,"job_sha", 15,"attempt job head_sha mismatch";
-    early,"early", 16,"artifact created_at is outside locked attempt window";
-    late,"late", 16,"artifact created_at is outside locked attempt window";
-    http,"http", 18,"artifact redirect must be HTTPS";
-    manifest,"manifest", 19,"dist manifest SHA-256 differs from expected value";
+    reread,"reread", 18,"main changed during preflight";
+    page_two,"page2", 21,"a release/draft for v4.0.1 already exists";
+    source,"source", 10,"run: head repository mismatch";
+    disabled,"disabled", 11,"workflow identity must be active";
+    job_sha,"job_sha", 13,"attempt job head_sha mismatch";
+    early,"early", 14,"artifact created_at is outside locked attempt window";
+    late,"late", 14,"artifact created_at is outside locked attempt window";
+    http,"http", 16,"artifact redirect must be HTTPS";
+    manifest,"manifest", 17,"dist manifest SHA-256 differs from expected value";
 }
 
 // Even the legacy opt-ins cannot enable simulation or publication.

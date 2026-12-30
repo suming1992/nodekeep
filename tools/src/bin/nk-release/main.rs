@@ -147,10 +147,15 @@ fn preflight(root: &Path, e: &Env, transport: &mut Transport<'_>) -> Result<Lock
     let mut api = Client { token, transport };
     let c = tracked::load(&mut api,root,&i)?;
     let tag = i.tag;
+    let a = run::resolve(&mut api,&i)?;
+    let bytes = api.download(a.id)?;
+    let (count,manifest) = artifact::verify(&bytes,&a,&i,&c)?;
+    eprintln!("artifact verification complete");
+    let again = api.json("git/ref/heads/main")?;
+    ensure!(again["object"]["sha"] == i.sha, "main changed during preflight");
     let reference = api.json(&format!("git/ref/tags/{tag}"))?;
     if !reference.is_null() {
         ensure!(reference["ref"] == format!("refs/tags/{tag}"), "tag ref payload has unexpected ref name");
-        return Err(format!("tag {tag} already exists; refusing preflight"));
     }
     // This only excludes drafts visible to the supplied read-only identity.
     let mut found = false;
@@ -161,10 +166,8 @@ fn preflight(root: &Path, e: &Env, transport: &mut Transport<'_>) -> Result<Lock
         if list.len() < 100 { break; }
         ensure!(page < 20, "too many releases to inspect safely");
     }
+    ensure!(reference.is_null(), "tag {tag} already exists; refusing preflight");
     ensure!(!found, "a release/draft for {tag} already exists; refusing preflight");
-    let a = run::resolve(&mut api,&i)?;
-    let bytes = api.download(a.id)?;
-    let (count,manifest) = artifact::verify(&bytes,&a,&i,&c)?;
     let fields = [
         ("target_repository", REPO.into()), ("main_sha", i.sha.into()), ("tag", tag.into()),
         ("package_name", "nodekeep".into()), ("version", i.version), ("release_title", format!("NodeKeep {tag}")),
@@ -196,9 +199,13 @@ fn append(e: &Env, key: &str, text: &str) -> Result<()> {
     Ok(())
 }
 fn execute(args: &[String], e: &Env, transport: &mut Transport<'_>) -> Result<()> {
+    execute_at(Path::new("."),args,e,transport)
+}
+
+fn execute_at(root: &Path, args: &[String], e: &Env, transport: &mut Transport<'_>) -> Result<()> {
     if args.first().is_some_and(|s| s == "publish") { return Err("publication disabled".into()); }
     ensure!(args == ["preflight"], "usage: nk-release preflight");
-    let lock = preflight(Path::new("."),e,transport)?;
+    let lock = preflight(root,e,transport)?;
     let digest = lock.digest();
     append(e,"GITHUB_OUTPUT",&lock.lines())?;
     let summary = format!("# Read-only preflight\n\nIndependent review digest {digest}\n\nOnly visible releases and drafts were checked. External approval is unverified. Publication is disabled.\n\n```\n{}```\n",lock.lines());

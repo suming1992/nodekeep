@@ -63,12 +63,26 @@ fn replay_legacy_preflight() {
     let dir = Path::new(&dir);
     let rows: Vec<Value> = serde_json::from_slice(&fs::read(dir.join("old.json")).unwrap()).unwrap();
     let mut mismatches = 0;
-    for row in rows {
+    // Legacy traces queried conflicts before the run. Supply the successful
+    // run for early conflicts, and replay the original main for the re-read.
+    let good = rows.iter().find(|r| r["name"]=="good").unwrap()["calls"].as_array().unwrap();
+    for row in &rows {
         let name = row["name"].as_str().unwrap();
         let mut e: Env = serde_json::from_value(row["env"].clone()).unwrap();
         e.insert("GH_TOKEN".into(),"local-test-canary".into());
         let mut calls = Vec::new();
-        let expected = row["calls"].as_array().unwrap();
+        let old = row["calls"].as_array().unwrap();
+        let mut expected = old.clone();
+        if old.len() >= 10 {
+            expected.truncate(9);
+            let conflict = matches!(name,"tag"|"draft"|"release");
+            expected.extend_from_slice(if conflict { &good[11..] } else { &old[11..] });
+            if conflict || row["result"]=="OK" {
+                expected.push(old[0].clone());
+                expected.push(old[9].clone());
+                expected.push(if old.len()>10 {old[10].clone()} else {good[10].clone()});
+            }
+        }
         let mut transport = |url: &str, token: Option<&str>| {
             let step = &expected[calls.len()];
             let route = step["path"].as_str().unwrap();
@@ -183,10 +197,10 @@ fn complete_read_only_lock() {
         "expired":false,"digest":format!("sha256:{}",sha256(&outer)),"created_at":"2026-12-30T00:00:30Z",
         "workflow_run":{"id":42,"head_sha":sha,"head_branch":"main"}});
     for (case,reason,steps) in [
-        ("good","",19), ("tag","tag ",10), ("draft","a release/draft",11),
-        ("failure","run: run conclusion",12), ("attempt","attempt: run_attempt",14),
-        ("expired","artifact is expired",16), ("id","artifact-by-id digest mismatch",17),
-        ("415","artifact download returned HTTP 415",18), ("tamper","downloaded artifact archive SHA-256",19),
+        ("good","",20), ("tag","tag ",20), ("draft","a release/draft",20),
+        ("failure","run: run conclusion",10), ("attempt","attempt: run_attempt",12),
+        ("expired","artifact is expired",14), ("id","artifact-by-id digest mismatch",15),
+        ("415","artifact download returned HTTP 415",16), ("tamper","downloaded artifact archive SHA-256",17),
     ] {
         run["conclusion"] = json!(if case=="failure" {"failure"} else {"success"});
         let mut calls = 0;
