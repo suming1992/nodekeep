@@ -106,7 +106,7 @@ impl View{
         if w==0.||h==0.{return}
         let scale=self.win.device_pixel_ratio().min(2.);
         self.w=w;self.h=h;
-        for c in [&self.canvas,&self.overlay]{c.set_width((w*scale) as u32);c.set_height((h*scale) as u32)}
+        for c in [&self.canvas,&self.overlay]{c.set_width((w*scale).round() as u32);c.set_height((h*scale).round() as u32)}
         let _=self.ctx.set_transform(scale,0.,0.,scale,0.,0.);
         self.gpu.gl.viewport(0,0,self.canvas.width() as _,self.canvas.height() as _);
         let base=distance(w,h);

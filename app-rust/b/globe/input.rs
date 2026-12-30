@@ -75,7 +75,7 @@ impl View{
             _=>()
         }
         let e=e.unchecked_into::<PointerEvent>();
-        let id=e.pointer_id();let x=e.client_x() as f64;let y=e.client_y() as f64;
+        let id=e.pointer_id();let x=number(&e,"clientX");let y=number(&e,"clientY");
         match kind.as_str(){
             "pointerdown"=>{
                 self.input.down=Some((x,y));let _=self.overlay.set_pointer_capture(id);
@@ -108,7 +108,7 @@ impl View{
     fn details(&self,e:&PointerEvent)->R{
         let t=|en,zh|if self.zh{zh}else{en};
         let r=&self.routes;
-        let hit=r.dots.chunks_exact(5).position(|p|r.hits&&p[2]>0.&&(e.offset_x() as f64-p[0]).hypot(e.offset_y() as f64-p[1])<=p[2].max(6.));
+        let hit=r.dots.chunks_exact(5).position(|p|r.hits&&p[2]>0.&&(number(e,"offsetX")-p[0]).hypot(number(e,"offsetY")-p[1])<=p[2].max(6.));
         css(&self.overlay,"cursor",if hit.is_some(){"pointer"}else{""});
         self.tip.set_hidden(hit.is_none());
         let Some(i)=hit else{return Ok(())};
@@ -127,20 +127,20 @@ impl View{
             add(&list,"small",t("Top 5 hosts by download","下载量 Top 5 Host"))?;
             for row in hosts.iter(){
                 let line=add(&list,"div","")?;
-                add(&line,"span",&text(&row,"0"))?;
+                add(&line,"code",&text(&row,"0"))?;
                 let mut n=number(&row,"1");let mut unit=0;
                 while n>=1000.&&unit<6{n/=1000.;unit+=1}
                 let value=js_sys::Number::from(n).to_precision(3).ok().and_then(|s|String::from(s).parse::<f64>().ok()).unwrap_or(n);
-                add(&line,"code",&format!("{} {}",value,["B","kB","MB","GB","TB","PB","EB"][unit]))?;
+                add(&line,"small",&format!("{} {}",value,["B","kB","MB","GB","TB","PB","EB"][unit]))?;
             }
         }
         if get(&self.tip,"showPopover").is_function(){
             Reflect::set(&self.tip,&"popover".into(),&"manual".into())?;
             if !self.tip.matches(":popover-open").unwrap_or(false){let _=call(&self.tip,"showPopover",&[]);}
         }
-        let place=|x:i32,n:i32,w:f64|8f64.max((w-n as f64-8.).min(if (x+n+20) as f64>w{(x-n-12) as f64}else{(x+12) as f64}));
-        css(&self.tip,"left",&format!("{}px",place(e.client_x(),self.tip.offset_width(),number(&self.win,"innerWidth"))));
-        css(&self.tip,"top",&format!("{}px",place(e.client_y(),self.tip.offset_height(),number(&self.win,"innerHeight"))));
+        let place=|x:f64,n:i32,w:f64|8f64.max((w-n as f64-8.).min(if x+n as f64+20.>w{x-n as f64-12.}else{x+12.}));
+        css(&self.tip,"left",&format!("{}px",place(number(e,"clientX"),self.tip.offset_width(),number(&self.win,"innerWidth"))));
+        css(&self.tip,"top",&format!("{}px",place(number(e,"clientY"),self.tip.offset_height(),number(&self.win,"innerHeight"))));
         Ok(())
     }
 }
