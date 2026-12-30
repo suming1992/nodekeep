@@ -134,20 +134,20 @@ fn r234_verify_and_dashboard() {
     let job = &y["jobs"]["package"];
     assert_eq!(job["if"].as_str(), Some("github.ref == 'refs/heads/main'"));
     let steps = job["steps"].as_vec().unwrap();
-    assert_eq!(steps.len(), 5);
+    assert_eq!(steps.len(), 6);
     assert_eq!(steps.iter().filter(|step| step["uses"].as_str().is_some_and(|s| s.starts_with("actions/upload-artifact@"))).count(), 1);
     assert_eq!(steps[0]["uses"].as_str(), Some("actions/checkout@v6"));
     assert_eq!(job["runs-on"].as_str(), Some("ubuntu-24.04"));
     assert!(job["permissions"].is_badvalue());
-    assert_eq!(steps[3]["env"]["CARGO_NET_OFFLINE"].as_str(), Some("true"));
-    for step in &steps[1..4] {
+    assert_eq!(steps[4]["env"]["CARGO_NET_OFFLINE"].as_str(), Some("true"));
+    for step in &steps[1..5] {
         assert!(!step["run"].as_str().unwrap().contains("tools/tests/workflows"));
     }
     for cmd in [" test --offline --locked --manifest-path tools/Cargo.toml", "--bin nk-dashboard -- package ", "--bin nk-dashboard -- official "] {
-        assert!(steps[3]["run"].as_str().unwrap().contains(cmd));
+        assert!(steps[4]["run"].as_str().unwrap().contains(cmd));
     }
     assert_eq!(steps[0]["with"]["persist-credentials"].as_bool(), Some(false));
-    let upload = &steps[4];
+    let upload = &steps[5];
     assert_eq!(upload["uses"].as_str(), Some("actions/upload-artifact@v4"));
     let opts = &upload["with"];
     assert_eq!(opts["name"].as_str(), Some("rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}"));
@@ -242,7 +242,7 @@ fn verify_contract(text: &str) -> Option<()> {
     let steps = job["steps"].as_vec()?;
     if keys(&v)? != ["name","on","permissions","jobs"]
         || keys(job)? != ["runs-on","timeout-minutes","steps"]
-        || steps.len() != 9 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
+        || steps.len() != 8 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
         || keys(&steps[1])? != ["run"] || steps[1]["run"].as_str()? != "rustc -V" {
         return None;
     }
@@ -259,17 +259,10 @@ fn verify_contract(text: &str) -> Option<()> {
     for (step, cmd) in steps[2..6].iter().zip(commands) {
         if step["run"].as_str()? != cmd { return None; }
     }
-    if steps[7]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n"
-        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\ngrep -Fq 'test result: ok. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\n" {
+    if steps[6]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n"
+        || steps[7]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n" {
         return None;
     }
-    let checks = steps[6]["run"].as_str()?;
-    for required in ["app-rust/b/repository","suming1992/nodekeep","app-rust/b/version",
-        "Copyright 2024 Zephyruso","Permission is hereby granted, free of charge",
-        "THE SOFTWARE IS PROVIDED","test -s THIRD_PARTY_NOTICES.md","test -s docs/release-notes.md"] {
-        if !checks.contains(required) { return None; }
-    }
-    if checks.contains("pnpm") || checks.contains("node ") { return None; }
     Some(())
 }
 
@@ -278,7 +271,7 @@ fn r234_verify_runs_both_suites() {
     assert!(verify_contract(VERIFY).is_some());
     for from in ["test --offline --locked --manifest-path tools/Cargo.toml",
         "test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml",
-        "test -s docs/release-notes.md", "test -s THIRD_PARTY_NOTICES.md", "fetch-depth: 0"] {
+        "set -euo pipefail", "nodekeep-policy\"", "fetch-depth: 0"] {
         let bad = VERIFY.replacen(from,"true",1);
         assert_ne!(bad,VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
@@ -290,8 +283,8 @@ fn browser_data_contract() {
     for (label, old, new) in [
         ("remove fetch", "          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n", ""),
         ("remove test", "          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n", ""),
-        ("remove count", "          grep -Fq 'test result: ok. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\n", ""),
-        ("wrong count", "8 passed", "7 passed"),
+        ("remove count", "          \"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n", ""),
+        ("wrong count", "--eight", "--seven"),
         ("ignored", "--exact", "--ignored --exact"),
         ("missing name", " mock::golden_frames", ""),
     ] {
@@ -300,4 +293,47 @@ fn browser_data_contract() {
         assert!(verify_contract(&changed).is_none(), "{label}");
         println!("rejected: {label}");
     }
+}
+
+fn dashboard_contract(text: &str) -> Option<()> {
+    let y = parse(text)?;
+    let job = &y["jobs"]["package"];
+    let steps = job["steps"].as_vec()?;
+    if steps.len() != 6 || text.matches("github.token").count() != 1
+        || text.matches("GH_TOKEN").count() != 1
+        || steps[2]["env"] != parse("GH_TOKEN: ${{ github.token }}")?
+        || keys(&steps[1])? != ["name", "run"]
+        || keys(&steps[2])? != ["name", "env", "run"]
+        || keys(&steps[3])? != ["name", "working-directory", "run"]
+        || steps[3]["working-directory"].as_str()? != "app-rust/b" {
+        return None;
+    }
+    for step in &steps[1..5] {
+        if !step["run"].as_str()?.starts_with("set -euo pipefail\n") { return None; }
+    }
+    if steps[1]["run"].as_str()? != r#"set -euo pipefail
+rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+"$RUNNER_TEMP/nodekeep-policy" --target
+"# || steps[2]["run"].as_str()? != r#"set -euo pipefail
+gh release download v4.0.0-beta.14 --repo "$GITHUB_REPOSITORY" --pattern dist.zip --output "$NODEKEEP_FONT_ARCHIVE"
+"# || !steps[3]["run"].as_str()?.contains(r#"
+version=$(rustc -V)
+"$RUNNER_TEMP/nodekeep-policy" --rustc "$version"
+"#) { return None; }
+    Some(())
+}
+
+#[test]
+fn dashboard_rejections() {
+    dashboard_contract(DASHBOARD).unwrap();
+    for cmd in ["--target", "--rustc", "set -euo pipefail", "gh release download"] {
+        let bad = DASHBOARD.replacen(cmd, "", 1);
+        assert!(dashboard_contract(&bad).is_none(), "{cmd}");
+    }
+    let removed = DASHBOARD.replace("          \"$RUNNER_TEMP/nodekeep-policy\" --target\n", "");
+    assert!(dashboard_contract(&removed).is_none());
+    let token = "        env:\n          GH_TOKEN: ${{ github.token }}\n";
+    let moved = DASHBOARD.replace(token, "").replacen("        run: |", &format!("{token}        run: |"), 1);
+    assert_ne!(moved, DASHBOARD);
+    assert!(dashboard_contract(&moved).is_none());
 }

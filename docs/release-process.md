@@ -24,6 +24,8 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 本机包的 distributable=false，仅供验证。历史 Vue 构建和测试见 [a10d6f5e](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722)。vue-legacy 分支保留在该提交，只用于修严重问题。
 
+源码检查器 tools/src/bin/policy.rs 默认核对固定仓库名、无换行的三段十进制版本、三项 MIT 文字、两份声明和发布说明。verify 用同一程序的 --eight 核对测试日志。正式流程先无令牌编译检查器，以 --target 核对仓库和 HEAD，仅字体下载步骤显式传入 GH_TOKEN。准备工具时用 --rustc 核对版本，打包时在解包前核字体摘要。流程变动后旧锁失效，须在新 main 提交重跑验证、手动正式构建并重新预检锁定。
+
 ## 官方构建和独立核对
 
 仅接受 suming1992/nodekeep 的 main 手动触发的 .github/workflows/dashboard-local.yml（Build stable Rust dashboard）。该流程使用固定摘要的 beta.14 字体来源，在准备好工具和依赖后离线测试打包。上传 rust-dashboard-&lt;完整提交&gt;-&lt;尝试号&gt;，保留 30 天。记录工作流 ID、路径和文件摘要、运行 ID、尝试号、任务、制品 ID、外层 SHA-256 和字节数。运行和指定尝试均须成功，唯一 package 任务须属于该运行、尝试和提交。制品创建时间须落在任务窗口内（结束后最多宽限五分钟）。整个运行只接受一份未过期的匹配制品。重跑留下多份时另开新运行，重新测试、独审和申请批准。

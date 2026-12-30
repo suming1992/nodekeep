@@ -213,6 +213,8 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify "$out"
 ```
 
+CI runs the Rust source policy to check the repository, stable version, license, notices and release notes. It also checks that all eight data tests passed. The manual build checks the checkout before the font download. Only that download step receives the explicit GitHub token. The packager verifies the archive digest before extraction.
+
 Local archives are for verification only. See the [release process](docs/release-process.md) for the official build and checks. Reviewers independently download all three assets and compare their hashes and bytes with the approved originals using system tools.
 
 The [Vue source and its tests](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722) remain in Git history and on the vue-legacy branch. For Mihomo or the Clash API, stay on the [v3.32.5 tag](https://github.com/suming1992/nodekeep/tree/v3.32.5).

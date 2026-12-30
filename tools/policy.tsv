@@ -4,9 +4,9 @@
 .github/ISSUE_TEMPLATE/3-feature-request.yml	55d14a795596a71ec2968cdaf60b25a19d1725fb	保留 原有配置、协议或静态资源
 .github/ISSUE_TEMPLATE/4-功能请求.yml	2263579eb85379223f0cec6b7ae20eda135e0d65	保留 原有配置、协议或静态资源
 .github/ISSUE_TEMPLATE/config.yml	3ba13e0cec6cbbfd462e9ebf529dd2093148cd69	保留 原有配置、协议或静态资源
-.github/workflows/dashboard-local.yml	68b91c435ff88bf5c9c0dc468475c1a56ed88f39	2/4 已有自动化整件锁定
+.github/workflows/dashboard-local.yml	a7676e2886c675da88b29d5b3683280432489de2	2/4 已有自动化整件锁定
 .github/workflows/release.yml	16bf763115f61e0558f43787845f4d3ebe895ac9	4 Rust 只读预检与离线流程测试
-.github/workflows/verify.yml	02249322b89454b6a106efa4073d3b2cff268fad	6 Rust 只读预检、流程和八项纯数据测试
+.github/workflows/verify.yml	d5fa3731f350eda0b175a56ee7879405c0e235a3	6 Rust 只读预检、流程和八项纯数据测试
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
 CHANGELOG.md	cdc015efe64e324fa68b4adc28448a5e8702336f	保留 说明文档
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源

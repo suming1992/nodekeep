@@ -21,11 +21,11 @@ const PINS: &[(&str, &str)] = &[
     ("tools/tests/browser/Cargo.lock", "28ac6e5abfb2d58297fdb00dec69441d16e074df"),
     (PROCESS, PROCESS_BLOB),
     (GET, GET_BLOB),
-    (VERIFY, "02249322b89454b6a106efa4073d3b2cff268fad"),
+    (VERIFY, "d5fa3731f350eda0b175a56ee7879405c0e235a3"),
     (".github/workflows/release.yml", "16bf763115f61e0558f43787845f4d3ebe895ac9"),
     ("tools/tests/workflows/Cargo.toml", "3454af57b436584fdbbd70c43edb02d971c58834"),
     ("tools/tests/workflows/Cargo.lock", "1eb1f51e01a2301c9453a8636453d879b07b6fdc"),
-    (".github/workflows/dashboard-local.yml", "68b91c435ff88bf5c9c0dc468475c1a56ed88f39"),
+    (".github/workflows/dashboard-local.yml", "a7676e2886c675da88b29d5b3683280432489de2"),
     ("tools/Cargo.toml", "a456b86af5049976891596b9923f2ea057ce8990"),
     ("tools/Cargo.lock", "e5cf53bcc85aa00616defc9eae6dc062731565d4"),
 ];
@@ -213,7 +213,65 @@ fn git(args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|_| "仓库路径编码错误，请使用 UTF-8 文件名".into())
 }
 
+const REPO: &str = "suming1992/nodekeep";
+const LEGAL: [&str; 3] = ["Copyright 2024 Zephyruso",
+    "Permission is hereby granted, free of charge", "THE SOFTWARE IS PROVIDED"];
+const DOCS: [&str; 3] = ["THIRD_PARTY_NOTICES.md", "public/THIRD_PARTY_NOTICES.md",
+    "docs/release-notes.md"];
+
+fn stable(version: &str) -> bool {
+    version.split('.').count() == 3 && version.split('.').all(|part|
+        !part.is_empty() && (part == "0" || !part.starts_with('0'))
+            && part.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn package_files(read: impl Fn(&str) -> std::io::Result<String>) -> Result<(), String> {
+    let file = |path: &str| read(path).map_err(|e| format!("{path}: {e}"));
+    if file("app-rust/b/repository")? != REPO { return Err("unexpected repository".into()); }
+    if !stable(&file("app-rust/b/version")?) { return Err("expected stable X.Y.Z".into()); }
+    let license = file("LICENSE")?;
+    for phrase in LEGAL {
+        if !license.contains(phrase) { return Err(format!("LICENSE missing {phrase}")); }
+    }
+    for path in DOCS {
+        if file(path)?.is_empty() { return Err(format!("empty {path}")); }
+    }
+    Ok(())
+}
+
+fn target(repo: &str, sha: &str, head: &str) -> Result<(), String> {
+    if repo != REPO || sha != head || sha.len() != 40 {
+        return Err("unexpected build repository or checkout".into());
+    }
+    Ok(())
+}
+
+fn eight(log: &str) -> Result<(), String> {
+    let mut results = log.lines().filter(|s| s.starts_with("test result:"));
+    if results.next().is_some_and(|s| s.starts_with("test result: ok. 8 passed; 0 failed; 0 ignored;"))
+        && results.next().is_none() { return Ok(()); }
+    Err("expected exactly eight passing data tests".into())
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => check(),
+        [mode] if mode == "--target" => {
+            package_files(|p| fs::read_to_string(p))?;
+            let var = |k: &str| std::env::var(k).map_err(|_| format!("missing {k}"));
+            target(&var("GITHUB_REPOSITORY")?, &var("GITHUB_SHA")?, git(&["rev-parse", "HEAD"])?.trim_end())
+        }
+        [mode, log] if mode == "--eight" => eight(&fs::read_to_string(log).map_err(|e| e.to_string())?),
+        [mode, version] if mode == "--rustc" && pinned_rust(version) => Ok(()),
+        _ => Err("invalid policy arguments or unexpected Rust toolchain".into()),
+    }
+}
+
+fn pinned_rust(version: &str) -> bool { version.starts_with("rustc 1.101.0 ") }
+
 fn check() -> Result<(), String> {
+    package_files(|p| fs::read_to_string(p))?;
     let tree = git(&["ls-tree", "-rz", BASE])?;
     let mut base = BTreeMap::new();
     for row in tree.split_terminator('\0') {
@@ -287,7 +345,7 @@ fn check() -> Result<(), String> {
 }
 
 fn main() -> std::process::ExitCode {
-    match check() {
+    match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("policy: {error}");
@@ -299,6 +357,46 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_rejections() {
+        let license = LEGAL.join("\n");
+        let validate = |path: &str, bad: &str| package_files(|p| Ok(if p == path { bad }
+            else { match p {
+                "app-rust/b/repository" => REPO,
+                "app-rust/b/version" => "0.10.9",
+                "LICENSE" => &license,
+                _ => "text",
+            }}.to_owned()));
+        validate("", "").unwrap();
+        for bad in ["fork/nodekeep", "suming1992/nodekeep\n"] {
+            assert!(validate("app-rust/b/repository", bad).is_err());
+        }
+        for bad in ["1.2", "1.2.3.4", "1.2.3\n", "1.2.3\njunk", "01.2.3", "1..3",
+            "1.2.3-beta", "1.2.３", "+1.2.3", "1.02.3", "1.2.03"] {
+            assert!(validate("app-rust/b/version", bad).is_err(), "{bad:?}");
+        }
+        for phrase in LEGAL {
+            assert!(validate("LICENSE", &license.replace(phrase, "")).is_err(), "{phrase}");
+        }
+        for path in DOCS { assert!(validate(path, "").is_err(), "{path}"); }
+    }
+
+    #[test]
+    fn runner_rejections() {
+        let head = "a".repeat(40);
+        target(REPO, &head, &head).unwrap();
+        assert!(target("fork/nodekeep", &head, &head).is_err());
+        assert!(target(REPO, &"b".repeat(40), &head).is_err());
+        assert!(pinned_rust("rustc 1.101.0 (abc)"));
+        assert!(!pinned_rust("rustc 1.101.01 (abc)"));
+        let ok = "test result: ok. 8 passed; 0 failed; 0 ignored; 4 filtered out";
+        eight(ok).unwrap();
+        for bad in ["".into(), ok.replace("8", "7"), ok.replace("0 failed", "1 failed"),
+            ok.replace("0 ignored", "1 ignored"), format!("{ok}\n{ok}")] {
+            assert!(eight(&bad).is_err());
+        }
+    }
 
     #[test]
     fn normal_rust_edits() {
