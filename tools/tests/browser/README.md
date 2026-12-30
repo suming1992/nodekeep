@@ -47,19 +47,20 @@ earlier revision or run Chrome with `--no-sandbox` outside the required
 
 ## Choose a command from the repository root
 
-The first command runs data tests only.
+Run only the eight pure data tests, without a port or measurement guard.
+Check the summary for **8 passed, 0 failed, 0 ignored**. An unmatched filter
+can exit successfully. When adding a data test, update the exact list and
+count together here, in verify.yml and in the workflow contract. Update
+the reviewed workflow pins as well.
 
 ```sh
-cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample
 ```
 
-**Warning: the second command starts Chrome four times in succession.**
-Use it only with explicit approval for all four launches and independent
-monitoring. Serial execution does not pause between launches.
-
-```sh
-cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml -- --include-ignored --skip compare_legacy --test-threads=1
-```
+Never run all ignored tests together. Some include internal restarts and
+some refer to an obsolete server. For the 73 captured rows on real loopback
+transports, use only the guarded Rust mock with the exact test
+`tests::protocol` and `--ignored --exact`. It does not launch Chrome.
 
 Prefer one named test per run. Choose **one** line, then complete the checks
 above. Each of these tests starts Chrome twice. Neither fits a single-launch
@@ -107,8 +108,10 @@ browser from its reader thread.
 
 `mock::Mock::start(mock::State::default(), None)` supplies two example
 connections on documentation networks. Release `state.lock()` before waiting.
-See `src/tests.rs` for `broadcast`, `events` and `push`. Do not clear the mock
-request history while subscribers are active. This can panic the mock.
+See `src/tests.rs` for `broadcast`, `events` and `push`. Clearing state.requests removes
+the visible history only. It does not cancel subscribers. Capture page
+events before close_page, which discards that session's events and rule.
+Check dropped_events before restarting and again before closing.
 
 ## Known limits
 
@@ -128,3 +131,92 @@ Estimated writing, incremental build and debugging time for a simple assertion
 is 15–30 minutes in Rust and 10–20 in JavaScript. For offline or multi-page
 tests, allow 45–90 and 30–60 minutes respectively. These are estimates,
 excluding initial builds and queue time.
+
+## Local mock example
+
+In a separate Rust project add a path dependency named nodekeep-browser,
+then run `cargo +1.101.0 generate-lockfile --offline` and
+`cargo +1.101.0 check --offline --locked`. These steps only compile.
+Running the example counts as one launch and needs the checks above.
+Pass the extracted dist directory as the first argument.
+
+The server chooses mock.server.port. Set state.token to the raw synthetic
+secret for Bearer authentication. Wait for the automatic preview to finish
+before submitting. Use clear for empty input, fill to replace a field and
+chord for modifiers (Alt 1, Ctrl 2, Meta 4, Shift 8). Avoid secrets in
+selectors because timeouts include the selector and elapsed time.
+
+```rust
+use nodekeep_browser::{Browser, Message, Result, Server, Site, mock, wire};
+use std::{path::Path, time::Duration};
+
+fn main() -> Result<()> {
+    let site = Site::load(Path::new(&std::env::args().nth(1).expect("dist")))?;
+    let host = Server::serve(None, move |r| site.file(&r.path, false))?;
+    let mut state = mock::State::default();
+    state.token = Some("synthetic-test".into());
+    let mock = mock::Mock::start(state, None)?;
+    let mut browser = Browser::launch()?;
+    let page = browser.page()?;
+    browser.goto(&page, &host.url())?;
+    browser.fill(&page, "#token", "synthetic-test")?;
+    browser.fill(&page, "#be-host", "127.0.0.1")?;
+    browser.fill(&page, "#be-port", &mock.server.port.to_string())?;
+    browser.wait(&page, "#be-save:not([disabled]):not([aria-disabled])")?;
+    browser.click_selector(&page, "#be-save")?;
+    browser.wait(&page, "#connection-status[data-phase=online]")?;
+    browser.click_selector(&page, "a[href='#/connections']")?;
+    let button = "[data-id='conn-1'] [data-op='close']";
+    browser.wait(&page, button)?;
+    browser.click_selector(&page, button)?;
+    nodekeep_browser::wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
+        let state = mock.state.lock().unwrap();
+        Ok(state.closed.iter().any(|c| c.id == "conn-1"))
+    })?;
+    {
+        let state = mock.state.lock().unwrap();
+        let r = state.requests.iter().find(|r| r.method == "CloseConnection").unwrap();
+        assert!(r.authorized && r.status == Some(0));
+        assert_eq!(wire::CloseConnectionRequest::decode(r.payload.as_slice())?.id, "conn-1");
+    }
+    assert_eq!(browser.dropped_events(), 0);
+    browser.close()
+}
+```
+
+Use state.closed for removed rows and state.requests for authorization,
+payload and status. Never hold the lock while waiting for the next event.
+Browser.timeout applies to commands and waits. Disconnect sets it to 700 ms
+for the shutdown request. Explicit close reports process shutdown errors.
+Drop attempts cleanup even on early return but cannot report success.
+
+## Current dashboard cases
+
+Set NODEKEEP_PACKAGES to a local directory containing 400/dist and 401/dist
+from the locked 4.0.0 and 4.0.1 archives, base/dist from a clean local build
+and 4.0.2/dist and 4.0.3/dist from **local-only** version fixtures. Record
+archive hashes and fixture commits. Change only app-rust/b/version in
+separate fixture copies. The numbers here do not denote published releases.
+First run the exact ignored test scenarios::manifests without Chrome. It
+checks each package against the worker template and both asset manifests.
+Then select a single approved test using the same command form as above.
+
+| Exact test | Launches | Scope |
+|---|---:|---|
+| scenarios::a_login | 1 | Mixed imports, bad host, repair, authenticated subpath, card storage |
+| scenarios::b_faults | 1 | Five distinct origins under /panel/, first visit and recovery |
+| scenarios::c_rollback | 2 | Upgrade, rollback and offline restart with generic WASM MIME |
+| scenarios::d_capacity | 1 | Three releases retained, fourth waiting, last client closes, sibling unaffected |
+
+Reserve ports 48130–48134, 48140 and 48150 inside the approved range.
+Read [the assertion map](COVERAGE.md) for combined checks and omissions.
+
+### Manual review before release or any offline worker change
+
+Check interrupted installs with an incomplete cache and with a committed
+cache retaining its marker. Review recovery after forced termination,
+waiting-update contention and browser history restoration. Recheck upgrades
+and rollback from v3.32.5 and beta.14. Historical runs do not verify the
+current worker. Also review duplicate release IDs, unusual MIME and index
+errors, the old Vue coexistence and return-path cases if supported again,
+and card inheritance variants. No legacy test scripts are permitted.

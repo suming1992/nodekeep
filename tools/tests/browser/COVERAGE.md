@@ -1,0 +1,86 @@
+# Assertion map at 7d1b3421
+
+A–D refer to the current scenarios in src/scenarios.rs. These are intent mappings, not exact historical equivalence. Manual entries are outside routine automation. The old selectors, pre-protection releases, Vue return route and old command-line modes are retired. Run the manual review in README.md when relevant.
+
+The protected update matrix uses missing, HTML, wrong bytes, truncated WASM and index 503. Index 404, wrong version, wrong index bytes and corrupt octet-stream share rejection paths but are not independently exercised. Root and nested mounts divide coverage. Card tests use stable input, not an already reversed beta order. No forced worker stop, historical unbounded migration or in-page instrumentation.
+
+## app-rust/b/tests/review-address.mjs
+
+| Old line | Call | Route | Replacement or reason |
+|---:|---|---|---|
+| 282 | assert | A | Aggregate of 32 records now split into mixed import, disabled empty host, saved invalid URL repair and authenticated login. No per-URL login, old edit route, exact probe count or single-field feedback. The form and storage model changed. |
+
+## app-rust/b/tests/review-cache-limits.mjs
+
+| Old line | Call | Route | Replacement or reason |
+|---:|---|---|---|
+| 70 | assert | C | Listener refuses connections before and after restart |
+| 77 | assert | BCD | Visible release ID on fresh pages |
+| 113 | assert | BCD | Worker registration verified by actual update and cache activation |
+| 117 | assert | D | Prior release still served while waiting, no object identity injection |
+| 124 | assert | CD | Old tab keeps its release ID |
+| 125 | assert | BCD | Visible running app on navigation |
+| 126 | assert | BCD | Hash installed entries only, optional assets are not guaranteed offline |
+| 159 | assert | D | Count generations and verify new cache identity, no historical name list |
+| 164 | assert | BCD | Check 22 required entries against package bytes instead of old icon counts |
+| 187 | assert | Manual | Vue sibling deployment retired |
+| 189 | assert | D | Compare independent sibling scope instead of Vue and artificial sentinels |
+| 200 | assert | C | Reopen after switch instead of refreshing a deliberately stalled tab |
+| 213 | assert | C | Serve octet-stream and require WASM hits and successful startup, no in-page header read |
+| 234 | assert | Manual | No competing fifth update or artificial ID collision, no exact error text |
+| 281 | assert | Manual | No server gate during early install, outside four selected cases |
+| 290 | assert | D | Pinned tabs stay on their original release |
+| 320 | assert | D | Fourth cache carries rollover marker |
+| 332 | assert | D | Waiting inferred from marker and served release, no fifth-version contention |
+| 346 | assert | D | Marker survives offline until last outgoing client closes |
+| 389 | assert | Manual | ID collision requires inconsistent synthetic assets |
+| 401 | assert | Manual | Vue return configuration removed |
+| 402 | assert | Manual | No separate return-path release |
+| 405 | assert | Manual | Vue return link removed |
+| 452 | assert | Manual | Unpublished legacy cache migration retired |
+| 518 | assert | Manual | Interrupted marker injection requires a separate fault setup |
+| 519 | assert | Manual | Incomplete versus committed entry seeding excluded |
+| 523 | assert | Manual | Active state during artificial interruption excluded |
+| 524 | assert | Manual | Waiting and installing preconditions belong to interruption setup |
+| 545 | assert | Manual | Committed X retention after interruption needs manual reproduction |
+| 562 | assert | Manual | Orphan X cleanup with prior generations needs manual reproduction |
+| 595 | assert | Manual | Legacy migration CLI mode removed |
+
+## app-rust/b/tests/review-update.mjs
+
+| Old line | Call | Route | Replacement or reason |
+|---:|---|---|---|
+| 24 | assert | B | Closed five-value fault enum replaces CLI validation |
+| 26 | assert | BCD | Unique package IDs checked by manifests |
+| 158 | assert | Manual | No Vue sibling installation |
+| 163 | assert | B | Initial old page running |
+| 165 | check | B | Verify installed asset bytes and package manifest |
+| 179 | check | B | Count server fault hits |
+| 181 | check | Manual | Unpublished pre-protection worker excluded |
+| 186 | check | B | Existing version opens online during failure |
+| 187 | check | B | Rejection event, old page and unchanged cache |
+| 199 | check | B | Exact snapshot equality including status and hash |
+| 205 | check | B | Reject corrupt data by outcome, no dependency on digest error wording |
+| 222 | check | B | Stop and probe listener |
+| 225 | check | B | Open old version offline |
+| 226 | check | B | Old cache bytes preserved, no exhaustive optional resource fetch |
+| 234 | check | Manual | Vue offline deployment retired |
+| 246 | check | B | Missing WASM only for fresh origin, other first visits omitted |
+| 274 | check | B | Repair activates new release and verifies its installed bytes |
+| 279 | check | B | Original tab keeps release ID, not every optional byte |
+| 285 | check | D | Sibling isolation replaces Vue and sentinel |
+| 293 | check | B | Upgraded release opens offline |
+| 294 | check | Manual | No exhaustive post-upgrade offline fetch of every old optional asset |
+| 308 | assert | B | Each fault fails immediately and five ports required |
+
+## test/overview-card-order.mjs
+
+| Old line | Call | Route | Replacement or reason |
+|---:|---|---|---|
+| 15 | assert | A | Require checked local base package |
+| 58 | assert | A | DOM and storage waits replace old Vue selectors |
+| 113 | assert | A | Original card key preserved, other stable sentinels omitted |
+| 135 | assert | A | Five saved cards in order and matching switch states, one inheritance direction |
+| 141 | assert | A | Verify old key after each state and reload |
+| 142 | assert | Manual | Same-value attempts cannot be observed without injection |
+| 166 | assert | A | Raw old card key after reload instead of separate fixture navigation |
