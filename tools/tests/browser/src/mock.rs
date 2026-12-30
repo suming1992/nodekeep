@@ -784,3 +784,101 @@ fn clear_live_history() {
     state.update(fresh, |r| r.status = Some(1));
     assert!(state.requests.is_empty());
 }
+
+// Exercise the codec and state transitions without a socket. The ignored
+// tests::protocol compares the same rows on the actual HTTP and WS streams.
+#[test]
+fn golden_frames() {
+    use super::tests::{check_rows, hex};
+    let mut rows = Vec::new();
+    let mut state = State::default();
+    state.connections.clear();
+    for name in [
+        "GetVersion",
+        "GetDefaultLogLevel",
+        "GetClashModeStatus",
+        "GetDeprecatedWarnings",
+        "ClearLogs",
+        "SetClashMode",
+        "SetGroupExpand",
+        "Unknown",
+        "CloseConnection",
+        "CloseAllConnections",
+        "URLTest",
+        "SelectOutbound",
+    ] {
+        let data = match name {
+            "SelectOutbound" => {
+                SelectOutbound {
+                    group: "Proxy".into(),
+                    outbound: "Node-B".into(),
+                }
+                    .encode_to_vec()
+            }
+            "CloseConnection" => {
+                CloseConnectionRequest {
+                    id: "missing".into(),
+                }
+                    .encode_to_vec()
+            }
+            _ => vec![],
+        };
+        let request = frame(0, &data);
+        rows.push(format!("HTTP {name} > {}", hex(& request)));
+        match state.unary(name, &data) {
+            Ok(payload) => {
+                rows.push(format!("HTTP {name} < {}", hex(&frame(0, &payload))));
+                rows.push(format!("HTTP {name} < {}", hex(&trailer(0, ""))));
+            }
+            Err((code, msg)) => rows.push(format!("HTTP {name} < status={code} {}", escape(&msg))),
+        }
+    }
+    for name in ["SubscribeGroups", "SubscribeStatus", "SubscribeConnections", "SubscribeOutbounds"] {
+        let bytes = hex(&frame(0, &state.snapshot(name).unwrap()));
+        let headers = hex(b"content-type: application/grpc-web+proto\r\nx-grpc-web: 1\r\n");
+        rows.extend([
+            format!("HTTP {name} > 0000000000"), format!("HTTP {name} < {bytes}"),
+            format!("WS {name} > 02 {headers}"), format!("WS {name} > 02 000000000000"),
+            format!("WS {name} > 02 01"), format!("WS {name} < 02 {bytes}"),
+            format!("WS {name} > 08"), format!("WS {name} < 08"),
+        ]);
+    }
+    state.connections = vec![ConnectionRow {
+        id: "sim-1".into(), domain: "sim-alpha.test".into(), downlink: 120000,
+        rule: "rule-sim".into(), ..Default::default()
+    }];
+    let receivers = ["SubscribeConnections", "SubscribeLog"].map(|name| {
+        [true, false].map(|ws| {
+            let id = state.begin(name, ws, true);
+            let (tx, rx) = mpsc::channel();
+            state.subscribers.insert(id, (name.into(), tx));
+            rx
+        })
+    });
+    state.broadcast("SubscribeConnections");
+    {
+        let row = ConnectionRow {
+            id: "sim-2".into(), domain: "sim-beta.test".into(),
+            downlink: 5400000, uplink: 24000, rule: "direct".into(),
+            ..Default::default()
+        };
+        state.events(ConnectionEvents {
+            events: vec![ConnectionEvent {
+                id: row.id.clone(), connection: Some(row), ..Default::default()
+            }], reset: false,
+        }, true);
+        let messages = [(3, "info line alpha"), (4, "warn line beta"), (3, "info line gamma")]
+            .into_iter().map(|(level, text)| LogMessage {
+                level, message: format!("sim diag {text}"),
+            }).collect();
+        assert_eq!(state.publish("SubscribeLog", &Log { messages, reset: false }), 2);
+    }
+    for (label, i) in [("initial", 0), ("new", 0), ("logs", 1)] {
+        for (rx, transport, op) in [(&receivers[i][1], "HTTP", ""), (&receivers[i][0], "WS", "02 ")] {
+            let Push::Bytes(bytes) = rx.try_recv().unwrap() else { panic!("expected bytes") };
+            rows.push(format!("{transport} {label} {op}{}", hex(&bytes)));
+        }
+    }
+    rows.extend(["WS connections close 08".into(), "WS logs close 08".into()]);
+    check_rows(rows);
+}

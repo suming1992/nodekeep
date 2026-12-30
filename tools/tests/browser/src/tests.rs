@@ -45,7 +45,7 @@ fn message(s: &mut BufReader<TcpStream>) -> Result<(u8, Vec<u8>)> {
     let mut w = s.get_ref().try_clone()?;
     ws::receive(s, true, |op, b| ws::send(&mut w, true, op, b))
 }
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|v| format!("{v:02x}")).collect()
 }
 fn record(port: u16) -> Result<Vec<String>> {
@@ -158,12 +158,31 @@ fn standards() -> Result<()> {
 #[test]
 #[ignore = "requires local guard"]
 fn protocol() -> Result<()> {
-    let mock = Mock::start(State::default(), None)?;
-    let rows = record(mock.server.port)?;
-    for row in rows {
-        println!("{row}")
-    }
+    let mut empty = State::default();
+    empty.connections.clear();
+    let mock = Mock::start(empty, None)?;
+    let mut rows = record(mock.server.port)?;
+    drop(mock);
+    let mut state = State::default();
+    state.connections = vec![ConnectionRow {
+        id: "sim-1".into(), domain: "sim-alpha.test".into(), downlink: 120000,
+        rule: "rule-sim".into(), ..Default::default()
+    }];
+    let mock = Mock::start(state, None)?;
+    rows.extend(pushed_frames(mock.server.port, Some(&mock))?);
+    check_rows(rows);
     Ok(())
+}
+
+// Captured independently from the legacy server, with empty close payloads
+// represented by the opcode alone (no trailing space).
+pub(super) fn check_rows(rows: Vec<String>) {
+    let expected = include_str!("golden.txt").lines().collect::<Vec<_>>();
+    assert_eq!(expected.len(), 73);
+    assert_eq!(rows.len(), expected.len());
+    for (i, (actual, reference)) in rows.iter().zip(expected).enumerate() {
+        assert_eq!(actual.trim_end(), reference, "frame {}", i + 1);
+    }
 }
 #[test]
 #[ignore = "requires the isolated legacy server on 48186"]
