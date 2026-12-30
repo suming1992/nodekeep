@@ -478,7 +478,7 @@ async function runArchiveTests() {
 }
 
 // ---------- mock GitHub API fixture ----------
-function makeFixture(repoRoot) {
+function makeFixture(repoRoot, editDist) {
   const pkg = {
     name: 'nodekeep',
     version: readFileSync(join(repoRoot, 'app-rust/b/version'), 'utf8'),
@@ -517,6 +517,8 @@ function makeFixture(repoRoot) {
     ['LICENSE', licenseBuf],
     ['THIRD_PARTY_NOTICES.md', noticesBuf],
   ])
+  // Rebuild all hashes so the rejection must come from the layout check.
+  editDist?.(distFiles)
   const manifest = computeDistManifest(distFiles)
   const innerZip = makeZip([
     { name: 'dist/', isDir: true },
@@ -695,6 +697,7 @@ function makeMockServer(initialState) {
       return `${state.uploadBaseUrl}/repos/${state.repo}/releases/${id}/assets{?name,label}`
     }
     if (pathname === '/_simulation/approval') {
+      if (fault.replaceArtifactAtApproval) state.artifact.id++
       const locked = Object.fromEntries(readOutputs(state.outputPath))
       return sendJson(200, {
         reviewer: 'independent-reviewer',
@@ -713,6 +716,7 @@ function makeMockServer(initialState) {
         assets: [],
       }))
       if (state.tag !== 'v4.0.0') old.push({ id: 3, tag_name: 'v4.0.0', draft: false, assets: [] })
+      if (fault.missingPrevious) old.shift()
       if (fault.lostOld && state.latestId) old.pop()
       return sendJson(200, [...old, ...state.releases.filter((r) => !r.draft)])
     }
@@ -1398,6 +1402,8 @@ async function runReleaseTests() {
         assert(!muts.some((m) => m.method === 'PATCH' && /tags|untagged/.test(m.pathname)))
         const pubSummary = readFileSync(pubEnv.GITHUB_STEP_SUMMARY, 'utf8')
         assert(pubSummary.includes(String(rel.id)) && pubSummary.includes(MAIN_SHA))
+        assert.match(pubSummary, /^- created tag /m)
+        assert.doesNotMatch(pubSummary, /Resume:/i)
         assertNoSecrets(logs, [
           summary,
           pubSummary,
@@ -1633,8 +1639,8 @@ async function runReleaseTests() {
     }
 
     // Preflight rejections
-    const preflightReject = async (name, mutate, envMutate, pattern) => {
-      const fixture = makeFixture(REPO_ROOT)
+    const preflightReject = async (name, mutate, envMutate, pattern, editDist) => {
+      const fixture = makeFixture(REPO_ROOT, editDist)
       await withServer(fixture, async (apiBase, state) => {
         if (mutate) mutate(state)
         const env = baseEnv(fixture, apiBase, tmp)
@@ -1664,9 +1670,38 @@ async function runReleaseTests() {
     )
     await expectRejects(
       'simulation rejects non-loopback API before any request',
-      () => runPublish({ offlineTest: true, apiBase: 'https://example.invalid' }),
+      () =>
+        runPublish({
+          env: {},
+          offlineTest: true,
+          apiBase: 'https://example.invalid',
+          allowedUploadOrigin: 'http://127.0.0.1:1',
+        }),
       /loopback only/,
     )
+    await expectRejects(
+      'simulation rejects non-loopback upload origin before any request',
+      () =>
+        runPreflight({
+          env: {},
+          offlineTest: true,
+          apiBase: 'http://127.0.0.1:1',
+          allowedUploadOrigin: 'http://192.0.2.1:1',
+        }),
+      /loopback only/,
+    )
+    await preflightReject('different workers', null, null, /worker mismatch/, (files) =>
+      files.set('nodekeep-beta-sw.js', Buffer.from('different worker')),
+    )
+    for (const file of ['boot.js', 'dashboard.js', 'dashboard_bg.wasm']) {
+      await preflightReject(
+        `missing ${file}`,
+        null,
+        null,
+        new RegExp(`missing ${file.replace('.', '\\.')}`),
+        (files) => files.delete(`assets/01234567890123456789/${file}`),
+      )
+    }
     for (const path of ['README.md', 'THIRD_PARTY_NOTICES.md', 'app-rust/b/version']) {
       await preflightReject(
         `stale ${path}`,
@@ -2149,6 +2184,17 @@ async function runReleaseTests() {
       })
     }
 
+    for (const [fault, pattern] of [
+      ['missingPrevious', /missing previous release v3\.32\.5/],
+      ['replaceArtifactAtApproval', /source changed before first write/],
+    ]) {
+      await expectPublishReject(fault, {
+        afterPreflight: (s) => {
+          s.faults[fault] = true
+        },
+        pattern,
+      })
+    }
     for (const approval of [
       { reviewed: false },
       { approved: false },
@@ -3382,8 +3428,16 @@ async function runReleaseTests() {
       pattern: /refs\/heads\/main only/,
     })
 
-    // Fixed release-notes file with control characters is rejected by preflight (local fixture + matching API blob)
-    {
+    // Local notes and tracked bytes agree, isolating the content checks.
+    const notes = readFileSync(join(REPO_ROOT, 'docs/release-notes.md'), 'utf8')
+    for (const [name, badNotes, pattern] of [
+      ['control character', Buffer.from('# NodeKeep 3.32.0\n\nbad\x07control\n'), /control characters/],
+      [
+        'stale version',
+        Buffer.from(notes.replaceAll('**NodeKeep v', '**NodeKeep old v')),
+        /release notes version mismatch/,
+      ],
+    ]) {
       const badRepo = join(tmp, 'bad-notes-repo')
       mkdirSync(join(badRepo, 'docs'), { recursive: true })
       mkdirSync(join(badRepo, '.github', 'workflows'), { recursive: true })
@@ -3394,7 +3448,6 @@ async function runReleaseTests() {
         join(badRepo, '.github/workflows/dashboard-local.yml'),
         readFileSync(join(REPO_ROOT, '.github/workflows/dashboard-local.yml')),
       )
-      const badNotes = Buffer.from('# NodeKeep 3.32.0\n\nbad\x07control\n')
       writeFileSync(join(badRepo, 'docs/release-notes.md'), badNotes)
       const fixture = makeFixture(REPO_ROOT)
       const oldNotes = fixture.tree.find((e) => e.path === 'docs/release-notes.md')
@@ -3405,7 +3458,7 @@ async function runReleaseTests() {
         const env = baseEnv(fixture, apiBase, tmp)
         const logs = []
         await expectRejects(
-          'preflight rejected: fixed release notes control character',
+          `preflight rejected: fixed release notes ${name}`,
           () =>
             runPreflight({
               env,
@@ -3415,7 +3468,7 @@ async function runReleaseTests() {
               offlineTest: true,
               allowedUploadOrigin: state.uploadBaseUrl,
             }),
-          /control characters/,
+          pattern,
         )
         assert.equal(mutating(state).length, 0)
         assertNoSecrets(logs, [])

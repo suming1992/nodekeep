@@ -1147,7 +1147,7 @@ function buildSummaryPublished({ locked, result }) {
       ),
     '',
     `- Latest stable release: \`${result.latest ? 'yes' : 'no'}\``,
-    ...result.operations.map((n) => `- Resume: ${n}`),
+    ...result.operations.map((n) => `- ${n}`),
     '',
   ]
   return lines.join('\n')
