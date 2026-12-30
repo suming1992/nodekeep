@@ -13,6 +13,19 @@ are stored independently in `nodekeep-rust-b/logs-v1`. Import fills missing
 fields once and leaves the Vue keys untouched. Search text, type and pause
 state are session-only.
 
+## Editing styles
+
+Find the output filename in [styles.rs](../../tools/src/bin/nk-dashboard/styles.rs).
+Edit only the CSS inside the raw string. Preserve newlines and the existing imports.
+After committing, run these commands individually from the root with the font archive
+and toolchain described below. Use the same new output path for both commands.
+
+1. `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package /tmp/nodekeep-style-check`
+2. `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify /tmp/nodekeep-style-check`
+
+Cargo recompiles the tool and emits eight static stylesheets under the asset ID.
+Do not add CSS files back to web/. Recompile the source checker after edits too.
+
 ## Build
 
 Run from the repository root with Git, Rust 1.101.0, `wasm32-unknown-unknown`, cached

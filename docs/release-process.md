@@ -9,6 +9,10 @@
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
 4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试及浏览器库的八项纯数据测试（核对通过数，不启动浏览器）。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
 
+## 修改面板样式
+
+按输出文件名定位 tools/src/bin/nk-dashboard/styles.rs 中的原始字符串，只改其中的 CSS，留意首尾换行。八份样式随工具编译，仍由原页面链接和样式导入加载。不要放回 web/。检查器也编入这份表，修改后须重新编译。提交后按下节清单逐条运行 package、verify，核对 dist/assets/资源号/ 下八个文件。样式内容变化会改变资源号。
+
 ## 本机离线验证
 
 首次准备或锁文件变化时，分别对 app-rust/b、tools、tools/tests/workflows、tools/tests/browser 的 Cargo.toml 执行 `cargo +1.101.0 fetch --locked --manifest-path <清单路径>`。工作流解析器和浏览器测试库的锁仅用于测试，打包机不取这两份锁。准备 Rust 1.101.0、wasm32-unknown-unknown、wasm-bindgen 0.2.130，将 NODEKEEP_FONT_ARCHIVE 指向已核摘要的 v4.0.0-beta.14 dist.zip。提交前手动执行 `git diff --cached --check` 并审查排版，已取消自动格式化。使用干净检出，在仓库外输出。

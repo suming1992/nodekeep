@@ -28,8 +28,6 @@ app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 �
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
 app-rust/b/web/boot.js	c8a78794fc6b02dfae5a6935b25ca996712c0def	7/9 浏览器启动与存储桥
-app-rust/b/web/connections.css	55ae14abc5406ecf0de87208089c5cf5902246d7	保留 页面样式
-app-rust/b/web/controls.css	89c655e90668bb0746d3e6cfd4aed5c123240bf3	保留 页面样式
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon.ico	03429b61419000325dc411174a90e2737c42e9f9	保留 原有配置、协议或静态资源
@@ -47,14 +45,8 @@ app-rust/b/web/lazy/earth-surface.webp	e07afb98f88b9faff57235169c741c41c27ab0f5	
 app-rust/b/web/lazy/globe.js	8b95dc30d34beadbec23cf94612282ddd86edbd5	8 地球交互桥
 app-rust/b/web/lazy/land.webp	8f173309ca46e93e9e84af226c8d69c7add652ef	保留 原有配置、协议或静态资源
 app-rust/b/web/lazy/public-suffix.txt	47b382e03ba6e20a6f3f40706301ac45d5282c53	保留 原有配置、协议或静态资源
-app-rust/b/web/logs.css	5e269ba37af6d9a710d053baa61c2d97101831f3	保留 页面样式
 app-rust/b/web/manifest.webmanifest	286d1c87717694581d1b55c6517d6d02174e987b	保留 原有配置、协议或静态资源
-app-rust/b/web/overview.css	b903bdbbfb70fdfc8c7b938a82a081ce6fd5911d	保留 页面样式
-app-rust/b/web/proxies.css	1f04ac7967ec4e3fc5fd10a511ba0bc5d8250223	保留 页面样式
-app-rust/b/web/settings.css	e950d8329a8fd7d87c826b372f68d18dff0109e3	保留 页面样式
-app-rust/b/web/style.css	6fd3cbbb96c28a49158841308f24755220f91f88	保留 页面样式
 app-rust/b/web/sw.js	02fecb58cdf454741ef36aa4e425e26a253a9af0	10 离线服务入口
-app-rust/b/web/themes.css	58fd98ca415bd3d3d192db027f708eaee0b425c3	保留 页面样式
 docs/migration-plan.md	e60d9d1c0155ced1094eb5ff7966ad9b089bdc12	保留 说明文档
 docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文档
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档

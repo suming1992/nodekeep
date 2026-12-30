@@ -59,6 +59,20 @@ fn source(path: &str, text: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "nk-dashboard/styles.rs"]
+mod styles;
+
+fn check_styles(sheets: &[(&str, &str); 8]) -> Result<(), String> {
+    let names = ["connections.css", "controls.css", "logs.css", "overview.css",
+        "proxies.css", "settings.css", "style.css", "themes.css"];
+    for (&(name, css), expected) in sheets.iter().zip(names) {
+        if name != expected || !content(name, css.as_bytes()) {
+            return Err(format!("invalid stylesheet: expected {expected}"));
+        }
+    }
+    Ok(())
+}
+
 fn markup(path: &str) -> bool {
     path.ends_with(".html") || path.ends_with(".svg")
 }
@@ -323,6 +337,7 @@ fn check() -> Result<(), String> {
             return Err(format!("{path} 是必需的固定文件，请恢复原件"));
         }
     }
+    check_styles(&styles::STYLES)?;
     // Hash bounded batches without shell expansion or Git clean filters.
     let paths: Vec<_> = seen.iter().copied().collect();
     for chunk in paths.chunks(32) {
@@ -469,6 +484,18 @@ mod tests {
         assert!(check_file(PROCESS, "wrong", None, Some("wrong")).is_err());
         assert!(source("tools/src/other.rs", "use std::process::Command as C;").is_err());
         assert!(source("tools/src/other.rs", "Command::new(\"git\")").is_err());
+    }
+
+    #[test]
+    fn static_styles_keep_css_checks() {
+        check_styles(&styles::STYLES).unwrap();
+        for i in 0..8 {
+            let mut sheets = styles::STYLES;
+            sheets[i].1 = "body { color: red } window.location";
+            assert!(check_styles(&sheets).is_err());
+            sheets[i] = ("other.css", "body {}");
+            assert!(check_styles(&sheets).is_err());
+        }
     }
 
     #[test]

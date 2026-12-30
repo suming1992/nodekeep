@@ -76,12 +76,18 @@ pub fn stage(config: &Config, bindings: &Path, out: &Path, fonts: Assets) -> Res
     let mut inputs = std::collections::BTreeMap::new();
     for base in [bindings, Path::new(if cfg!(test) { "../app-rust/b/web" } else { "app-rust/b/web" })] {
         for path in paths(base)? {
+            ensure!(!path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("css")),
+                "unexpected stylesheet {path:?}, edit styles.rs");
             let data = fs::read(base.join(&path))?;
             ensure!(inputs.insert(path, data).is_none(), "duplicate input");
         }
     }
+    for (name, css) in styles::STYLES {
+        ensure!(inputs.insert(PathBuf::from(name), css.as_bytes().to_vec()).is_none(), "duplicate stylesheet");
+    }
     for name in ["index.html", "sw.js", "boot.js", "dashboard.js", "dashboard_bg.wasm",
-        "style.css", "logs.css", "connections.css", "controls.css", "manifest.webmanifest",
+        "style.css", "logs.css", "connections.css", "controls.css",
+        "overview.css", "proxies.css", "settings.css", "themes.css", "manifest.webmanifest",
         "icons/icon.svg", "icons/favicon.svg", "icons/favicon-dark.svg", "icons/favicon.ico",
         "icons/apple-touch-icon.png", "icons/pwa-192x192.png", "icons/pwa-512x512.png",
         "icons/pwa-maskable-192x192.png", "icons/pwa-maskable-512x512.png"] {
