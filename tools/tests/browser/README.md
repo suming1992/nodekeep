@@ -202,11 +202,17 @@ After approval, follow the isolation checklist above separately for each of the 
 1. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::a_login --nocapture`
 2. `cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::immediate_submit --nocapture`
 3. `NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/recovery" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::restricted_and_recovery --nocapture`
-4. `NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/compare" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::comparison --nocapture`
+4. `NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/live-pairs" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::comparison --nocapture`
+
+For a separately approved visual follow-up after a completed timing run, use the following command alone with a new directory. It skips all timing samples and cannot pass or replace the opening-speed check.
+
+`NODEKEEP_DISPLAY_OUT="$NODEKEEP_PACKAGES/visual-only" cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::display::visual_only --nocapture`
+
+The combined case reserves the timing origins until the browser closes. Each screenshot page requires empty local storage before importing its settings. A failed overview wait reports the actual theme and individual DOM conditions and attempts a diagnostic screenshot.
 
 The recovery case returns a missing WASM file once and restores it before clicking Reload. On a separate target, a fixed test-only CDP preload removes Cache Storage, locks, service workers, subtle crypto and randomUUID before navigation. Check both document reports, including the retained random number generator. The fixture accepts no script input. This simulates missing APIs on loopback. Real LAN HTTP remains untested.
 
-The last case alternates five old and five new navigations in one process on distinct fresh origins. It prints each elapsed time from navigation to a visible running app and checks that the new median does not exceed the old one. Separately, it replays identical traffic samples and connection rows with reduced motion. Compare the paired PNGs in `pairs.html` for each theme. Check labels, curves, flow widths, highlights, tooltip placement and text, wallpaper, opacity and blur. Only the local clock varies in the normalized curve text. These still images cannot establish frame rate.
+The combined comparison alternates five old and five new navigations in one process on distinct fresh origins. It prints each elapsed time from navigation to a visible running app and checks that the new median does not exceed the old one. Separately, it replays identical traffic samples and connection rows with reduced motion. Compare the paired PNGs in `pairs.html` for each theme. Check labels, curves, flow widths, highlights, tooltip placement and text, wallpaper, opacity and blur. Only the local clock varies in the normalized curve text. These still images cannot establish frame rate.
 
 ## Current dashboard cases
 

@@ -21,6 +21,11 @@ fn overview(b:&mut Browser,p:&Page,server:&Server,backend:&mock::Mock,theme:&str
     b.stable_display(p)?;
     b.goto(p,&format!("{origin}/seed"))?;
     b.wait(p,"title")?;
+    // The dashboard only imports config/* on first use. Never clear or
+    // overwrite an earlier page's settings to make this fixture pass.
+    let initial=b.storage(p,&origin)?;
+    println!("display origin={origin} theme={theme} initial_keys={}",initial.len());
+    if !initial.is_empty(){return Err(bad("display origin already has local storage"))}
     let cards=["ChartsCard","NetworkCard","EarthGlobeCard","TopologyCharts","ConnectionHistory"]
         .map(|card| json!({"card":card,"visible":matches!(card,"ChartsCard"|"TopologyCharts")}));
     for (key,value) in [
@@ -114,8 +119,7 @@ fn hover(b:&mut Browser,p:&Page,kind:&str)->Result<String>{
     }
 }
 
-fn speed(b:&mut Browser,sites:&[Arc<Site>;2])->Result<bool> {
-    let mut hosts=Vec::new();
+fn speed(b:&mut Browser,sites:&[Arc<Site>;2],hosts:&mut Vec<Server>)->Result<bool> {
     let mut samples=[vec![],vec![]];
     for round in 1..=5 {
         for (i,site) in sites.iter().enumerate(){
@@ -133,6 +137,7 @@ fn speed(b:&mut Browser,sites:&[Arc<Site>;2])->Result<bool> {
             let us=start.elapsed().as_micros();
             samples[i].push(us);
             println!("round {round} {} {us} us",["old","new"][i]);
+            println!("timed origin={}",server.url());
             check_release(b,&p,site)?;
             b.close_page(p)?;
             hosts.push(server);
@@ -147,12 +152,24 @@ fn speed(b:&mut Browser,sites:&[Arc<Site>;2])->Result<bool> {
 #[test]
 #[ignore="one registered Chrome launch"]
 fn comparison()->Result<()> {
+    compare(true)
+}
+
+#[test]
+#[ignore="one registered Chrome launch, paired screenshots only"]
+fn visual_only()->Result<()> {
+    compare(false)
+}
+
+fn compare(measure:bool)->Result<()> {
     let sites=[Arc::new(package("old")?),Arc::new(package("base")?)];
     assert_ne!(sites[0].release()?,sites[1].release()?);
     let dir=output()?;
     let mut b=Browser::launch()?;
-    let timing=speed(&mut b,&sites)?;
+    // Keep every dashboard origin bound through both themes. Closing a
+    // target does not clear local storage or its service worker registration.
     let mut hosts=vec![];
+    let timing=if measure { Some(speed(&mut b,&sites,&mut hosts)?) } else { None };
     let mut html=String::from("<!doctype html><meta charset=utf-8><title>Display comparison</title><style>img{width:50%}body{margin:0}h2{font:18px system-ui}</style>");
     for theme in ["light","dark"] {
         let mut rows=BTreeMap::<String,Vec<String>>::new();
@@ -161,7 +178,24 @@ fn comparison()->Result<()> {
             let server=host(site.clone())?;
             let backend=backend()?;
             let p=b.page()?;
-            overview(&mut b,&p,&server,&backend,theme)?;
+            let side=["old","new"][i];
+            println!("display side={side} release={}",site.release()?);
+            if let Err(error)=overview(&mut b,&p,&server,&backend,theme) {
+                // Keep the original joint wait and deadline. Inspect individual
+                // conditions only after failure, without dumping storage or URLs.
+                for selector in ["#connection-status[data-phase=online]", "#recovery[data-failure]",
+                    "html[data-wall]", "#overview", "#ov-frame", "#ov-frame[data-empty]",
+                    "#ov-sankey[width]", ".ov-unit canvas[data-series='0'][width]"] {
+                    eprintln!("{selector} present={:?}",b.node(&p,selector).map(|id|id!=0));
+                }
+                eprintln!("actual theme={:?}",b.attr(&p,"html","data-theme"));
+                if let Ok(png)=b.screenshot(&p) {
+                    if let Err(e)=fs::write(dir.join(format!("{theme}-{side}-failure.png")),png) {
+                        eprintln!("failure screenshot write: {e}");
+                    }
+                }
+                return Err(error);
+            }
             check_release(&mut b,&p,site)?;
             for kind in ["overview","curve","node","edge"]{
                 if kind!="overview" {tips[i].push(hover(&mut b,&p,kind)?);}
@@ -181,6 +215,6 @@ fn comparison()->Result<()> {
         assert_eq!(tips[0],tips[1]);
     }
     done(b)?;
-    if !timing{return Err(bad("slower opening median"))}
+    if timing==Some(false){return Err(bad("slower opening median"))}
     Ok(())
 }
