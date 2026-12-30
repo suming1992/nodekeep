@@ -3,7 +3,6 @@ name: Verify NodeKeep
 on:
   pull_request:
   push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
 
@@ -19,6 +18,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
+        run: '"$RUNNER_TEMP/nodekeep-policy"'
+      - name: Test policy rejections
+        run: cargo test --locked --manifest-path tools/Cargo.toml --bin policy
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
