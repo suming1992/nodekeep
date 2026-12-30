@@ -541,7 +541,15 @@ fn ws_request(s: &mut Socket) -> Result<Vec<u8>> {
             if offset == 1 && data[0] != 0 {
                 continue;
             }
-            if let Ok(v) = frames(&data[offset..]) && let Some((0, p)) = v.first() {
+            let body = &data[offset..];
+            let parsed = frames(body).or_else(|e| {
+                if let Some(rest) = body.strip_suffix(&[1]) {
+                    frames(rest)
+                } else {
+                    Err(e)
+                }
+            });
+            if let Ok(v) = parsed && let Some((0, p)) = v.first() {
                 return Ok(p.to_vec());
             }
         }
@@ -680,7 +688,15 @@ impl Mock {
                     return reply(s, Err((16, "Unauthenticated".into())));
                 }
                 let payload = if websocket {
-                    ws_request(s)?
+                    match ws_request(s) {
+                        Ok(payload) => payload,
+                        Err(e) => {
+                            let mut state = shared.lock().unwrap();
+                            state.requests[id].cancelled = true;
+                            state.requests[id].status = Some(1);
+                            return Err(e);
+                        }
+                    }
                 } else if r.body.is_empty() {
                     vec![]
                 } else {

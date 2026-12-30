@@ -303,3 +303,47 @@ fn boundaries() -> Result<()> {
     fs::remove_dir_all(dir)?;
     result
 }
+
+#[test]
+#[ignore = "requires local guard"]
+fn mutations_and_abrupt_end() -> Result<()> {
+    let mock = Mock::start(State::default(), None)?;
+    let port = mock.server.port;
+    let mut socket = ws::connect(port, &format!("{SERVICE}/SubscribeConnections"), true)?;
+    ws::send(socket.get_mut(), true, 1, b"x-grpc-web: 1\r\n")?;
+    ws::send(socket.get_mut(), true, 2, &[0, 0, 0])?;
+    ws::send(socket.get_mut(), true, 2, &[0, 0, 0, 1])?;
+    let (_, first) = message(&mut socket)?;
+    let initial = ConnectionEvents::decode(&first[5..])?;
+    assert_eq!(initial.events.len(), 2);
+    let mut st = mock.state.lock().unwrap();
+    st.events(ConnectionEvents {
+        events: vec![ConnectionEvent {
+            kind: 1, id: "conn-1".into(), uplink_delta: 17, ..Default::default()
+        }], reset: false,
+    }, true);
+    assert_eq!(st.connections[0].uplink_total, 10017);
+    assert!(st.disconnect("conn-1"));
+    assert_eq!(st.closed.len(), 1);
+    st.reset_connections();
+    assert!(st.closed.is_empty() && st.connections.is_empty());
+    st.push("SubscribeConnections", Push::Abort);
+    drop(st);
+    for expected in [1, 2] {
+        let (_, bytes) = message(&mut socket)?;
+        let batch = ConnectionEvents::decode(&bytes[5..])?;
+        assert_eq!(batch.events[0].kind, expected);
+    }
+    assert_eq!(message(&mut socket)?.1, [0, 0, 0, 0, 2, 16, 1]);
+    assert_eq!(message(&mut socket).unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    let request = frame(0, &UrlTest { outbound: "Node-A".into() }.encode_to_vec());
+    for mode in [Mode::Unconfirmed, Mode::Fail(9, "fixture".into()), Mode::Confirm] {
+        mock.state.lock().unwrap().url_test = mode.clone();
+        let mut r = post(port, "URLTest", &request)?;
+        let (_, h) = head(&mut r)?;
+        assert_eq!(h.get("grpc-status").is_some(), matches!(mode, Mode::Fail(..)));
+        let st = mock.state.lock().unwrap();
+        assert_eq!(st.outbounds.items[0].delay == 321, mode == Mode::Confirm);
+    }
+    Ok(())
+}

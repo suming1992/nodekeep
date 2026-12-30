@@ -216,7 +216,24 @@ impl Site {
                         .unwrap()
                         .to_str()
                         .ok_or_else(|| bad("non-UTF8 path"))?;
-                    map.insert(name.into(), fs::read(&path)?);
+                    let mut options = fs::OpenOptions::new();
+                    options.read(true);
+                    #[cfg(target_os = "macos")]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        // Darwin O_NOFOLLOW_ANY rejects links in every path component.
+                        options.custom_flags(0x20000000);
+                    }
+                    let mut file = options.open(&path)?;
+                    let opened = file.metadata()?;
+                    if !opened.is_file() || opened.nlink() != 1
+                        || (opened.dev(), opened.ino()) != (meta.dev(), meta.ino())
+                    {
+                        return Err(bad("file changed during snapshot"));
+                    }
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes)?;
+                    map.insert(name.into(), bytes);
                 } else {
                     return Err(bad("links and special files forbidden"))
                 }
