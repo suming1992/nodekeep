@@ -80,3 +80,30 @@ fn notices_and_manifest_are_enforced() {
         assert!(dist(&zip,expected).is_err());
     }
 }
+
+#[test]
+fn dashboard_requires_stored_entries_before_inflate() {
+    use nodekeep_tools::{dashboard, ordered_files};
+    let mut members = vec![item("dist/LICENSE", b"L"), item("dist/THIRD_PARTY_NOTICES.md", b"N")];
+    for (entry, byte) in members.iter_mut().zip(b"LN") {
+        entry.method = 0;
+        entry.bytes = vec![*byte];
+    }
+    assert!(dashboard(&archive(&members), Expected::default()).is_ok());
+    members.push(item("dist/x", b"compressed"));
+    let zip = archive(&members);
+    assert!(dist(&zip, Expected::default()).is_ok());
+    assert_eq!(ordered_files(&zip).unwrap().len(), 3);
+    assert_eq!(outer(&zip, &["dist/LICENSE", "dist/THIRD_PARTY_NOTICES.md", "dist/x"]).unwrap().len(), 3);
+    for bytes in [zip, {
+        members[2].bytes.clear();
+        archive(&members)
+    }, {
+        members[2] = item("dist/", b"");
+        members[2].method = 8;
+        archive(&members)
+    }] {
+        assert_eq!(dashboard(&bytes, Expected::default()).err().unwrap(),
+            "dashboard archive must contain only stored entries");
+    }
+}

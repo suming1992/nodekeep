@@ -58,6 +58,7 @@ pub struct Entry<'a> {
 
 impl Entry<'_> {
     pub fn dir(&self) -> bool { self.name.ends_with('/') }
+    pub fn stored(&self) -> bool { self.method == 0 }
 }
 
 pub fn parse(buf: &[u8]) -> Result<Vec<Entry<'_>>> {

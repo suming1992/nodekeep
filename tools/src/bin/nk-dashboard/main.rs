@@ -1,5 +1,5 @@
 //! Run from the repository root. Packaging always emits local-only metadata.
-use nodekeep_tools::{build_info, dist, sha256, Expected};
+use nodekeep_tools::{build_info, dashboard, sha256, Expected};
 use std::{env, fs, path::{Path, PathBuf}};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

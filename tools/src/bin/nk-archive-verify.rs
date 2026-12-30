@@ -51,7 +51,8 @@ fn run(mut args: impl Iterator<Item=String>) -> Result<String,String> {
     }
     let license = read(&opts["--license"])?;
     let notices = read(&opts["--notices"])?;
-    let result = dist(&zip,Expected {
+    let validate = if name == "nodekeep-dist.zip" { nodekeep_tools::dashboard } else { dist };
+    let result = validate(&zip,Expected {
         dir: opts.get("--expected-dir").filter(|v| !v.is_empty()).map(Path::new),
         license: Some(&license),
         notices: Some(&notices),

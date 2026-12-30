@@ -20,7 +20,7 @@ pub fn local(cfg: &Config, source: &Checkout, dir: &Path) -> Result<String> {
     ensure!(fs::read(sha)? == format!("{digest}  {ZIP}\n").as_bytes(), "checksum mismatch");
     let out = dir.join("dist");
     ensure!(fs::symlink_metadata(&out)?.is_dir(), "invalid dist directory");
-    let archive = dist(&bytes, Expected { dir: Some(&out), ..Default::default() })?;
+    let archive = dashboard(&bytes, Expected { dir: Some(&out), ..Default::default() })?;
     for (name, expected) in &cfg.legal {
         ensure!(archive.files.get(name) == Some(expected), "wrong legal file: {name}");
     }

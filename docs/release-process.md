@@ -13,7 +13,7 @@
 
 首次准备或锁文件变化时，在能获取依赖的环境中，从仓库根目录执行 `cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml`。面板和核包工具使用独立锁文件，两边都要提前取齐。下列测试和打包以 Cargo 离线模式使用缓存。
 
-正式打包由 Rust 工具 `nk-dashboard package` 调用同一核包库，在落盘后重读三件并逐项核对 dist。日志应显示 Cargo 的 Running 行。保留旧工具 `scripts/nk-archive-verify.mjs` 供打包、发布自测和预检独立复核。回退切换提交后仍可执行旧脚本。
+正式打包由 Rust 工具 `nk-dashboard package` 调用同一核包库，在落盘后重读三件并逐项核对 dist。日志应显示 Cargo 的 Running 行。保留旧工具 `scripts/nk-archive-verify.mjs` 供发布自测和预检独立复核。回退时依次撤销删除和切换两笔，恢复旧链。
 
 verify.yml 用 rustc 直接编译仓库检查器和反例测试。旧脚本改动须同步更新 tools/policy.tsv 并由人审查，禁止新增脚本。新增或修改 HTML、SVG 也须登记和人审。工作流、检查器和依赖锁变更须独立核对。
 
@@ -27,7 +27,6 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
 out=$(mktemp -d)/dashboard
 cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package "$out"
 cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify "$out"
-node scripts/nk-archive-verify.mjs verify-dashboard --zip "$out/nodekeep-dist.zip" --sha256-file "$out/nodekeep-dist.zip.sha256" --expected-dir "$out/dist" --license LICENSE --notices THIRD_PARTY_NOTICES.md
 ```
 
 本机包的 distributable=false，仅供验证。历史 Vue 构建和测试见 [a10d6f5e](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722)。vue-legacy 分支保留在该提交，只用于修严重问题。
@@ -44,7 +43,7 @@ node scripts/nk-archive-verify.mjs verify-dashboard --zip "$out/nodekeep-dist.zi
 | nodekeep-dist.zip.sha256 | 小写摘要、两空格、nodekeep-dist.zip 和单个 LF。此文件自身另算摘要 |
 | dist-build-info.txt | 严格字段集合、仓库、版本、提交及短号、事件、main、空 PR、stable、可分发标志和说明、文件名及各摘要 |
 
-scripts/nk-archive-verify.mjs 检查路径、重复和大小写碰撞、目录冲突、符号链接、特殊文件、范围和资源上限、压缩方法、加密、ZIP64、长度和 CRC。内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。旧版 verify-dist 仍由离线归档自测覆盖。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，再由 Node 独立执行 verify-dashboard。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
+scripts/nk-archive-verify.mjs 检查路径、重复和大小写碰撞、目录冲突、符号链接、特殊文件、范围和资源上限、压缩方法、加密、ZIP64、长度和 CRC。内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。旧版 verify-dist 仍由离线归档自测覆盖。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
 ## 手动预检
 
@@ -98,6 +97,6 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 
 ### 核包限制
 
-本机独测 v4.0.1 时，当前调试构建核包约 0.85 秒，旧工具约 0.057 秒。64 MiB 边界样本约 3.78 秒。用法提示保留旧文件名 `nk-archive-verify.mjs` 以兼容旧输出。两版均接受 DEFLATE 压缩流内部的尾随字节，拒绝 ZIP 末尾额外数据；个别不合规距离码表只有旧版拒绝，须保留旧工具复核。通用构建信息解析只检查语法，打包工具和预检另比实际内容。没有指定参照目录时，不能靠核包命令排除所有额外文件。核包失败后可能留下不完整产物，缺少构建信息的输出不得使用，应在新目录重试。
+本机独测 v4.0.1 时，当前调试构建核包约 0.85 秒，旧工具约 0.057 秒。64 MiB 边界样本约 3.78 秒。用法提示保留旧文件名 `nk-archive-verify.mjs` 以兼容旧输出。正式面板内包只接受存储模式，读取字体源、外层归档及通用 verify-dist 仍支持压缩。通用核包的两版均接受 DEFLATE 压缩流内部的尾随字节，拒绝 ZIP 末尾额外数据；个别不合规距离码表只有旧版拒绝，预检须保留旧工具复核。通用构建信息解析只检查语法，打包工具和预检另比实际内容。没有指定参照目录时，不能靠核包命令排除所有额外文件。核包失败后可能留下不完整产物，缺少构建信息的输出不得使用，应在新目录重试。
 
 本机结果不覆盖 GitHub 干净机预取和时限、跨平台差异、系统断网、全部异常压缩流和极端文件读写故障。仍须另验托管构建、浏览器与真机表现及正式发布条件。

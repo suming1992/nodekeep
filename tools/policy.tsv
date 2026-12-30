@@ -4,7 +4,7 @@
 .github/ISSUE_TEMPLATE/3-feature-request.yml	55d14a795596a71ec2968cdaf60b25a19d1725fb	保留 原有配置、协议或静态资源
 .github/ISSUE_TEMPLATE/4-功能请求.yml	2263579eb85379223f0cec6b7ae20eda135e0d65	保留 原有配置、协议或静态资源
 .github/ISSUE_TEMPLATE/config.yml	3ba13e0cec6cbbfd462e9ebf529dd2093148cd69	保留 原有配置、协议或静态资源
-.github/workflows/dashboard-local.yml	5365f1f51af12d173c382d81389b47e4c7e5d459	2/4 已有自动化整件锁定
+.github/workflows/dashboard-local.yml	68b91c435ff88bf5c9c0dc468475c1a56ed88f39	2/4 已有自动化整件锁定
 .github/workflows/release.yml	7380b4d7ca7decabc4721bc1d843ddbdc2100e80	2/4 已有自动化整件锁定
 .github/workflows/verify.yml	d535000dccb0ba88ed53227bc43c8594f5976a47	2/4 已有自动化整件锁定
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
@@ -38,12 +38,10 @@ app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配�
 app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.toml	d8777d394364315bdc2a5b64e3c6b9064dbc5d03	保留 原有配置、协议或静态资源
 app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
-app-rust/b/build.sh	65a09609ec7da706312dde181a69d70312d73515	2 本机打包链
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
 app-rust/b/licenses/MiSans-License.pdf	1fe2a6fb53f35da55fe3bf93b14ce2f37bbc2c53	保留 原有配置、协议或静态资源
 app-rust/b/licenses/sing-box-LICENSE.txt	5c50b8a591e35fedacbd08d1c74aac7f1f69eafb	保留 原有配置、协议或静态资源
-app-rust/b/package.py	5f23ee6e91acea175c5a1fc443fdce36f93e2cfc	2 本机打包链
 app-rust/b/repository	0b091589f8b6e849d0d47381394d1bbf0c6c286e	保留 原有配置、协议或静态资源
 app-rust/b/rust-toolchain.toml	b281a95235ddd29bb20bdb9f2fd601029d022c31	保留 原有配置、协议或静态资源
 app-rust/b/src/custom_theme.json	032ed5b1d0bd57449ce687644085e12803be01a3	保留 原有配置、协议或静态资源
@@ -108,15 +106,10 @@ rust/.gitignore	b83d22266ac8aa2f8df2edef68082c789727841d	保留 原有配置、�
 rust/Cargo.lock	4228ed54490a39f4596019cb353bd102afdda345	保留 原有配置、协议或静态资源
 rust/Cargo.toml	cf08d480ad10cb5e9e969d58139692c9d05b0053	保留 原有配置、协议或静态资源
 rust/LOG-CORE-CONTRACT.md	10396ca0c73fb727412eed40a3650efc49926b70	保留 说明文档
-scripts/dashboard-config.mjs	00900a5e624bf9841e5e1b14b22627aee8abd609	2 本机打包链
-scripts/dashboard-official.mjs	07a2fd3330650b509fc012e0a2c08a1a75ffabb3	2 本机打包链
-scripts/dashboard-selftest.mjs	2a35b5b0089e37886df8ae59d229aa653623ebf7	2 本机打包链
-scripts/dashboard-zip.py	2e0b1b0692a97e58628745efa08a9c599a02a53d	2 本机打包链
 scripts/gen-icon.mjs	cc4144f748df954881a0d16b7bdd3d95e61894c8	11 图标再生成
 scripts/nk-archive-verify.mjs	230de1f2121bb866ca736d796cc42642aeb5d9cc	1 归档对照基准
 scripts/nk-release-selftest.mjs	463c08f05a558c57e99f9105914311de353117e2	4 离线发布断言
 scripts/nk-release.mjs	4bfede90bd66f6a0da10419f8812aab503947404	3 发布预检
-scripts/package-dashboard.sh	311b8c1aa63f81d87b30e7049b43144bd3448f36	2 本机打包链
 src/assets/images/earth/earth-day.webp	6cae7a552684175f23d0f98ee0904ca020010024	保留 原有配置、协议或静态资源
 src/assets/images/earth/earth-night.webp	621105f0e0639956e479743cc0da68bae0eca5f6	保留 原有配置、协议或静态资源
 src/assets/images/earth/earth-surface.webp	e07afb98f88b9faff57235169c741c41c27ab0f5	保留 原有配置、协议或静态资源

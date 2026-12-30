@@ -131,7 +131,18 @@ fn walk(root: &Path, rel: &Path, files: &mut Files) -> Result<()> {
 }
 
 pub fn dist(data: &[u8], expected: Expected<'_>) -> Result<Dist> {
+    validate_dist(data, expected, false)
+}
+
+/// Only the official dashboard format requires every entry to be ZIP_STORED.
+pub fn dashboard(data: &[u8], expected: Expected<'_>) -> Result<Dist> {
+    validate_dist(data, expected, true)
+}
+
+fn validate_dist(data: &[u8], expected: Expected<'_>, stored_only: bool) -> Result<Dist> {
     let entries = zip::parse(data)?;
+    reject!(stored_only && entries.iter().any(|e| !e.stored()),
+        "dashboard archive must contain only stored entries");
     for name in ["dist/LICENSE","dist/THIRD_PARTY_NOTICES.md"] {
         reject!(!entries.iter().any(|e| e.name == name),"archive is missing {name}");
     }
