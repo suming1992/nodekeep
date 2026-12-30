@@ -78,12 +78,9 @@ export async function mount(root,wasm,outline,notify){
     gl.uniform1i(u.dark,dark);gl.uniform1i(u.space,stars)
     if(stars){
       const date=new Date(),day=(date-Date.UTC(date.getUTCFullYear(),0,0))/86400000
-      const g=2*pi/365*(day-1.5)
-      const eq=229.18*(.000075+.001868*Math.cos(g)-.032077*Math.sin(g)-.014615*Math.cos(2*g)-.040849*Math.sin(2*g))
-      const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)+.000907*Math.sin(2*g)-.002697*Math.cos(3*g)+.00148*Math.sin(3*g)
-      const lon=pi-(date.getUTCHours()*60+date.getUTCMinutes()+eq)*pi/720-home+az
-      const y=Math.sin(dec),z=Math.cos(dec)*Math.cos(lon)
-      gl.uniform3f(u.sun,Math.cos(dec)*Math.sin(lon),y*Math.cos(tilt)-z*Math.sin(tilt),y*Math.sin(tilt)+z*Math.cos(tilt))
+      const at=m.sun(day,date.getUTCHours()*60+date.getUTCMinutes(),home,az,tilt)
+      const sun=new Float64Array(m.memory.buffer,at,3)
+      gl.uniform3f(u.sun,sun[0],sun[1],sun[2])
     }
     gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK)
     gl.uniform1f(u.radius,1)
@@ -109,131 +106,79 @@ export async function mount(root,wasm,outline,notify){
   const wheel=root.querySelector('.earth-wheel')
   if(wheel)wheel.textContent=t('Hold {k} and scroll to zoom the map','按住 {k} 并滚动以缩放地图').replace('{k}',/Mac/.test(navigator.platform)?'⌘':'Ctrl')
   let hits=[],pin=false,down
-  // 两种颜色在线性空间里混，星空时再过一遍和着色程序相同的色调映射
-  const linear=v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4,encode=v=>v<=.0031308?v*12.92:1.055*v**(1/2.4)-.055
-  const rgb=s=>[1,3,5].map(i=>linear(parseInt(s.slice(i,i+2),16)/255)),cache=new Map()
-  function mixed(a,b,v,stars,k,glow){
-    const key=a+b+v+stars+k+glow
+  const cache=new Map()
+  function mixed(stars,dark){
+    const key=Number(stars)*2+Number(dark)
     if(cache.has(key))return cache.get(key)
-    let c=rgb(a),e=rgb(b)
-    c=c.map((x,i)=>x+(e[i]-x)*v)
-    if(stars){
-      const [r,g,h]=c.map(x=>x*1.75*k)
-      const q=[.59719*r+.35458*g+.04823*h,.076*r+.90834*g+.01566*h,.0284*r+.13383*g+.83777*h].map(x=>(x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081))
-      c=[1.60475*q[0]-.53108*q[1]-.07367*q[2],-.10208*q[0]+1.10813*q[1]-.00605*q[2],-.00327*q[0]-.07276*q[1]+1.07602*q[2]]
-    }
-    c=c.map(x=>encode(Math.min(1,Math.max(0,x))))
-    const top=glow?Math.max(...c,.004):1,out='rgba('+c.map(x=>Math.round(255*x/top)).join()+','+top+')'
+    const colors=new Float64Array(m.memory.buffer,m.palette(stars,dark),88*4)
+    const out=Array.from({length:88},(_,i)=>'rgba('+colors.subarray(i*4,i*4+4).join()+')')
     cache.set(key,out);return out
   }
   const halos=new Map()
-  function halo(color){
+  function halo(color,tone){
     if(halos.has(color))return halos.get(color)
     const image=document.createElement('canvas');image.width=image.height=128
     const c=image.getContext('2d'),g=c.createRadialGradient(64,64,0,64,64,64)
-    for(let n=0;n<=10;n++){const u=n/10,f=Math.sqrt(1-u*u);g.addColorStop(u,mixed(color,color,0,true,2.4*(.34*f**2.4+.5*f**9)**2,true))}
+    for(let n=0;n<=10;n++)g.addColorStop(n/10,tone[55+color*11+n])
     c.fillStyle=g;c.fillRect(0,0,128,128);halos.set(color,image);return image
   }
-  let point=new Float64Array(m.memory.buffer)
+  let point,font,source
   function routes(az,tilt,d,stars,dark,now){
-    const tone=(a,b=a,v=0,k=1,glow=false)=>mixed(a,b,v,stars,k,glow)
+    const tone=mixed(stars,dark),n=points.length
     hits=[]
-    // 每条线 36 段，每 per 段一种颜色。同色的全部线并在一条路径里一次描完，描几次和城市多少无关
-    const per=3
-    const lines=[[],[]],flows=[new Path2D(),new Path2D()],dots=[],origin=points[0]
-    const project=(pt,v)=>{
-      const at=m.project(m.angle(pt.lng*rad-home),pt.lat*rad,homeLat,v,flat,az,tilt,d,width,height,panX,panY)
-      if(point.buffer!==m.memory.buffer)point=new Float64Array(m.memory.buffer)
-      return [point[at/8],point[at/8+1],point[at/8+2],point[at/8+3]]
+    ctx.font='600 10px '+getComputedStyle(root).fontFamily
+    if(source!==points||font!==ctx.font){
+      const at=m.reserve(n)
+      if(!at)return
+      point=new Float64Array(m.memory.buffer,at)
+      for(const [i,pt] of points.entries())point.set([pt.lng,pt.lat,pt.city?ctx.measureText(pt.city).width:0,pt.up||0,pt.down||0,+pt.direct],i*6)
+      source=points;font=ctx.font
     }
-    const start=project(origin,0)
-    for(const [index,pt] of points.entries()){
-      const coords=index?project(pt,1):start
-      if(coords[3]&&coords[0]>=0&&coords[0]<=width&&coords[1]>=0&&coords[1]<=height){
-        const color=pt.direct?'#ff9f43':index?'#79d8ff':'#ffffff'
-        const dot={pt,front:flat||(d-height/(.498656*coords[2]))*d>1.01,x:coords[0],y:coords[1],r:.011*coords[2]*(index?1:1.18),color,index}
-        dots.push(dot);hits.push(dot)
-      }
-      if(!index)continue
-      const lit=!reduced.matches&&phase>=0&&phase<1&&(pt.up||pt.down),track=lit?[start]:null
-      const kind=pt.direct?1:0,paths=lines[kind]
-      let last=start,pen=-1
-      for(let j=1;j<=36;j++){
-        const next=j===36?coords:project(pt,j/36)
-        track?.push(next)
-        if(last[3]||next[3]){
-          let a=last,b=next
-          if(!last[3]||!next[3]){
-            let lo=(j-1)/36,hi=j/36,edge=last[3]?last:next
-            for(let n=0;n<6;n++){
-              const mid=(lo+hi)/2,q=project(pt,mid)
-              if(q[3]===last[3])lo=mid;else hi=mid
-              if(q[3])edge=q
-            }
-            if(last[3])b=edge;else a=edge
-          }
-          const slot=Math.floor((j-1)/per),path=paths[slot]??=new Path2D()
-          if(a!==last||pen!==slot)path.moveTo(a[0],a[1])
-          path.lineTo(b[0],b[1]);pen=b===next?slot:-1
-        }else pen=-1
-        last=next
-      }
-      // 亮段就在画出来的折线上取，不用再算投影
-      if(track)for(const down of [false,true])if(down?pt.down:pt.up){
-        const progress=phase*1.14,from=Math.max(0,progress-.14),to=Math.min(1,progress)
-        let on=false
-        const put=v=>{
-          const s=Math.min(35,Math.floor(v*36)),f=v*36-s,a=track[s],b=track[s+1]
-          if(!a[3]||!b[3]){on=false;return}
-          const x=a[0]+(b[0]-a[0])*f,y=a[1]+(b[1]-a[1])*f
-          if(on)flows[kind].lineTo(x,y);else flows[kind].moveTo(x,y)
-          on=true
-        }
-        const lo=down?1-to:from,hi=down?1-from:to
-        put(lo)
-        for(let s=Math.floor(lo*36)+1;s/36<hi;s++)put(s/36)
-        put(hi)
-      }
+    const length=m.routes(n,home,homeLat,flat,az,tilt,d,width,height,panX,panY,base,reduced.matches?-1:phase)
+    const paths=[],dots=hits
+    for(let i=n*11,end=i+length;i<end;i+=3){
+      const id=point[i],path=paths[Math.abs(id)-1]??=new Path2D()
+      if(id<0)path.moveTo(point[i+1],point[i+2])
+      else path.lineTo(point[i+1],point[i+2])
+    }
+    for(let index=0,i=n*6;index<n;index++,i+=5){
+      if(!point[i+2])continue
+      const pt=points[index]
+      dots.push({pt,index,x:point[i],y:point[i+1],r:point[i+2],lx:point[i+3],ly:point[i+4],color:pt.direct?2:index?1:0})
     }
     ctx.lineJoin='round'
-    const ends=[['#b8f7ff','#4f9dff'],['#ffd09a','#ff7a1a']],shine=[stars||dark?'#ffffff':'#5ad9ef','#ff9f43']
     // 细线不全透明，相邻两段各多描半个线宽才没有缝；光晕是相加的，正好对齐就没有缝
-    function strokes(lit,w,opacity,add,k=1){
+    function strokes(lit,w,opacity,add,offset=0){
       ctx.globalCompositeOperation=add?'lighter':'source-over';ctx.globalAlpha=opacity;ctx.lineWidth=w;ctx.lineCap=lit?'round':add?'butt':'square'
       for(const i of [0,1]){
-        if(lit){ctx.strokeStyle=tone(shine[i],shine[i],0,k,k<1);ctx.stroke(flows[i]);continue}
-        lines[i].forEach((path,j)=>{ctx.strokeStyle=tone(ends[i][0],ends[i][1],(j+.5)*per/36,k,k<1);ctx.stroke(path)})
+        for(let j=i*13+(lit?12:0),end=i*13+(lit?13:12);j<end;j++){
+          if(paths[j]){ctx.strokeStyle=tone[offset+j];ctx.stroke(paths[j])}
+        }
       }
     }
-    if(stars)strokes(false,5.5,1,true,.037)
-    strokes(false,stars?1.05:1.45,.96,false,1.12)
-    if(stars)strokes(true,9,1,true,.06)
-    strokes(true,2.6,.96,stars,1.26)
+    if(stars)strokes(false,5.5,1,true,26)
+    strokes(false,stars?1.05:1.45,.96,false)
+    if(stars)strokes(true,9,1,true,26)
+    strokes(true,2.6,.96,stars)
     ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
     for(const dot of dots){
-      ctx.fillStyle=stars?tone(dot.color,'#ffffff',.22,1.45):dot.color;ctx.beginPath();ctx.arc(dot.x,dot.y,dot.r,0,pi*2);ctx.fill()
+      ctx.fillStyle=tone[52+dot.color];ctx.beginPath();ctx.arc(dot.x,dot.y,dot.r,0,pi*2);ctx.fill()
       if(stars){
         const radius=dot.r*3.4
         ctx.globalAlpha=.82+.18*Math.sin(.0021*now);ctx.globalCompositeOperation='lighter'
-        ctx.drawImage(halo(!dot.index?'#a9e9ff':dot.pt.direct?'#ff7a1a':'#3fa8ff'),dot.x-radius,dot.y-radius,2*radius,2*radius);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
+        ctx.drawImage(halo(!dot.index?0:dot.color,tone),dot.x-radius,dot.y-radius,2*radius,2*radius);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1
       }
     }
-    const scale=1-(flat?(d/base-.35)/.8:(d-2.65)/4.85)
-    const max=Math.round(3+(Math.max(3,Math.min(64,Math.floor(width*height/5500)))-3)*scale*scale)
-    const used=[]
-    ctx.font='600 10px '+getComputedStyle(root).fontFamily
+    let used=0
     if(labels)for(const dot of dots){
-      const city=dot.pt.city
-      if(!city||!dot.front||used.length>=max)continue
-      const w=12+ctx.measureText(city).width,x=dot.x-w/2,y=dot.y-27
-      if(used.some(b=>Math.abs(b.y-y)<22&&b.x<x+w+4&&x<b.x+b.w+4))continue
-      let label=names.children[used.length]
+      const city=dot.pt.city,x=dot.lx,y=dot.ly
+      if(!Number.isFinite(x))continue
+      let label=names.children[used++]
       if(!label){label=document.createElement('span');names.append(label)}
       if(label.textContent!==city)label.textContent=city
       label.style.transform='translate('+x+'px,'+y+'px)'
-      used.push({x,y,w})
     }
-    while(names.children.length>used.length)names.lastChild.remove()
+    while(names.children.length>used)names.lastChild.remove()
   }
   function details(e){
     if(!tip)return
