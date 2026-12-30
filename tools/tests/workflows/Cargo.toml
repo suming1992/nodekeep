@@ -1,0 +1,13 @@
+[package]
+name = "workflow-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+autotests = false
+
+[[test]]
+name = "workflows"
+path = "workflows.rs"
+
+[dev-dependencies]
+yaml-rust2 = { version = "=0.11.0", default-features = false }
