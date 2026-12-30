@@ -10,7 +10,7 @@
 >
 > - **Using Mihomo or Clash API?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.1 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to `https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip`.
 >
-> **Verification status:** The fixes were tested locally on an Apple Silicon Mac in Microsoft Edge using official sing-box 1.14.12 and simulated backends. Testing did not cover a physical iPhone, Windows, Android, Firefox, or remote proxy nodes.
+> **Verification status:** The v4.0.1 fixes were tested locally on an Apple Silicon Mac in Microsoft Edge, using official sing-box 1.14.12 and simulated backends. Logs, connections, proxy switching, latency tests, reconnecting, and upgrades and rollbacks involving `beta.14` and `v3.32.5` were tested for v4.0.0, along with UI checks in macOS Safari and the iPhone Simulator. Those broader checks were not fully repeated for v4.0.1. Not yet tested on a real iPhone, Windows, Android, Firefox, mobile landscape, phone home-screen installation, or remote proxy nodes.
 
 NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Version `4.0.1` is the full Rust/WASM edition of NodeKeep, continuing the MIT-licensed fork of [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso.
 
@@ -193,11 +193,11 @@ Keep your complete previous verified directory (`v4.0.0`, `beta.14`, or `v3.32.5
 ## Known limitations
 
 - The first open after replacing files may still show the old version until the background download finishes; wait a few seconds and refresh 1 to 2 times.
-- If you upgraded from `v3.32.5` to `v4.0.0` and later roll back to `beta.14`, you may see `beta.14` online after refreshing but still open `v4.0.0` offline. The `beta.14` service worker does not take over the other script name.
+- If you upgraded from `v3.32.5` to `v4.0.0` or later and later roll back to `beta.14`, you may see `beta.14` online after refreshing but still open the newer version offline. The `beta.14` service worker does not take over the other script name.
 - Plain HTTP LAN addresses do not enable offline caching; simply refresh after swapping files.
 - Open tabs from a previous version may fail to load on-demand assets (such as Earth) after a swap or rollback; refresh those tabs.
 - New connections may take up to about 0.25 seconds to appear. A filtered batch disconnect can miss connections that are not yet visible.
-- When a search or quick exclusion is active, batch disconnect is disabled while the GeoIP databases download. It becomes available again when the download succeeds or fails, even if the list is paused.
+- When GeoIP information is shown and a search or quick exclusion is active, batch disconnect is disabled while the GeoIP databases download. It becomes available again when the download succeeds or fails, even if the list is paused. If the download fails, GeoIP-based exclusions stop working, so those connections appear in the list and a batch disconnect closes them too.
 - With no filters active, disconnecting all connections while the list is paused also closes connections that arrived during the pause.
 - After reconnecting, unpaused logs reflect what the backend resends.
 
