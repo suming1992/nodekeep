@@ -524,7 +524,9 @@ impl Page {
             .is_some_and(|v|v.created_at!=row.created_at);
         let targets = if batch {
             if s.blocked || s.all && s.cfg.closed_only || s.targets.is_empty() {return Ok(())}
-            if s.targets.len()==s.active_count{
+            // A just-arrived row can fall outside the filter even if every
+            // displayed row matched when pressed. CloseAll would include it.
+            if s.targets.len()==s.active_count && !s.filtered() && matches!(s.source, SourceFilter::All) {
                 if !session.data.connections.paused()&&s.rows.iter().any(|(r,c)|!*c&&reused(r)){return Ok(())}
                 vec![None]
             } else {
