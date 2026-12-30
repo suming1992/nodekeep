@@ -549,6 +549,9 @@ impl Page {
             }
         }
         let done = js_sys::Promise::all_settled(&calls);
+        // A route change drops the page. Only a session change invalidates the result.
+        let owner = Rc::downgrade(&self.session);
+        let lang = self.lang;
         let weak = Rc::downgrade(self);
         let node = node.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -557,10 +560,13 @@ impl Page {
                 Ok(items) => js_sys::Array::from(&items).iter().any(|v|js_sys::Reflect::get(&v, &"status".into()).ok().and_then(|v|v.as_string()).as_deref() != Some("fulfilled")),
                 Err(_) => true
             };
-            if let Some(p) = weak.upgrade() && p.session.borrow().generation == generation {
+            if !owner.upgrade().is_some_and(|s| s.borrow().generation == generation) { return; }
+            if let Some(p) = weak.upgrade() {
                 p.state.borrow_mut().busy.remove(&token);
                 let _ = node.remove_attribute("disabled");
-                crate::ui::notice("close",if failed {p.lang.text("Some connections could not be closed", "部分连接未能断开")} else {""},"failure");
+            }
+            if failed {
+                crate::ui::notice("close",lang.text("Some connections could not be closed", "部分连接未能断开"),"failure");
             }
         });
         Ok(())
