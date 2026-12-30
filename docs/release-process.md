@@ -4,14 +4,14 @@
 
 ## 准备一个新版本
 
-1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改根目录工具清单 package.json、Cargo 包版本或固定的 beta.14 字体来源。
+1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改Cargo 包版本或固定的 beta.14 字体来源。
 2. 文档需同步。用 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- notices > THIRD_PARTY_NOTICES.md` 刷新根声明，更新 README 英文版的版本说明、Latest release 链接和 docs/release-notes.md 正文。保留 v3.32.5 固定下载地址，提醒 Mihomo、Clash API 和 DAE 用户留在旧版。复核 sing-box 兼容性、迁移与退回、测试范围、大小和校验步骤。历史测量写明原版本。
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
 4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试及浏览器库的八项纯数据测试（核对通过数，不启动浏览器）。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
 
 ## 本机离线验证
 
-首次准备或锁文件变化时，分别对 app-rust/b、tools、tools/tests/workflows 的 Cargo.toml 执行 `cargo +1.101.0 fetch --locked --manifest-path <清单路径>`。工作流解析器仅供 verify 测试，打包机不取这份锁。准备 Rust 1.101.0、wasm32-unknown-unknown、wasm-bindgen 0.2.130，将 NODEKEEP_FONT_ARCHIVE 指向已核摘要的 v4.0.0-beta.14 dist.zip。根 package.json、pnpm 锁和提交钩子保留本地用途。Node.js 24 用于审查官的独立核包。使用干净检出，在仓库外输出。
+首次准备或锁文件变化时，分别对 app-rust/b、tools、tools/tests/workflows、tools/tests/browser 的 Cargo.toml 执行 `cargo +1.101.0 fetch --locked --manifest-path <清单路径>`。工作流解析器和浏览器测试库的锁仅用于测试，打包机不取这两份锁。准备 Rust 1.101.0、wasm32-unknown-unknown、wasm-bindgen 0.2.130，将 NODEKEEP_FONT_ARCHIVE 指向已核摘要的 v4.0.0-beta.14 dist.zip。审查官使用 Node.js 24 独立核包，只需内置模块。提交前手动执行 `git diff --cached --check` 并审查排版，已取消自动格式化。使用干净检出，在仓库外输出。
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml
@@ -72,9 +72,9 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 
 从仓库根目录运行检查器，保留基线 `d684c264` 的完整历史。检查器读取检出文件和 Git 索引，拒绝时退出 1。先按提示核对路径、类型和权限。需要登记时，用 `git hash-object --no-filters -- 文件路径` 计算摘要，在 `tools/policy.tsv` 用制表符分隔路径、40 位摘要和理由，连同实际差异交给独立审查人。登记本身不代表批准。
 
-- 三份工作流、根 package.json、pnpm 锁和工作区清单、tools 与 tools/tests/workflows 两套 Cargo.toml 和 Cargo.lock 固定，禁止直接改动或删除。检查器和登记表必须保留。其他文件可删除，删除后仍须通过编译、测试和发布检查。
+- 三份工作流、测试启动器、打包和预检的进程入口、tools、tools/tests/workflows 和 tools/tests/browser 三套 Cargo.toml 和 Cargo.lock 固定，禁止直接改动或删除。检查器和登记表必须保留。其他文件可删除，删除后仍须通过编译、测试和发布检查。
 - 常规 Rust 源码、Markdown、样式、着色器、合规图片和字体可新增、修改和改名。普通 Cargo 清单和锁、版本、仓库名按内容检查。.gitignore 和 .editorconfig 自由编辑。Markdown 不扫描正文，代码示例可以保留。旧脚本改名到其他脚本路径仍被拒绝。
-- 旧脚本和钩子只准原路径，改动须登记。HTML、SVG 新增或改动须登记。其他已有非脚本文件如 rust-toolchain.toml、主题 JSON、应用清单、LICENSE、协议和 Issue 模板改动也须登记。未知新类型、可执行位、链接和大小写冲突会被拒绝。
+- 已移除的根 Node 清单、锁、工作区、格式配置和提交钩子禁止恢复。保留的旧脚本只准原路径，改动须登记。HTML、SVG 新增或改动须登记。其他已有非脚本文件如 rust-toolchain.toml、主题 JSON、应用清单、LICENSE、协议和 Issue 模板改动也须登记。未知新类型、可执行位、链接和大小写冲突会被拒绝。
 
 人工审查须逐项检查以下情况，静态检查无法覆盖所有变体。
 

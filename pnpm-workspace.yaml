@@ -1,5 +1,0 @@
-minimumReleaseAge: 10080
-
-allowBuilds:
-  '@bufbuild/buf': true
-  esbuild: true

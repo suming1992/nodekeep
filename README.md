@@ -213,7 +213,7 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- verify "$out"
 ```
 
-Local archives are for verification only. See the [release process](docs/release-process.md) for the official build and checks. The root pnpm manifest supports verification and development tools.
+Local archives are for verification only. See the [release process](docs/release-process.md) for the official build and checks. The independent archive check uses Node.js 24 with built-in modules only.
 
 The [Vue source and its tests](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722) remain in Git history and on the vue-legacy branch. For Mihomo or the Clash API, stay on the [v3.32.5 tag](https://github.com/suming1992/nodekeep/tree/v3.32.5).
 

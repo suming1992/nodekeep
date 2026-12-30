@@ -144,8 +144,9 @@ fn content(path: &str, bytes: &[u8]) -> bool {
 }
 
 const INVENTORY: &str = "tools/policy.tsv";
-const LOCKED: &[&str] = &[
+const RETIRED: &[&str] = &[
     "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "eslint.config.js", ".prettierrc.json", ".lintstagedrc.yaml", ".husky/pre-commit",
 ];
 
 fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {
@@ -155,9 +156,12 @@ fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {
 }
 
 fn check_file(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> Result<(), String> {
+    if RETIRED.iter().any(|old| path.eq_ignore_ascii_case(old)) {
+        return Err("禁止恢复已移除的 Node 工具文件或提交钩子".into());
+    }
     let pin = PINS.iter().find(|(name, _)| *name == path).map(|p| p.1);
-    if pin.is_some() || LOCKED.contains(&path) {
-        if pin.or(base) != Some(blob) {
+    if let Some(expected) = pin {
+        if expected != blob {
             return Err("固定文件内容改变，请恢复原件或先申请独审更新固定摘要".into());
         }
         if path.starts_with(".github/workflows/") { registered(blob, record)?; }
@@ -255,7 +259,7 @@ fn check() -> Result<(), String> {
         }
         seen.insert(path);
     }
-    for path in LOCKED.iter().copied().chain(PINS.iter().map(|p| p.0)).chain([POLICY, INVENTORY]) {
+    for path in PINS.iter().map(|p| p.0).chain([POLICY, INVENTORY]) {
         if !seen.contains(path) {
             return Err(format!("{path} 是必需的固定文件，请恢复原件"));
         }
@@ -385,7 +389,7 @@ mod tests {
 
     #[test]
     fn legacy_edits_require_matching_record() {
-        for p in ["a.js","a.mjs","a.sh","a.py",".husky/pre-commit"] {
+        for p in ["a.js","a.mjs","a.sh","a.py"] {
             assert!(check_file(p,"new",None,Some("new")).is_err());
             assert!(check_file(p,"new",Some("old"),Some("old")).is_err());
             assert!(check_file(p,"new",Some("old"),Some("new")).is_ok());
@@ -395,8 +399,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_retired_tools_even_if_relisted() {
+        for path in RETIRED {
+            assert!(check_file(path,"old",Some("old"),Some("old")).is_err());
+            assert!(check_file(&path.to_ascii_uppercase(),"new",None,None).is_err());
+        }
+    }
+
+    #[test]
     fn rejects_changed_pins_even_if_relisted() {
-        for p in LOCKED.iter().copied().chain(PINS.iter().map(|p| p.0)) {
+        for p in PINS.iter().map(|p| p.0) {
             assert!(check_file(p,"new",Some("old"),Some("new")).is_err());
         }
     }

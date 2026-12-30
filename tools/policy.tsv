@@ -8,9 +8,6 @@
 .github/workflows/release.yml	16bf763115f61e0558f43787845f4d3ebe895ac9	4 Rust 只读预检与离线流程测试
 .github/workflows/verify.yml	02249322b89454b6a106efa4073d3b2cff268fad	6 Rust 只读预检、流程和八项纯数据测试
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
-.husky/pre-commit	cb2c84d5c3c6cf8a76a3f007b875398b854369ca	6 既有提交检查
-.lintstagedrc.yaml	06e50ab7f9085decfc1e2ea4933c2a06c46e6cd5	保留 原有配置、协议或静态资源
-.prettierrc.json	0f9f7db458843ffc7ae62d1515768599c86b9eca	保留 原有配置、协议或静态资源
 CHANGELOG.md	cdc015efe64e324fa68b4adc28448a5e8702336f	保留 说明文档
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
 README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
@@ -82,10 +79,6 @@ docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档
 docs/release-notes.md	88f59c1b3ea7a46bdd7a31ad5c589d10d6e5d1e5	保留 说明文档
 docs/release-process.md	0e1f9684c822cd7c0e64b42c66afbce65b80640e	保留 说明文档
-eslint.config.js	764990e3f7deb1bc3863f12cf41cb32e143da3b2	6 既有提交检查
-package.json	3e1c58ee75367da0db7f9f5722b287b93ab33f42	保留 原有配置、协议或静态资源
-pnpm-lock.yaml	4f4be518e3f94376d6792d4cfed72d7e0a8e27f0	保留 原有配置、协议或静态资源
-pnpm-workspace.yaml	9362693ffc4c7f7c78ac5d35578bfe0b40d8c29f	保留 原有配置、协议或静态资源
 public/THIRD_PARTY_NOTICES.md	15f5075c7e20aad0d5892d97a823ba670f07e684	保留 说明文档
 public/apple-touch-icon.png	1686aab84b9a9a7ae7c2e13462d3054ed3c22d86	保留 原有配置、协议或静态资源
 public/favicon-dark.svg	dfc5f2639c1f1ad54d9ce9c68a72932cebbbb909	保留 原有配置、协议或静态资源
