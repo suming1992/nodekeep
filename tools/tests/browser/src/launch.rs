@@ -84,12 +84,17 @@ pub(crate) struct Process {
     child: Option<Child>,
     profile: PathBuf,
     pub port: u16,
+    webgl: bool,
+}
+// Local synthetic globe pages only. Lowers Chrome's own GPU process protection.
+fn webgl_flag(on: bool) -> Option<&'static str> {
+    on.then_some("--enable-unsafe-swiftshader")
 }
 impl Process {
     pub fn pid(&self) -> u32 {
         self.child.as_ref().unwrap().id()
     }
-    pub fn start() -> Result<Self> {
+    pub fn start(webgl: bool) -> Result<Self> {
         let listener = bind(None)?;
         let port = listener.local_addr()?.port();
         let nonce = std::time::SystemTime::now()
@@ -99,7 +104,7 @@ impl Process {
         let profile = PathBuf::from(BASE)
             .join(format!("nodekeep-test-{}-{nonce}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&profile)?;
-        let mut this = Self { child: None, profile, port };
+        let mut this = Self { child: None, profile, port, webgl };
         this.spawn(listener)?;
         Ok(this)
     }
@@ -156,6 +161,7 @@ impl Process {
                     "--no-proxy-server",
                     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 ])
+                .args(webgl_flag(self.webgl))
                 .arg(format!("--user-data-dir={}", self.profile.display()))
                 .arg("--remote-debugging-address=127.0.0.1")
                 .arg(format!("--remote-debugging-port={port}"))
@@ -256,6 +262,8 @@ impl Drop for Process {
 #[test]
 fn offline_policy() {
     use std::path::Path;
+    assert_eq!(webgl_flag(false), None);
+    assert_eq!(webgl_flag(true), Some("--enable-unsafe-swiftshader"));
     for invalid in ["", "1.2.3", "1.2.3.", "1.2.3.4/../", "1.2.3.4\"()", "+1.2.3.4"] {
         assert!(checked_version(Path::new(invalid)).is_err());
     }
@@ -284,7 +292,7 @@ fn offline_policy() {
 #[ignore = "isolated Chrome only"]
 fn abnormal_exit() -> Result<()> {
     for early in [false, true] {
-        let mut p = Process::start()?;
+        let mut p = Process::start(false)?;
         let path = p.profile.clone();
         let port = p.port;
         if early {

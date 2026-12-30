@@ -155,7 +155,12 @@ fn key_event(kind: &str, key: &str, vk: u32, modifiers: u8) -> Result<Value> {
 
 impl Browser {
     pub fn launch() -> Result<Self> {
-        Self::connect(Process::start()?)
+        Self::connect(Process::start(false)?)
+    }
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn launch_webgl() -> Result<Self> {
+        Self::connect(Process::start(true)?)
     }
     /// Relaunch using only this instance's private profile. Old page handles expire.
     pub fn restart(mut self) -> Result<Self> {

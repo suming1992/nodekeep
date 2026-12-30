@@ -14,7 +14,7 @@ const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
 const GET: &str = "tools/src/bin/nk-release/get.rs";
 const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const LAUNCH: &str = "tools/tests/browser/src/launch.rs";
-const LAUNCH_BLOB: &str = "d33629e37832da09a0033da3dfd156fa74f4f919";
+const LAUNCH_BLOB: &str = "06b31adfbe5315e765c7065dca4d69ce1b07f8d7";
 const PINS: &[(&str, &str)] = &[
     (LAUNCH, LAUNCH_BLOB),
     ("tools/tests/browser/Cargo.toml", "b695a11e186a5c17627312fa9b75d2e92c77e090"),
