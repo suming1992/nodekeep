@@ -73,7 +73,9 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 单靠系统解压和条目检查可能漏掉包尾多一字节、只改本地头文件名、只改中央目录文件名。与可信原件逐字节比较能发现这些变化，但不能排除原件自身已有的结构缺陷。
 
-### 手工重算文件清单摘要
+### 可选的手工清单复算
+
+通常以 Rust 核包和发版检查的清单摘要为准。仅在需要独立复算时执行本节，跳过本节不影响其他必查项目。
 
 按 `tools/src/lib.rs` 的顺序，去掉每条路径开头的 `dist/` 后按 UTF-16 码元升序排列，区分大小写。以下命令在上面的核对目录逐条执行。以 LICENSE 为例，对每个文件重复两条测量命令并手工记录一行。
 
@@ -111,7 +113,7 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 | `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/nodekeep-dist.zip.sha256` | nodekeep-dist.zip.sha256 |
 | `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/dist-build-info.txt` | dist-build-info.txt |
 
-在此目录逐条重做公开前清单中从 `shasum -a 256 nodekeep-dist.zip` 开始的检查。三份摘要分别与锁定值一致，三次 `cmp` 均无输出且成功。归档核验结果。
+在此目录逐条重做公开前清单中从 `shasum -a 256 nodekeep-dist.zip` 到 `cat dist-build-info.txt` 的检查。三份摘要分别与锁定值一致，三次 `cmp` 均无输出且成功。归档核验结果。
 
 ### 公开后核对发布页和旧版本
 
