@@ -95,7 +95,6 @@ rust/.gitignore	b83d22266ac8aa2f8df2edef68082c789727841d	保留 原有配置、�
 rust/Cargo.lock	4228ed54490a39f4596019cb353bd102afdda345	保留 原有配置、协议或静态资源
 rust/Cargo.toml	cf08d480ad10cb5e9e969d58139692c9d05b0053	保留 原有配置、协议或静态资源
 rust/LOG-CORE-CONTRACT.md	10396ca0c73fb727412eed40a3650efc49926b70	保留 说明文档
-scripts/gen-icon.mjs	cc4144f748df954881a0d16b7bdd3d95e61894c8	11 图标再生成
 scripts/nk-archive-verify.mjs	230de1f2121bb866ca736d796cc42642aeb5d9cc	1 归档对照基准
 src/assets/images/earth/earth-day.webp	6cae7a552684175f23d0f98ee0904ca020010024	保留 原有配置、协议或静态资源
 src/assets/images/earth/earth-night.webp	621105f0e0639956e479743cc0da68bae0eca5f6	保留 原有配置、协议或静态资源
