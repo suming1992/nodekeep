@@ -5,22 +5,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "vite build",
-    "build:cdn-fonts": "FONT=cdn vite build",
-    "build:firasans-only": "FONT=firasans vite build",
-    "build:misans-only": "FONT=misans vite build",
-    "build:no-fonts": "FONT=none vite build",
-    "build:pingfang-only": "FONT=pingfang vite build",
-    "build:sarasa-only": "FONT=sarasa vite build",
-    "dev": "vite",
-    "format": "prettier --write scripts/ src/ test/",
+    "format": "prettier --write scripts/ test/",
     "gen:icon": "node scripts/gen-icon.mjs",
     "lint": "eslint . --fix",
-    "prepare": "husky",
-    "preview": "vite preview",
-    "test:log-parity": "node test/log-replay-parity.mjs && node test/log-legacy-diff.mjs",
-    "test:unit": "node test/brand.mjs && node test/panel-update.mjs && node test/version-compare.mjs && node test/cache-order.mjs && node test/log-buffer.mjs && node test/log-wasm-bridge.mjs && node test/log-replay-parity.mjs && node test/language-fallback.mjs",
-    "type-check": "vue-tsc --build --force"
+    "prepare": "husky"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.13.0",

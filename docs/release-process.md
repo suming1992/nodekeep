@@ -4,10 +4,25 @@
 
 ## 准备一个新版本
 
-1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改 Vue 的 package.json、Cargo 包版本或固定的 beta.14 字体来源。
+1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改根目录工具清单 package.json、Cargo 包版本或固定的 beta.14 字体来源。
 2. 文档需同步。用 `node scripts/dashboard-config.mjs notices > THIRD_PARTY_NOTICES.md` 刷新根声明，更新 README 英文版的版本说明、Latest release 链接和 docs/release-notes.md 正文。保留 v3.32.5 固定下载地址，提醒 Mihomo、Clash API 和 DAE 用户留在旧版。复核 sing-box 兼容性、迁移与退回、测试范围、大小和校验步骤。历史测量写明原版本。
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
-4. 在受保护的 main 审查并锁定完整提交。Vue 的 verify.yml 继续验证旧源码、归档和回归测试，制品不可发布。核对同提交的回归结果。不得拿旧 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，必须标记预发布且不设 Latest。
+4. 在受保护的 main 审查并锁定完整提交。核对同提交的 verify.yml 结果。该流程在 PR、main 推送、手动或复用调用时冻结安装依赖，检查工具包身份和上游 MIT，对 public 旧声明和固定说明只检查文件是否存在，运行离线发布模拟、归档拒绝用例和 29 项映射检查。它不构建或上传制品。不得拿旧 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，必须标记预发布且不设 Latest。
+
+## 本机离线验证
+
+准备 Node.js 24、pnpm 11.20.0、Python 3.10+、Rust 1.101.0（含 wasm32-unknown-unknown）、wasm-bindgen 0.2.130 与已缓存的锁定依赖。将 NODEKEEP_FONT_ARCHIVE 指向本地 v4.0.0-beta.14 的 dist.zip。使用干净检出，新输出目录放在仓库外。根 package.json 和 pnpm 锁保留真实 YAML 解析器和提交工具，版本号不参与正式包命名。
+
+```sh
+pnpm install --offline --frozen-lockfile --ignore-scripts
+node scripts/nk-release-selftest.mjs
+(cd app-rust/b && cargo test --offline --locked --lib)
+out=$(mktemp -d)/dashboard
+sh scripts/package-dashboard.sh "$out"
+node scripts/dashboard-selftest.mjs "$out"
+```
+
+本机包的 distributable=false，仅供验证。历史 Vue 构建和测试见 [a10d6f5e](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722)。vue-legacy 分支保留在该提交，只用于修严重问题。
 
 ## 官方构建和独立核对
 
@@ -21,7 +36,7 @@
 | nodekeep-dist.zip.sha256 | 小写摘要、两空格、nodekeep-dist.zip 和单个 LF。此文件自身另算摘要 |
 | dist-build-info.txt | 严格字段集合、仓库、版本、提交及短号、事件、main、空 PR、stable、可分发标志和说明、文件名及各摘要 |
 
-scripts/nk-archive-verify.mjs 检查路径、重复和大小写碰撞、目录冲突、符号链接、特殊文件、范围和资源上限、压缩方法、加密、ZIP64、长度和 CRC。内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。旧版校验器仍服务 Vue。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
+scripts/nk-archive-verify.mjs 检查路径、重复和大小写碰撞、目录冲突、符号链接、特殊文件、范围和资源上限、压缩方法、加密、ZIP64、长度和 CRC。内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。旧版 verify-dist 仍由离线归档自测覆盖。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 scripts/package-dashboard.sh，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，再执行 verify-dashboard。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
 ## 手动预检
 

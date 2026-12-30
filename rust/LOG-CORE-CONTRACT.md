@@ -2,6 +2,8 @@
 
 以 beta.8 `179e2c9ce34185d0c0a513f50399ce412d009cf2` 的 sing-box 日志订阅、缓冲与导出为准。原生 Cargo 和日志 WASM 直接编译同一个 `log-core.rs`，没有第三方 Cargo 依赖。WASM 沿用日志卡片的单实例、内存上限、页面挂载与释放生命周期。
 
+本文记录历史 Vue 接入。下文的 src、test 和 pnpm 命令均以 [a10d6f5e 的完整检出](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722) 为准。当前树可从根目录执行 `cargo test --offline --locked --manifest-path rust/Cargo.toml`。
+
 ## TypeScript
 
 从 `src/components/logs/log-card-renderer.ts` 导入：
@@ -91,7 +93,7 @@ Rust 接受凭证并返回输出的次数；`summarizePackedCalls` 计完成摘�
 `calls.summarize` 计两个 WASM 摘要入口的调用总数。Node 用同一份 180 行发布历史实测，
 打包路径调用 1 次，写入 308,024 字节；直读调用 1 次，输入打包 0 字节，输出逐项一致。
 
-## 复建与检查
+## 在历史检出中复建与检查
 
 在仓库根目录运行，使用已安装 wasm32-unknown-unknown 目标的 Rust 1.100.1。
 

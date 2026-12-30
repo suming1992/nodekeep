@@ -32,8 +32,8 @@ import {
   ARTIFACT_FILES,
   expandAssetUploadUrl,
   INPUT_ENV_KEYS,
-  LOCKED_OUTPUT_KEYS,
   lockDigest,
+  LOCKED_OUTPUT_KEYS,
   runCli,
   runPreflight,
   runPublish,
@@ -3475,7 +3475,11 @@ async function runReleaseTests() {
     // Local notes and tracked bytes agree, isolating the content checks.
     const notes = readFileSync(join(REPO_ROOT, 'docs/release-notes.md'), 'utf8')
     for (const [name, badNotes, pattern] of [
-      ['control character', Buffer.from('# NodeKeep 3.32.0\n\nbad\x07control\n'), /control characters/],
+      [
+        'control character',
+        Buffer.from('# NodeKeep 3.32.0\n\nbad\x07control\n'),
+        /control characters/,
+      ],
       [
         'stale version',
         Buffer.from(notes.replaceAll('**NodeKeep v', '**NodeKeep old v')),
@@ -3639,42 +3643,12 @@ async function runReleaseTests() {
       assert(releaseText.includes('node scripts/nk-release.mjs preflight'))
       assert(releaseText.includes('node scripts/nk-release.mjs publish'))
       assert(verifyText.includes('node scripts/nk-release-selftest.mjs'))
-      const vueUpload = verifyWorkflow.jobs.verify.steps.find((step) =>
-        step.uses?.startsWith('actions/upload-artifact@'),
-      )
-      assert.equal(vueUpload.with.name, 'vue-verification-${{ github.sha }}')
-      assert.deepEqual(vueUpload.with.path.trim().split('\n'), [
-        'dist.zip',
-        'dist.zip.sha256',
-        'dist-build-info.txt',
-      ])
-      assert(
-        verifyText.includes(
-          '"${GITHUB_REF}" = "refs/heads/main" ]; then\n            DISTRIBUTABLE=false',
-        ),
-      )
-      assert(
-        verifyText.includes(
-          'node scripts/nk-archive-verify.mjs verify-dist --zip dist.zip --sha256-file dist.zip.sha256 --expected-dir dist --license LICENSE --notices public/THIRD_PARTY_NOTICES.md --print-manifest-sha',
-        ),
-      )
-      assert(
-        verifyText.includes('third_party_notices_sha256=') &&
-          verifyText.includes('dist_manifest_sha256='),
-      )
       assert(
         !/unzip -q|unzip -Z1/.test(verifyText),
         'verify workflow must validate archive before extraction via validator script',
       )
-      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update nodekeep'))
-      assert(verifyText.includes('node test/m3-compat.mjs --update disabled'))
-      assert(verifyText.includes('node test/m3-compat.mjs --update nodekeep'))
-      assert(verifyText.includes('verify-update-disabled'))
-      assert(verifyText.includes('VITE_NODEKEEP_UPDATE: nodekeep'))
-      assert(verifyText.includes("VITE_NODEKEEP_UPDATE: ''"))
-      assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update disabled'))
       check(
-        'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, publication disabled, no environment, read-only permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
+        'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, publication disabled, no environment, read-only permissions, no rebuild/PAT, fixed notes, offline release self-test enabled',
       )
     }
   } finally {
