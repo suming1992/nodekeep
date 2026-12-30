@@ -91,9 +91,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
+      - name: Compile the read-only preflight without credentials
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml
+          cargo +1.101.0 build --offline --locked --manifest-path tools/Cargo.toml --bin nk-release
+          /usr/bin/curl -V
       - name: Read-only release preflight and locked-object summary (no GitHub writes)
         id: lock
         env:
@@ -107,63 +111,14 @@ jobs:
           CONFIRM_TAG: ${{ inputs.confirm_tag }}
           CONFIRM_SHA: ${{ inputs.confirm_sha }}
           APPROVAL_RECORD: ${{ inputs.approval_record }}
-        run: node scripts/nk-release.mjs preflight
+        run: tools/target/debug/nk-release preflight
 
   publish:
     needs: preflight
     if: false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
+    permissions: {}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - name: Publish locked release by ID (re-verify artifact/main before writes; no rebuild)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERIFY_RUN_ID: ${{ inputs.verify_run_id }}
-          VERIFY_RUN_ATTEMPT: ${{ inputs.verify_run_attempt }}
-          EXPECTED_DIST_SHA256: ${{ inputs.expected_dist_sha256 }}
-          EXPECTED_SHA256_FILE_SHA256: ${{ inputs.expected_sha256_file_sha256 }}
-          EXPECTED_BUILD_INFO_SHA256: ${{ inputs.expected_build_info_sha256 }}
-          CONFIRM_REPOSITORY: ${{ inputs.confirm_repository }}
-          CONFIRM_TAG: ${{ inputs.confirm_tag }}
-          CONFIRM_SHA: ${{ inputs.confirm_sha }}
-          APPROVAL_RECORD: ${{ inputs.approval_record }}
-          LOCKED_TARGET_REPOSITORY: ${{ needs.preflight.outputs.target_repository }}
-          LOCKED_MAIN_SHA: ${{ needs.preflight.outputs.main_sha }}
-          LOCKED_TAG: ${{ needs.preflight.outputs.tag }}
-          LOCKED_PACKAGE_NAME: ${{ needs.preflight.outputs.package_name }}
-          LOCKED_VERSION: ${{ needs.preflight.outputs.version }}
-          LOCKED_RELEASE_TITLE: ${{ needs.preflight.outputs.release_title }}
-          LOCKED_VERIFY_WORKFLOW_ID: ${{ needs.preflight.outputs.verify_workflow_id }}
-          LOCKED_VERIFY_WORKFLOW_PATH: ${{ needs.preflight.outputs.verify_workflow_path }}
-          LOCKED_VERIFY_WORKFLOW_BLOB_SHA: ${{ needs.preflight.outputs.verify_workflow_blob_sha }}
-          LOCKED_VERIFY_WORKFLOW_SHA256: ${{ needs.preflight.outputs.verify_workflow_sha256 }}
-          LOCKED_VERIFY_RUN_ID: ${{ needs.preflight.outputs.verify_run_id }}
-          LOCKED_VERIFY_RUN_ATTEMPT: ${{ needs.preflight.outputs.verify_run_attempt }}
-          LOCKED_VERIFY_RUN_URL: ${{ needs.preflight.outputs.verify_run_url }}
-          LOCKED_VERIFY_ARTIFACT_ID: ${{ needs.preflight.outputs.verify_artifact_id }}
-          LOCKED_VERIFY_ARTIFACT_NAME: ${{ needs.preflight.outputs.verify_artifact_name }}
-          LOCKED_VERIFY_ARTIFACT_OUTER_DIGEST: ${{ needs.preflight.outputs.verify_artifact_outer_digest }}
-          LOCKED_VERIFY_ARTIFACT_SIZE: ${{ needs.preflight.outputs.verify_artifact_size }}
-          LOCKED_EXPECTED_DIST_SHA256: ${{ needs.preflight.outputs.expected_dist_sha256 }}
-          LOCKED_EXPECTED_SHA256_FILE_SHA256: ${{ needs.preflight.outputs.expected_sha256_file_sha256 }}
-          LOCKED_EXPECTED_BUILD_INFO_SHA256: ${{ needs.preflight.outputs.expected_build_info_sha256 }}
-          LOCKED_NOTES_PATH: ${{ needs.preflight.outputs.notes_path }}
-          LOCKED_NOTES_BLOB_SHA: ${{ needs.preflight.outputs.notes_blob_sha }}
-          LOCKED_NOTES_SHA256: ${{ needs.preflight.outputs.notes_sha256 }}
-          LOCKED_LICENSE_SHA256: ${{ needs.preflight.outputs.license_sha256 }}
-          LOCKED_THIRD_PARTY_NOTICES_SHA256: ${{ needs.preflight.outputs.third_party_notices_sha256 }}
-          LOCKED_DIST_FILE_COUNT: ${{ needs.preflight.outputs.dist_file_count }}
-          LOCKED_DIST_MANIFEST_SHA256: ${{ needs.preflight.outputs.dist_manifest_sha256 }}
-          LOCKED_APPROVAL_RECORD: ${{ needs.preflight.outputs.approval_record }}
-          LOCKED_TARGET_COMMITISH: ${{ needs.preflight.outputs.target_commitish }}
-        run: node scripts/nk-release.mjs publish
+      - run: |
+          echo 'Automatic publication is disabled'
+          exit 1

@@ -28,21 +28,25 @@ jobs:
         run: rustc --edition=2021 --test tools/src/bin/policy.rs -o "$RUNNER_TEMP/policy-tests"
       - name: Run policy rejection tests
         run: '"$RUNNER_TEMP/policy-tests"'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - uses: pnpm/action-setup@v6
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Validate NodeKeep package identity and upstream license
+      - name: Validate stable package identity and upstream license
         run: |
           set -euo pipefail
-          PACKAGE_NAME="$(node -p "require('./package.json').name")"
-          VERSION="$(node -p "require('./package.json').version")"
-          test "${PACKAGE_NAME}" = "nodekeep"
-          test -n "${VERSION}"
+          test "$(cat app-rust/b/repository)" = "suming1992/nodekeep"
+          grep -Exq '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' app-rust/b/version
           grep -Fq "Copyright 2024 Zephyruso" LICENSE
           grep -Fq "Permission is hereby granted, free of charge" LICENSE
-          test -f public/THIRD_PARTY_NOTICES.md
-          test -f docs/release-notes.md
-      - name: Test offline release workflow simulation and archive rejections
-        run: node scripts/nk-release-selftest.mjs
+          grep -Fq "THE SOFTWARE IS PROVIDED" LICENSE
+          test -s THIRD_PARTY_NOTICES.md
+          test -s public/THIRD_PARTY_NOTICES.md
+          test -s docs/release-notes.md
+      - name: Prepare pinned Rust and locked test dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml
+          cargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml
+      - name: Test all tools and parse the three workflows offline
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
+          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml

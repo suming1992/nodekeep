@@ -16,7 +16,10 @@ const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const PINS: &[(&str, &str)] = &[
     (PROCESS, PROCESS_BLOB),
     (GET, GET_BLOB),
-    (VERIFY, "d535000dccb0ba88ed53227bc43c8594f5976a47"),
+    (VERIFY, "9e05aa6f970580345f1151001e636a70abeee7e3"),
+    (".github/workflows/release.yml", "16bf763115f61e0558f43787845f4d3ebe895ac9"),
+    ("tools/tests/workflows/Cargo.toml", "3454af57b436584fdbbd70c43edb02d971c58834"),
+    ("tools/tests/workflows/Cargo.lock", "1eb1f51e01a2301c9453a8636453d879b07b6fdc"),
     (".github/workflows/dashboard-local.yml", "68b91c435ff88bf5c9c0dc468475c1a56ed88f39"),
     ("tools/Cargo.toml", "a456b86af5049976891596b9923f2ea057ce8990"),
     ("tools/Cargo.lock", "e5cf53bcc85aa00616defc9eae6dc062731565d4"),
@@ -137,7 +140,7 @@ fn content(path: &str, bytes: &[u8]) -> bool {
 
 const INVENTORY: &str = "tools/policy.tsv";
 const LOCKED: &[&str] = &[
-    ".github/workflows/release.yml", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
 ];
 
 fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {

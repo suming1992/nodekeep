@@ -135,6 +135,17 @@ fn r234_verify_and_dashboard() {
     assert_eq!(job["if"].as_str(), Some("github.ref == 'refs/heads/main'"));
     let steps = job["steps"].as_vec().unwrap();
     assert_eq!(steps.len(), 5);
+    assert_eq!(steps.iter().filter(|step| step["uses"].as_str().is_some_and(|s| s.starts_with("actions/upload-artifact@"))).count(), 1);
+    assert_eq!(steps[0]["uses"].as_str(), Some("actions/checkout@v6"));
+    assert_eq!(job["runs-on"].as_str(), Some("ubuntu-24.04"));
+    assert!(job["permissions"].is_badvalue());
+    assert_eq!(steps[3]["env"]["CARGO_NET_OFFLINE"].as_str(), Some("true"));
+    for step in &steps[1..4] {
+        assert!(!step["run"].as_str().unwrap().contains("tools/tests/workflows"));
+    }
+    for cmd in [" test --offline --locked --manifest-path tools/Cargo.toml", "--bin nk-dashboard -- package ", "--bin nk-dashboard -- official "] {
+        assert!(steps[3]["run"].as_str().unwrap().contains(cmd));
+    }
     assert_eq!(steps[0]["with"]["persist-credentials"].as_bool(), Some(false));
     let upload = &steps[4];
     assert_eq!(upload["uses"].as_str(), Some("actions/upload-artifact@v4"));
@@ -145,4 +156,131 @@ fn r234_verify_and_dashboard() {
     assert_eq!(paths, ["${{ runner.temp }}/dashboard/nodekeep-dist.zip",
         "${{ runner.temp }}/dashboard/nodekeep-dist.zip.sha256",
         "${{ runner.temp }}/dashboard/dist-build-info.txt"]);
+}
+
+const BUILD: &str = r#"set -euo pipefail
+rustup toolchain install 1.101.0 --profile minimal
+cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml
+cargo +1.101.0 build --offline --locked --manifest-path tools/Cargo.toml --bin nk-release
+/usr/bin/curl -V
+"#;
+
+fn release_contract(text: &str) -> Option<()> {
+    lock(text)?;
+    let y = parse(text)?;
+    let pre = &y["jobs"]["preflight"];
+    let steps = pre["steps"].as_vec()?;
+    // Whitelist complete decoded step shapes. An extra key such as env,
+    // continue-on-error, shell or if must not change the execution boundary.
+    if keys(&y)? != ["name","on","permissions","concurrency","jobs"]
+        || keys(&y["on"]["workflow_dispatch"])? != ["inputs"]
+        || y["concurrency"] != parse("group: nodekeep-release\ncancel-in-progress: false")?
+        || keys(pre)? != ["if","runs-on","timeout-minutes","permissions","outputs","steps"]
+        || pre["runs-on"].as_str()? != "ubuntu-latest"
+        || pre["if"].as_str()? != "github.repository == 'suming1992/nodekeep' && github.ref == 'refs/heads/main'"
+        || steps.len() != 3
+        || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  ref: ${{ github.sha }}\n  persist-credentials: false")?
+        || keys(&steps[1])? != ["name","run"] || steps[1]["run"].as_str()? != BUILD
+        || keys(&steps[2])? != ["name","id","env","run"]
+        || steps[2]["run"].as_str()? != "tools/target/debug/nk-release preflight"
+        || y["jobs"]["publish"] != parse(r#"needs: preflight
+if: false
+runs-on: ubuntu-latest
+permissions: {}
+steps:
+  - run: |
+      echo 'Automatic publication is disabled'
+      exit 1
+"#)? {
+        return None;
+    }
+    Some(())
+}
+
+#[test]
+fn r234_publish_has_no_capabilities() {
+    assert!(release_contract(RELEASE).is_some());
+    for (from,to) in [
+        ("    if: false\n", ""),
+        ("if: false", "if: true"),
+        ("if: false", "if: 'false'"),
+        ("    permissions: {}", "    permissions: {contents: read}"),
+        ("    permissions: {}", "    permissions: {contents: write}"),
+        ("    permissions: {}", "    permissions: {}\n    environment: production"),
+        ("    permissions: {}", "    permissions: {}\n    env: {GH_TOKEN: dummy}"),
+        ("      - run: |", "      - uses: actions/checkout@v6\n      - run: |"),
+        ("exit 1", "exit 0"),
+    ] {
+        let bad = RELEASE.replacen(from,to,1);
+        assert_ne!(bad, RELEASE);
+        assert!(release_contract(&bad).is_none(), "{to}");
+    }
+}
+
+#[test]
+fn r234_preflight_has_one_read_only_execution() {
+    for (from,to) in [
+        ("actions: read", "actions: write"),
+        ("persist-credentials: false", "persist-credentials: true"),
+        ("      - name: Compile", "      - uses: actions/cache@v4\n      - name: Compile"),
+        ("        run: |", "        env: {GH_TOKEN: dummy}\n        run: |"),
+        ("        id: lock", "        continue-on-error: true\n        id: lock"),
+        ("github.token", "secrets.PAT"),
+        ("tools/target/debug/nk-release preflight", "cargo build"),
+        ("tools/target/debug/nk-release preflight", "tools/target/debug/nk-release publish"),
+        ("approval_record:", "release_notes_file:"),
+    ] {
+        let bad = RELEASE.replacen(from,to,1);
+        assert_ne!(bad, RELEASE);
+        assert!(release_contract(&bad).is_none(), "{to}");
+    }
+}
+
+fn verify_contract(text: &str) -> Option<()> {
+    let v = parse(text)?;
+    let job = &v["jobs"]["verify"];
+    let steps = job["steps"].as_vec()?;
+    if keys(&v)? != ["name","on","permissions","jobs"]
+        || keys(job)? != ["runs-on","timeout-minutes","steps"]
+        || steps.len() != 9 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
+        || keys(&steps[1])? != ["run"] || steps[1]["run"].as_str()? != "rustc -V" {
+        return None;
+    }
+    for step in &steps[2..] {
+        if keys(step)? != ["name","run"] { return None; }
+        step["run"].as_str()?;
+    }
+    let commands = [
+        r#"rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy""#,
+        r#""$RUNNER_TEMP/nodekeep-policy""#,
+        r#"rustc --edition=2021 --test tools/src/bin/policy.rs -o "$RUNNER_TEMP/policy-tests""#,
+        r#""$RUNNER_TEMP/policy-tests""#,
+    ];
+    for (step, cmd) in steps[2..6].iter().zip(commands) {
+        if step["run"].as_str()? != cmd { return None; }
+    }
+    if steps[7]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\n"
+        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\n" {
+        return None;
+    }
+    let checks = steps[6]["run"].as_str()?;
+    for required in ["app-rust/b/repository","suming1992/nodekeep","app-rust/b/version",
+        "Copyright 2024 Zephyruso","Permission is hereby granted, free of charge",
+        "THE SOFTWARE IS PROVIDED","test -s THIRD_PARTY_NOTICES.md","test -s docs/release-notes.md"] {
+        if !checks.contains(required) { return None; }
+    }
+    if checks.contains("pnpm") || checks.contains("node ") { return None; }
+    Some(())
+}
+
+#[test]
+fn r234_verify_runs_both_suites() {
+    assert!(verify_contract(VERIFY).is_some());
+    for from in ["test --offline --locked --manifest-path tools/Cargo.toml",
+        "test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml",
+        "test -s docs/release-notes.md", "test -s THIRD_PARTY_NOTICES.md", "fetch-depth: 0"] {
+        let bad = VERIFY.replacen(from,"true",1);
+        assert_ne!(bad,VERIFY);
+        assert!(verify_contract(&bad).is_none(), "{from}");
+    }
 }
