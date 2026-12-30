@@ -48,6 +48,8 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 审查官在全新空目录中使用自己的只读 GitHub 登录。将示例编号 `123456789` 换成锁定的制品 ID，将 `/Volumes/Release/LOCK` 换成发布工程师独立锁定的三份原件所在目录。禁止用审查官本次下载包的解压件或其副本充当原件。
 
+先从发布工程师的首次交接回执抄录运行及尝试号、制品 ID、外层摘要和字节数、三件原件各自的 SHA-256。锁定目录只有三件原件，包的校验文件只给出面板包的摘要。回执缺项先补齐，不能把本次下载的计算结果当作预期值。
+
 | 单独执行的命令 | 人工核对 |
 | --- | --- |
 | `gh api repos/suming1992/nodekeep/actions/artifacts/123456789/zip > outer.zip` | 成功取得指定制品 |
@@ -63,13 +65,25 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 | `shasum -a 256 dist-build-info.txt` | 与锁定的构建信息摘要一致 |
 | `unzip -t nodekeep-dist.zip` | 全部条目通过 |
 | `unzip -Z -t nodekeep-dist.zip` | 文件数与锁定数一致（v4.0.1 为 242） |
-| `unzip -Z -v nodekeep-dist.zip` | 逐项对照清单，限 dist/ 内常规文件，无重复、大小写冲突、加密或压缩 |
+| `unzip -Z -l nodekeep-dist.zip` | 每件一行。逐项核对路径限于 dist/，权限首字符为 `-`，类型为小写 b 或 t，方法为 stor，存储与原始字节数相同，无重复或大小写冲突 |
 | `cmp nodekeep-dist.zip /Volumes/Release/LOCK/nodekeep-dist.zip` | 无输出且成功 |
 | `cmp nodekeep-dist.zip.sha256 /Volumes/Release/LOCK/nodekeep-dist.zip.sha256` | 无输出且成功 |
 | `cmp dist-build-info.txt /Volumes/Release/LOCK/dist-build-info.txt` | 无输出且成功 |
 | `cat dist-build-info.txt` | 按文件核对表核全 18 项，版本、完整提交和短号、事件提交、文件数及摘要与锁定记录一致，原仓 refs/heads/main、workflow_dispatch、空 PR、stable、distributable 为 true |
 
 单靠系统解压和条目检查可能漏掉包尾多一字节、只改本地头文件名、只改中央目录文件名。与可信原件逐字节比较能发现这些变化，但不能排除原件自身已有的结构缺陷。
+
+### 手工重算文件清单摘要
+
+按 `tools/src/lib.rs` 的顺序，去掉每条路径开头的 `dist/` 后按 UTF-16 码元升序排列，区分大小写。以下命令在上面的核对目录逐条执行。以 LICENSE 为例，对每个文件重复两条测量命令并手工记录一行。
+
+| 单独执行的命令 | 人工核对 |
+| --- | --- |
+| `unzip -q nodekeep-dist.zip -d unpacked` | 先确认 unpacked 不存在，解压后仅有 dist 目录 |
+| `wc -c < unpacked/dist/LICENSE` | 原始字节数，写十进制，不带空格或分隔符 |
+| `shasum -a 256 unpacked/dist/LICENSE` | 只取首列 64 位小写十六进制摘要 |
+| `wc -l < manifest.tsv` | 手工保存为无 BOM 的 UTF-8，每行依次为相对路径、一个制表符、字节数、一个制表符、文件摘要、一个 LF，末行也有 LF。行数等于 dist_file_count |
+| `shasum -a 256 manifest.tsv` | 与 dist-build-info.txt 的 dist_manifest_sha256 逐位一致 |
 
 内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
@@ -85,7 +99,9 @@ Rust 命令为 `tools/target/debug/nk-release preflight`。预检核实 main、�
 
 release.yml 只做检查。独审通过且群主批准同一份锁定摘要后，发布工程师方可手动公开。先用能查看草稿的账号另查同名草稿，复查标签、发布和 main。存在冲突、无法核实或锁定内容变化时立即停止。
 
-发布工程师在锁定提交上创建新标签和新草稿，从锁定的制品 ID 取出上表三份文件，逐一核对摘要后原样上传，不重建、不改名。发布正文必须与锁定提交中的 `docs/release-notes.md` 完全一致。公开前再次核对草稿 ID、目标提交、正文和附件，确认没有其他同名草稿后，手动公开为正式 Latest。
+发布工程师在锁定提交上创建新标签和新草稿，从锁定的制品 ID 取出上表三份文件，逐一核对摘要后原样上传，不重建、不改名。发布正文必须与锁定提交中的 `docs/release-notes.md` 完全一致。公开前再次核对草稿 ID、目标提交、正文和附件，确认没有其他同名草稿。先用下面的单条命令留存旧版清单，满 100 条时递增页码并另存各页，直到最后一页。完成后手动公开为正式 Latest。
+
+`curl -q -fsS --proto '=https' 'https://api.github.com/repos/suming1992/nodekeep/releases?per_page=100&page=1' -o before-1.json`
 
 公开后另在全新空目录中逐条匿名下载。将三处 `v4.0.1` 换成本次锁定标签。每条命令均应成功取得同名文件，无法匿名访问就停，不带凭据重试，不更改公开锁。
 
@@ -96,6 +112,21 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 | `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/dist-build-info.txt` | dist-build-info.txt |
 
 在此目录逐条重做公开前清单中从 `shasum -a 256 nodekeep-dist.zip` 开始的检查。三份摘要分别与锁定值一致，三次 `cmp` 均无输出且成功。归档核验结果。
+
+### 公开后核对发布页和旧版本
+
+继续匿名执行，每行一条命令。将示例标签、带注释标签的对象号和锁定检出路径换成本次记录。`gh` 直接输出正文字段时可能多一个末尾换行。保存完整 JSON，再用 `plutil -n` 提取原文，不要手工删去原文的换行。
+
+| 单独执行的命令 | 人工核对 |
+| --- | --- |
+| `curl -q -fsS --proto '=https' https://api.github.com/repos/suming1992/nodekeep/releases/latest -o latest.json` | ID 和 tag_name 对应本次公开记录 |
+| `curl -q -fsS --proto '=https' https://api.github.com/repos/suming1992/nodekeep/releases/tags/v4.0.1 -o release.json` | 与最新版为同一 ID，draft、prerelease 均为 false，name 与预检 release_title 完全一致 |
+| `plutil -extract assets raw -o - release.json` | 正好 3 件，再逐一核对名称、附件 ID 和大小 |
+| `plutil -extract body raw -n -o body.md release.json` | 保留正文原始换行 |
+| `cmp body.md /Volumes/Release/CHECKOUT/docs/release-notes.md` | 对照锁定提交的干净检出，无输出且成功 |
+| `curl -q -fsS --proto '=https' https://api.github.com/repos/suming1992/nodekeep/git/ref/tags/v4.0.1 -o ref.json` | 核对引用名及 object.type、object.sha。轻量标签直接核对提交，带注释标签继续下一行 |
+| `curl -q -fsS --proto '=https' https://api.github.com/repos/suming1992/nodekeep/git/tags/标签对象号 -o tag.json` | 标签名、署名与批准记录一致，object.type 为 commit，完整 SHA 与锁定提交一致 |
+| `curl -q -fsS --proto '=https' 'https://api.github.com/repos/suming1992/nodekeep/releases?per_page=100&page=1' -o after-1.json` | 同样逐页取全，按发布 ID 对照公开前记录。仅新增本次发布，旧版的标签、标题、正文、状态与附件 ID、名称、大小均未改动 |
 
 ## 自动公开仍锁定
 
