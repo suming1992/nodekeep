@@ -1,19 +1,12 @@
 name: Publish NodeKeep release (manual approval)
 
-# External prerequisites NOT verifiable from this workflow file (see docs/release-process.md):
-# - repository has been approved/renamed to suming1992/nodekeep;
-# - a separate owner approval record exists (entered as approval_record);
-# - the `release` environment is protected with required reviewers, self-review
-#   prevention enabled and bypass disabled; main is branch-protected.
-# If any prerequisite is unprotected or cannot be proven, do NOT run/approve: default deny.
-# The preflight job is read-only and locks the explicit objects shown in its job summary;
-# the publish job runs only after the protected `release` environment approval.
-
+# No release environment exists. Never reference it or request write access.
+# Both the job and the script deny publication until an independent gate is approved.
 on:
   workflow_dispatch:
     inputs:
       verify_run_id:
-        description: 'Successful "Verify NodeKeep" push run ID on main that produced the tested artifact'
+        description: 'Successful "Build stable Rust dashboard" manual run ID on main that produced the tested artifact'
         required: true
         type: string
       verify_run_attempt:
@@ -21,11 +14,11 @@ on:
         required: true
         type: string
       expected_dist_sha256:
-        description: 'Independent expected SHA-256 of dist.zip (64 lowercase hex)'
+        description: 'Independent expected SHA-256 of nodekeep-dist.zip (64 lowercase hex)'
         required: true
         type: string
       expected_sha256_file_sha256:
-        description: 'Independent expected SHA-256 of dist.zip.sha256 (64 lowercase hex)'
+        description: 'Independent expected SHA-256 of nodekeep-dist.zip.sha256 (64 lowercase hex)'
         required: true
         type: string
       expected_build_info_sha256:
@@ -37,7 +30,7 @@ on:
         required: true
         type: string
       confirm_tag:
-        description: 'Type the exact tag derived from package.json (for example v3.32.0)'
+        description: 'Type the exact tag derived from app-rust/b/version'
         required: true
         type: string
       confirm_sha:
@@ -45,7 +38,7 @@ on:
         required: true
         type: string
       approval_record:
-        description: 'Reference to the separate owner approval record (single line, 4-256 printable chars)'
+        description: 'Unverified reference only, never grants approval (single line, 4-256 printable chars)'
         required: true
         type: string
 
@@ -57,8 +50,7 @@ concurrency:
 
 jobs:
   preflight:
-    # Retired Vue publisher. Skip before any job can enter the release environment.
-    if: false
+    if: github.repository == 'suming1992/nodekeep' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -119,12 +111,11 @@ jobs:
 
   publish:
     needs: preflight
-    if: github.ref == 'refs/heads/main'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: release
     permissions:
-      contents: write
+      contents: read
       actions: read
     steps:
       - uses: actions/checkout@v6

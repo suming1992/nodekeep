@@ -1,24 +1,8 @@
 #!/usr/bin/env node
 // NodeKeep manual-approval release preflight + publish.
 //
-// Job split in .github/workflows/release.yml:
-//   preflight (read-only, no environment): resolve and lock the exact repository,
-//     main SHA, Verify NodeKeep workflow path/identity/blob, run id+attempt, artifact
-//     id/outer digest, the three independently supplied asset SHA-256 values, fixed
-//     tracked release-notes file and two license/notice blobs. Writes outputs + a human
-//     approval summary. Never mutates GitHub.
-//   publish (protected environment "release", contents:write + actions:read): reads
-//     only the locked preflight outputs (mapped through jobs.preflight.outputs to
-//     LOCKED_* env), re-verifies everything by API/artifact ID,
-//     re-checks main before the first write, then creates tag, draft release (using
-//     the unique ID from the creation response), uploads missing expected assets only
-//     via the draft's validated HTTPS uploads.github.com upload_url template, does a
-//     final complete main/tag/release/assets re-read before PATCH, and publishes by
-//     release ID. Interrupted publishes resume only by retrying this job with the same
-//     preflight lock; conflicts or drift fail closed and never overwrite/delete objects.
-//
-// Pure Node built-ins; no npm dependencies, no rebuild commands. Offline selftest uses
-// an injected local HTTP API server via --offline-api-base (only with NK_OFFLINE_SELFTEST=1).
+// Production supports read-only preflight only. Publication is restricted to
+// loopback simulations until a separately reviewed approval gate exists.
 import { appendFileSync, lstatSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,14 +17,17 @@ import {
 } from './nk-archive-verify.mjs'
 
 export const TARGET_REPOSITORY = 'suming1992/nodekeep'
-export const WORKFLOW_PATH = '.github/workflows/verify.yml'
-export const WORKFLOW_NAME = 'Verify NodeKeep'
-export const ARTIFACT_PREFIX = 'nodekeep-dist-'
+export const WORKFLOW_PATH = '.github/workflows/dashboard-local.yml'
+export const WORKFLOW_NAME = 'Build stable Rust dashboard'
+export const ARTIFACT_PREFIX = 'rust-dashboard-'
 export const NOTES_PATH = 'docs/release-notes.md'
 export const LICENSE_PATH = 'LICENSE'
-export const NOTICES_PATH = 'public/THIRD_PARTY_NOTICES.md'
+export const NOTICES_PATH = 'THIRD_PARTY_NOTICES.md'
 export const DEFAULT_API_BASE = 'https://api.github.com'
 export const REQUIRED_BUILD_INFO_KEYS = [
+  'repository',
+  'dist_zip_name',
+  'distribution_channel',
   'package_name',
   'checkout_head',
   'short_sha',
@@ -57,7 +44,11 @@ export const REQUIRED_BUILD_INFO_KEYS = [
   'distributable',
   'distribution_note',
 ]
-export const ARTIFACT_FILES = ['dist.zip', 'dist.zip.sha256', 'dist-build-info.txt']
+export const ARTIFACT_FILES = [
+  'nodekeep-dist.zip',
+  'nodekeep-dist.zip.sha256',
+  'dist-build-info.txt',
+]
 export const LOCKED_OUTPUT_KEYS = [
   'target_repository',
   'main_sha',
@@ -151,6 +142,7 @@ function validateApprovalRecord(v) {
     typeof v === 'string' && v.length >= 4 && v.length <= 256,
     'approval_record must be 4..256 characters',
   )
+  assert(!/[|`<>]/.test(v), 'unsafe approval record markup')
   assert(v.trim() === v, 'approval_record must not have leading/trailing whitespace')
   assert(
     !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(v),
@@ -181,11 +173,12 @@ function validateInputStrings(env) {
     approval_record: get('APPROVAL_RECORD'),
   }
   assert(
-    isPositiveIntString(inputs.verify_run_id),
+    isPositiveIntString(inputs.verify_run_id) && isPositiveInt(Number(inputs.verify_run_id)),
     'verify_run_id must be a positive integer string',
   )
   assert(
-    isPositiveIntString(inputs.verify_run_attempt),
+    isPositiveIntString(inputs.verify_run_attempt) &&
+      isPositiveInt(Number(inputs.verify_run_attempt)),
     'verify_run_attempt must be a positive integer string',
   )
   for (const k of [
@@ -251,19 +244,13 @@ function readRegularFile(repoRoot, relPath) {
 }
 
 function readLocalPackage(repoRoot) {
-  let pkg
-  try {
-    pkg = JSON.parse(decodeUtf8(readRegularFile(repoRoot, 'package.json'), 'package.json'))
-  } catch (e) {
-    if (e instanceof ReleaseError) throw e
-    fail('package.json is not valid JSON')
-  }
-  assert(pkg.name === 'nodekeep', 'package.json name must be nodekeep')
+  const version = readRegularFile(repoRoot, 'app-rust/b/version').toString()
+  assert(/^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}$/.test(version), 'expected stable Rust version')
   assert(
-    typeof pkg.version === 'string' && /^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$/.test(pkg.version),
-    'package.json version is invalid',
+    readRegularFile(repoRoot, 'app-rust/b/repository').toString() === TARGET_REPOSITORY,
+    'wrong Rust repository',
   )
-  return pkg
+  return { name: 'nodekeep', version }
 }
 
 // Validate a release object's upload_url template before any asset upload:
@@ -384,6 +371,13 @@ class GitHubApi {
   }
 
   async rawFetch(url, { method = 'GET', headers = {}, body, redirect = 'manual' } = {}) {
+    if (this.offlineTest) {
+      assert(
+        [this.baseUrl, this.allowedUploadOrigin].includes(new URL(url).origin),
+        'offline origin rejected',
+      )
+      redirect = 'manual'
+    }
     try {
       return await fetch(url, {
         method,
@@ -507,7 +501,8 @@ class GitHubApi {
       allowedUploadOrigin: this.allowedUploadOrigin,
     })
     const url = expandAssetUploadUrl(template, asset.name)
-    const contentType = asset.name === 'dist.zip' ? 'application/zip' : 'text/plain; charset=utf-8'
+    const contentType =
+      asset.name === 'nodekeep-dist.zip' ? 'application/zip' : 'text/plain; charset=utf-8'
     const res = await this.rawFetch(url, {
       method: 'POST',
       headers: {
@@ -649,6 +644,13 @@ function lockedTrackedBlob(tree, path, label) {
 
 async function resolveLockedContent(api, { repo, mainSha, repoRoot }) {
   const tree = await api.getTree(repo, mainSha)
+  for (const path of ['app-rust/b/version', 'app-rust/b/repository']) {
+    const entry = lockedTrackedBlob(tree, path, path)
+    assert(
+      readRegularFile(repoRoot, path).equals(await api.getBlob(repo, entry.sha)),
+      `untracked ${path}`,
+    )
+  }
   const notesEntry = lockedTrackedBlob(tree, NOTES_PATH, 'fixed release notes')
   const licenseEntry = lockedTrackedBlob(tree, LICENSE_PATH, 'LICENSE')
   const noticesEntry = lockedTrackedBlob(tree, NOTICES_PATH, 'third-party notices')
@@ -670,6 +672,19 @@ async function resolveLockedContent(api, { repo, mainSha, repoRoot }) {
     `local ${WORKFLOW_PATH} differs from tracked blob at locked main SHA`,
   )
   const notesText = validateReleaseNotes(notesBlob)
+  const { version } = readLocalPackage(repoRoot)
+  const readme = await api.getBlob(repo, lockedTrackedBlob(tree, 'README.md', 'README').sha)
+  assert(
+    readme.includes(
+      `Latest release (**v${version}**): <https://github.com/${repo}/releases/tag/v${version}>`,
+    ),
+    'README release link version mismatch',
+  )
+  assert(notesText.includes(`**NodeKeep v${version}**`), 'release notes version mismatch')
+  assert(
+    noticesBuf.includes(`[NodeKeep v${version}](https://github.com/${repo})`),
+    'notices version mismatch',
+  )
   const licenseText = decodeUtf8(licenseBuf, 'LICENSE')
   assert(
     licenseText.includes('Copyright 2024 Zephyruso'),
@@ -713,7 +728,7 @@ function validateRunBase(run, { repo, mainSha, runId, attempt, workflowId, label
     assert(run.workflow_id === workflowId, `${label}: workflow_id mismatch`)
   assert(run.name === WORKFLOW_NAME, `${label}: workflow name must be ${WORKFLOW_NAME}`)
   assert(run.path === WORKFLOW_PATH, `${label}: workflow path must be ${WORKFLOW_PATH}`)
-  assert(run.event === 'push', `${label}: event must be push (PR/dispatch runs are not releasable)`)
+  assert(run.event === 'workflow_dispatch', `${label}: event must be workflow_dispatch`)
   assert(run.head_branch === 'main', `${label}: head_branch must be main`)
   assert(run.head_sha === mainSha, `${label}: head_sha must equal locked main SHA`)
   assert(run.repository?.full_name === repo, `${label}: run repository mismatch`)
@@ -747,8 +762,8 @@ async function resolveLockedVerifyRun(api, { repo, mainSha, runId, attempt }) {
   }
   assert(jobs.length > 0, 'verify attempt has no jobs')
   assert(
-    jobs.some((j) => /verify/i.test(String(j.name || ''))),
-    'verify job not found in attempt',
+    jobs.length === 1 && jobs[0].name === 'package' && jobs[0].run_id === runId,
+    'unique package job not found in attempt',
   )
   let minStart = Infinity
   let maxEnd = -Infinity
@@ -767,7 +782,7 @@ async function resolveLockedVerifyRun(api, { repo, mainSha, runId, attempt }) {
   }
 
   const artifacts = await api.listRunArtifacts(repo, runId)
-  const expectedName = `${ARTIFACT_PREFIX}${mainSha}`
+  const expectedName = `${ARTIFACT_PREFIX}${mainSha}-${attempt}`
   const matching = artifacts.filter((a) => a?.name === expectedName)
   assert(
     artifacts.length === 1 && matching.length === 1,
@@ -804,11 +819,12 @@ async function resolveLockedVerifyRun(api, { repo, mainSha, runId, attempt }) {
     artifactById.workflow_run?.id === runId && artifactById.workflow_run?.head_sha === mainSha,
     'artifact-by-id binding mismatch',
   )
+  assert(artifactById.workflow_run.head_branch === 'main', 'artifact-by-id branch mismatch')
   assert(artifactById.created_at === artifact.created_at, 'artifact-by-id created_at mismatch')
 
   return {
     workflowId,
-    runUrl: runRes.data.html_url || null,
+    runUrl: `https://github.com/${repo}/actions/runs/${runId}`,
     runAttemptUrl: attemptRes.data.html_url || runRes.data.html_url || null,
     artifact,
     artifactByName: artifact,
@@ -825,21 +841,27 @@ function validateArtifactFiles(
     expected_sha256_file_sha256: expShaFile,
     expected_build_info_sha256: expInfo,
   } = expected
-  const distZip = outerFiles.get('dist.zip')
-  const shaFile = outerFiles.get('dist.zip.sha256')
+  const distZip = outerFiles.get('nodekeep-dist.zip')
+  const shaFile = outerFiles.get('nodekeep-dist.zip.sha256')
   const buildInfo = outerFiles.get('dist-build-info.txt')
   assert(
     sha256(shaFile) === expShaFile,
-    'dist.zip.sha256 SHA-256 differs from independent expected digest',
+    'nodekeep-dist.zip.sha256 SHA-256 differs from independent expected digest',
   )
   assert(
     sha256(buildInfo) === expInfo,
     'dist-build-info.txt SHA-256 differs from independent expected digest',
   )
-  const declared = validateSha256File(shaFile, 'dist.zip')
+  const declared = validateSha256File(shaFile, 'nodekeep-dist.zip')
   const actualZipSha = sha256(distZip)
-  assert(declared === actualZipSha, 'dist.zip.sha256 does not match dist.zip content')
-  assert(actualZipSha === expDist, 'dist.zip SHA-256 differs from independent expected digest')
+  assert(
+    declared === actualZipSha,
+    'nodekeep-dist.zip.sha256 does not match nodekeep-dist.zip content',
+  )
+  assert(
+    actualZipSha === expDist,
+    'nodekeep-dist.zip SHA-256 differs from independent expected digest',
+  )
   const info = parseStrictBuildInfo(buildInfo)
   const expectedKeys = [...REQUIRED_BUILD_INFO_KEYS].sort()
   const actualKeys = [...info.keys()].sort()
@@ -847,27 +869,11 @@ function validateArtifactFiles(
     expectedKeys.length === actualKeys.length && expectedKeys.every((k, i) => k === actualKeys[i]),
     'dist-build-info.txt keys do not match the required set exactly',
   )
-  for (const k of [
-    'package_name',
-    'checkout_head',
-    'short_sha',
-    'event_sha',
-    'pr_head',
-    'ref',
-    'event_name',
-    'version',
-    'dist_file_count',
-    'license_sha256',
-    'third_party_notices_sha256',
-    'dist_manifest_sha256',
-    'dist_zip_sha256',
-    'distributable',
-    'distribution_note',
-  ]) {
+  for (const k of REQUIRED_BUILD_INFO_KEYS) {
     assert(typeof info.get(k) === 'string', `dist-build-info.txt missing ${k}`)
   }
   assert(info.get('package_name') === 'nodekeep', 'build-info package_name must be nodekeep')
-  assert(info.get('version') === pkg.version, 'build-info version must equal package.json version')
+  assert(info.get('version') === pkg.version, 'build-info version must equal Rust version')
   assert(
     info.get('checkout_head') === mainSha,
     'build-info checkout_head must equal locked main SHA',
@@ -879,7 +885,15 @@ function validateArtifactFiles(
   )
   assert(info.get('pr_head') === '', 'build-info pr_head must be empty')
   assert(info.get('ref') === mainRef, 'build-info ref must be refs/heads/main')
-  assert(info.get('event_name') === 'push', 'build-info event_name must be push')
+  assert(info.get('event_name') === 'workflow_dispatch', 'expected manual build')
+  assert(info.get('repository') === TARGET_REPOSITORY, 'wrong build repository')
+  assert(info.get('dist_zip_name') === ARTIFACT_FILES[0], 'wrong archive name')
+  assert(info.get('distribution_channel') === 'stable', 'not stable')
+  assert(
+    info.get('distribution_note') ===
+      'Stable main build. Publication requires independent review and approval.',
+    'wrong distribution note',
+  )
   assert(info.get('distributable') === 'true', 'build-info distributable must be true')
   assert(/^\d+$/.test(info.get('dist_file_count')), 'build-info dist_file_count must be an integer')
   assert(isHex64(info.get('license_sha256')), 'build-info license_sha256 invalid')
@@ -891,7 +905,7 @@ function validateArtifactFiles(
   assert(isHex64(info.get('dist_zip_sha256')), 'build-info dist_zip_sha256 invalid')
   assert(
     info.get('dist_zip_sha256') === actualZipSha,
-    'build-info dist_zip_sha256 must equal actual dist.zip SHA-256',
+    'build-info dist_zip_sha256 must equal actual nodekeep-dist.zip SHA-256',
   )
   assert(
     info.get('license_sha256') === sha256(licenseBuf),
@@ -913,6 +927,18 @@ function validateArtifactFiles(
     expectedFileCount: fileCount,
     expectedManifestSha256: info.get('dist_manifest_sha256'),
   })
+  const release = /data-release="([a-f0-9]{20})"/.exec(
+    distInfo.files.get('index.html')?.toString(),
+  )?.[1]
+  assert(release, 'missing Rust release identifier')
+  for (const file of ['boot.js', 'dashboard.js', 'dashboard_bg.wasm']) {
+    assert(distInfo.files.has(`assets/${release}/${file}`), `missing ${file}`)
+  }
+  const worker = distInfo.files.get('sw.js')
+  assert(
+    worker?.length && distInfo.files.get('nodekeep-beta-sw.js')?.equals(worker),
+    'worker mismatch',
+  )
   return {
     files: outerFiles,
     distZip,
@@ -943,7 +969,7 @@ async function fetchAndValidateArtifact(
     outerBuf.length === artifact.size_in_bytes,
     'downloaded artifact archive size differs from locked size',
   )
-  const outerFiles = validateOuterArtifactZip(outerBuf)
+  const outerFiles = validateOuterArtifactZip(outerBuf, ARTIFACT_FILES)
   const validated = validateArtifactFiles(outerFiles, {
     mainSha,
     mainRef: 'refs/heads/main',
@@ -1055,7 +1081,7 @@ function buildSummaryPreflight({ locked, notesText, verification, runUrl }) {
   const lines = [
     '# NodeKeep release preflight (read-only lock)',
     '',
-    '> This preflight did **not** write to GitHub. Read-only checks passed and the object below is locked for the protected `release` environment approval.',
+    '> This preflight did **not** write to GitHub. Read-only checks passed and the object below is locked for review. Publication is disabled.',
     '> External prerequisites are NOT verifiable by this workflow: repository renamed & approved, separate owner approval record, protected `release` environment with required reviewers + prevent self-review + no bypass, branch protection. If any prerequisite is unprotected or cannot be proven, do NOT approve; default deny.',
     '',
     '| Object | Locked value |',
@@ -1071,10 +1097,11 @@ function buildSummaryPreflight({ locked, notesText, verification, runUrl }) {
     `| Verify run id / attempt | \`${locked.verify_run_id}\` / \`${locked.verify_run_attempt}\` |`,
     `| Run URL | ${runUrl || '(not provided)'} |`,
     `| Artifact id | \`${locked.verify_artifact_id}\` |`,
+    `| Independent review digest | ${lockDigest(locked)} |`,
     `| Artifact name | \`${locked.verify_artifact_name}\` |`,
     `| Artifact outer digest / size | \`${locked.verify_artifact_outer_digest}\` / ${locked.verify_artifact_size} bytes |`,
-    `| Expected dist.zip SHA-256 | \`${locked.expected_dist_sha256}\` |`,
-    `| Expected dist.zip.sha256 SHA-256 | \`${locked.expected_sha256_file_sha256}\` |`,
+    `| Expected nodekeep-dist.zip SHA-256 | \`${locked.expected_dist_sha256}\` |`,
+    `| Expected nodekeep-dist.zip.sha256 SHA-256 | \`${locked.expected_sha256_file_sha256}\` |`,
     `| Expected dist-build-info.txt SHA-256 | \`${locked.expected_build_info_sha256}\` |`,
     `| Fixed release notes file | \`${locked.notes_path}\` (blob \`${locked.notes_blob_sha}\`, sha256 \`${locked.notes_sha256}\`, ${Buffer.byteLength(notesText, 'utf8')} bytes) |`,
     `| Tracked LICENSE | \`${LICENSE_PATH}\` sha256 \`${locked.license_sha256}\` |`,
@@ -1085,12 +1112,12 @@ function buildSummaryPreflight({ locked, notesText, verification, runUrl }) {
     'Verification completed in preflight:',
     `- outer artifact archive exact 3 regular files, SHA-256 matches artifact API digest (${verification.outerBytes} bytes)`,
     '- strict archive validation before extraction: dist/ boundary, no duplicates/symlinks/traversal/extra entries',
-    '- dist.zip.sha256 single exact line -> dist.zip; all three independent expected digests matched',
+    '- nodekeep-dist.zip.sha256 single exact line -> nodekeep-dist.zip; all three independent expected digests matched',
     '- build-info exact key set; package/version/commit/ref/event/distributable bound to locked object',
     '- LICENSE (full Zephyruso MIT) and THIRD_PARTY_NOTICES byte-compared with tracked blobs at locked main SHA',
     '- release notes fixed tracked regular file (mode 100644) with no control characters',
     '',
-    'After protected-environment approval, the publish job re-verifies all of the above by artifact ID, re-checks main immediately before the first write, and fails closed on any drift/conflict.',
+    'Approval references are unverified. No release environment is requested.',
     '',
   ]
   return lines.join('\n')
@@ -1120,7 +1147,7 @@ function buildSummaryPublished({ locked, result }) {
       ),
     '',
     `- Latest stable release: \`${result.latest ? 'yes' : 'no'}\``,
-    ...result.resumedNotes.map((n) => `- Resume: ${n}`),
+    ...result.operations.map((n) => `- Resume: ${n}`),
     '',
   ]
   return lines.join('\n')
@@ -1169,7 +1196,7 @@ function validateLockedOutputsFromEnv(env, inputs, { repo, sha, pkg }) {
   )
   assert(isPositiveIntString(locked.verify_artifact_id), 'locked artifact id invalid')
   assert(
-    locked.verify_artifact_name === `${ARTIFACT_PREFIX}${sha}`,
+    locked.verify_artifact_name === `${ARTIFACT_PREFIX}${sha}-${inputs.verify_run_attempt}`,
     'locked artifact name mismatch',
   )
   assert(
@@ -1243,6 +1270,15 @@ function writeOutputFile(path, locked) {
   appendFileSync(path, lines.join('\n') + '\n', 'utf8')
 }
 
+function requireLoopback(...origins) {
+  for (const origin of origins) {
+    assert(
+      typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin),
+      'loopback only',
+    )
+  }
+}
+
 export async function runPreflight({
   env = process.env,
   repoRoot = process.cwd(),
@@ -1251,6 +1287,7 @@ export async function runPreflight({
   offlineTest = false,
   allowedUploadOrigin = null,
 } = {}) {
+  if (offlineTest) requireLoopback(apiBase, allowedUploadOrigin)
   const inputs = validateInputStrings(env)
   const ctx = validateGitHubEnv(env, inputs)
   if (apiBase) ctx.apiBase = apiBase
@@ -1355,9 +1392,37 @@ export async function runPreflight({
   })
   if (ctx.summaryFile) appendFileSync(ctx.summaryFile, summary + '\n', 'utf8')
   io.log?.(
-    `preflight passed: ${locked.target_repository} @ ${locked.main_sha}, tag ${locked.tag}, run ${locked.verify_run_id}/${locked.verify_run_attempt}, artifact ${locked.verify_artifact_id}, dist.zip ${locked.expected_dist_sha256}`,
+    `preflight passed: ${locked.target_repository} @ ${locked.main_sha}, tag ${locked.tag}, run ${locked.verify_run_id}/${locked.verify_run_attempt}, artifact ${locked.verify_artifact_id}, nodekeep-dist.zip ${locked.expected_dist_sha256}`,
   )
   return { locked, verified, content, inputs, ctx }
+}
+
+export function lockDigest(locked) {
+  return sha256(Buffer.from(JSON.stringify(LOCKED_OUTPUT_KEYS.map((k) => [k, String(locked[k])]))))
+}
+
+async function publicInventory(api, repo) {
+  const releases = new Map()
+  for (let page = 1; page <= 20; ++page) {
+    const response = await api.rawFetch(
+      `${api.baseUrl}/repos/${repo}/releases?per_page=100&page=${page}`,
+    )
+    assert(response.status === 200, 'anonymous release listing unavailable')
+    const rows = await response.json()
+    assert(Array.isArray(rows), 'invalid public release list')
+    for (const r of rows) {
+      assert(
+        r.draft === false && isPositiveInt(r.id) && !releases.has(r.tag_name),
+        'invalid public release',
+      )
+      releases.set(
+        r.tag_name,
+        JSON.stringify([r.id, r.assets.map((a) => [a.id, a.name, a.size, a.digest]).sort()]),
+      )
+    }
+    if (rows.length < 100) return releases
+  }
+  fail('public release list truncated')
 }
 
 export async function runPublish({
@@ -1368,6 +1433,8 @@ export async function runPublish({
   offlineTest = false,
   allowedUploadOrigin = null,
 } = {}) {
+  assert(offlineTest === true, 'publication locked: no verified independent approval gate')
+  if (offlineTest) requireLoopback(apiBase, allowedUploadOrigin)
   const inputs = validateInputStrings(env)
   const ctx = validateGitHubEnv(env, inputs)
   if (apiBase) ctx.apiBase = apiBase
@@ -1386,7 +1453,11 @@ export async function runPublish({
     offlineTest: ctx.offlineTest,
     allowedUploadOrigin,
   })
-  const resumedNotes = []
+  const operations = []
+  assert(
+    locked.verify_run_url === `https://github.com/${ctx.repository}/actions/runs/${ctx.runId}`,
+    'wrong run URL',
+  )
 
   // ---- Write-free re-verification phase (must all pass before any mutation) ----
   const content = await verifyRepoIdentity(api, {
@@ -1445,11 +1516,11 @@ export async function runPublish({
   )
   assert(
     verified.distSha256 === locked.expected_dist_sha256,
-    'dist.zip SHA-256 differs from locked expected digest',
+    'nodekeep-dist.zip SHA-256 differs from locked expected digest',
   )
   assert(
     verified.shaFileSha256 === locked.expected_sha256_file_sha256,
-    'dist.zip.sha256 SHA-256 differs from locked expected digest',
+    'nodekeep-dist.zip.sha256 SHA-256 differs from locked expected digest',
   )
   assert(
     verified.buildInfoSha256 === locked.expected_build_info_sha256,
@@ -1469,31 +1540,38 @@ export async function runPublish({
     notesText,
   })
 
-  if (state.status === 'published') {
-    resumedNotes.push(
-      `release ${state.release.id} already published with exact locked object; no writes performed`,
-    )
-    const latestRes = await api.getOptional404(`/repos/${ctx.repository}/releases/latest`)
-    const latest = latestRes.status === 200 && latestRes.data?.id === state.release.id
-    const summary = buildSummaryPublished({
-      locked,
-      result: { release: state.release, latest, resumedNotes },
-    })
-    if (ctx.summaryFile) appendFileSync(ctx.summaryFile, summary + '\n', 'utf8')
-    io.log?.(
-      `already published: release ${state.release.id} matches locked object; no writes performed`,
-    )
-    return {
-      status: 'already-published',
-      locked,
-      release: state.release,
-      latest,
-      verified,
-      resumedNotes,
-    }
+  assert(!state.tagRef && !state.release, 'existing tag or release: manual reconciliation required')
+  const previous = await publicInventory(api, ctx.repository)
+  const requiredOld = ['v3.32.5', 'v4.0.0-beta.14']
+  if (locked.tag !== 'v4.0.0') requiredOld.push('v4.0.0')
+  for (const tag of requiredOld) {
+    assert(previous.has(tag), `missing previous release ${tag}`)
   }
+  // Mock-only independent approval service. No production trust root is configured.
+  const approval = (await api.get('/_simulation/approval')).data
+  assert(
+    approval?.reviewer === 'independent-reviewer' &&
+      approval.owner === 'owner' &&
+      approval.approved === true &&
+      approval.reviewed === true &&
+      approval.digest === lockDigest(locked),
+    'independent approval missing or mismatched',
+  )
 
   // ---- First-write gate: re-check main, tag/release state, notes & artifact immediately before writes ----
+  const beforeWrite = await resolveLockedVerifyRun(api, {
+    repo: ctx.repository,
+    mainSha: ctx.sha,
+    runId: ctx.runId,
+    attempt: ctx.runAttempt,
+  })
+  assert(
+    beforeWrite.workflowId === runInfo.workflowId &&
+      beforeWrite.artifact.id === runInfo.artifact.id &&
+      beforeWrite.artifact.digest === runInfo.artifact.digest &&
+      beforeWrite.artifact.size_in_bytes === runInfo.artifact.size_in_bytes,
+    'source changed before first write',
+  )
   const mainBeforeWrite = await api.getMainSha(ctx.repository)
   assert(
     mainBeforeWrite === locked.main_sha,
@@ -1506,29 +1584,8 @@ export async function runPublish({
     expectedAssets,
     notesText,
   })
-  if (state.status === 'published') {
-    // Raced to published with exact match between checks: no writes needed.
-    resumedNotes.push(
-      'release became published with exact match before first write; no writes performed',
-    )
-    const latestRes = await api.getOptional404(`/repos/${ctx.repository}/releases/latest`)
-    const latest = latestRes.status === 200 && latestRes.data?.id === state.release.id
-    return {
-      status: 'already-published',
-      locked,
-      release: state.release,
-      latest,
-      verified,
-      resumedNotes,
-    }
-  }
-  assert(
-    state.status === 'none' || state.status === 'draft',
-    'unexpected release state before write',
-  )
-
-  // 1) Tag: create only if absent; existing tag was verified to point at locked main SHA.
-  if (!state.tagRef) {
+  assert(!state.tagRef && !state.release, 'existing tag or release: manual reconciliation required')
+  {
     const body = { ref: `refs/tags/${locked.tag}`, sha: locked.main_sha }
     const created = await api.post(`/repos/${ctx.repository}/git/refs`, body, { expected: [201] })
     assert(
@@ -1541,14 +1598,15 @@ export async function runPublish({
       check && check.object?.sha === locked.main_sha && check.object?.type === 'commit',
       'tag creation verification failed',
     )
-    resumedNotes.push(`created tag ${locked.tag} at ${locked.main_sha}`)
-  } else {
-    resumedNotes.push(`resumed existing tag ${locked.tag} pointing at locked main SHA`)
+    operations.push(`created tag ${locked.tag} at ${locked.main_sha}`)
   }
 
-  // 2) Draft release: create if absent, taking the unique ID directly from this POST response.
-  let rel = state.release
-  if (!rel) {
+  let rel
+  {
+    assert(
+      !(await api.listReleases(ctx.repository)).some((r) => r.tag_name === locked.tag),
+      'release appeared before draft',
+    )
     const payload = {
       tag_name: locked.tag,
       target_commitish: locked.main_sha,
@@ -1598,29 +1656,27 @@ export async function runPublish({
       'draft release tag is not unique after creation',
     )
     rel = byId
-    resumedNotes.push(`created draft release id ${id} (unique ID from creation response)`)
-  } else {
-    assert(rel.draft === true && rel.prerelease === false, 'resumed release is not a draft')
-    resumedNotes.push(`resumed draft release id ${rel.id}`)
+    operations.push(`created draft release id ${id} (unique ID from creation response)`)
   }
   const relId = rel.id
   assert(isPositiveInt(relId), 'release id missing')
 
-  // 3) Upload only missing expected assets by release ID; existing matching assets are never duplicated.
-  let existing = validateDraftAssets(rel, expectedAssets, 'draft before upload', {
+  // Upload each file once to this newly created draft.
+  const existing = validateDraftAssets(rel, expectedAssets, 'draft before upload', {
     allowMissing: true,
   })
   for (const asset of expectedAssets) {
-    if (existing.has(asset.name)) continue
     // Refuse if state changed unexpectedly just before upload.
     const fresh = await api.getReleaseById(ctx.repository, relId)
     const freshExisting = validateDraftAssets(fresh, expectedAssets, 'draft before upload', {
       allowMissing: true,
     })
-    if (freshExisting.has(asset.name)) {
-      existing = freshExisting
-      continue
-    }
+    assert(
+      fresh.draft === true &&
+        freshExisting.size === existing.size &&
+        [...existing].every(([name, a]) => freshExisting.get(name)?.id === a.id),
+      'draft assets changed before upload',
+    )
     // Use only this draft's upload_url template on the upload host, never the API base.
     const uploadTemplate = api.validateReleaseUploadUrl(fresh, ctx.repository, relId)
     const a = await api.uploadReleaseAsset({
@@ -1634,7 +1690,7 @@ export async function runPublish({
     assert(a.state === 'uploaded', `uploaded asset ${asset.name} state is not uploaded`)
     assert(a.size === asset.size, `uploaded asset ${asset.name} size mismatch`)
     assert(a.digest === `sha256:${asset.sha256}`, `uploaded asset ${asset.name} digest mismatch`)
-    resumedNotes.push(`uploaded ${asset.name} (asset id ${a.id})`)
+    operations.push(`uploaded ${asset.name} (asset id ${a.id})`)
     existing.set(asset.name, a)
   }
 
@@ -1759,15 +1815,33 @@ export async function runPublish({
     'published release is not latest',
   )
 
+  const publicBase = api.offlineTest ? api.baseUrl : 'https://github.com'
+  for (const asset of expectedAssets) {
+    const url = `${publicBase}/${ctx.repository}/releases/download/${locked.tag}/${asset.name}`
+    const response = await api.rawFetch(url, { redirect: 'follow' })
+    assert(
+      response.status === 200 && Buffer.from(await response.arrayBuffer()).equals(asset.bytes),
+      `anonymous download mismatch: ${asset.name}`,
+    )
+  }
+  const after = await publicInventory(api, ctx.repository)
+  assert(
+    after.has(locked.tag) && JSON.parse(after.get(locked.tag))[0] === relId,
+    'new release not publicly listed',
+  )
+  for (const [tag, snapshot] of previous) {
+    assert(after.get(tag) === snapshot, `previous release changed: ${tag}`)
+  }
+
   const summary = buildSummaryPublished({
     locked,
-    result: { release: finalRel, latest: true, resumedNotes },
+    result: { release: finalRel, latest: true, operations },
   })
   if (ctx.summaryFile) appendFileSync(ctx.summaryFile, summary + '\n', 'utf8')
   io.log?.(
     `published NodeKeep ${locked.tag}: release id ${relId}, assets ${finalRel.assets.map((a) => `${a.name}:${a.id}`).join(', ')}`,
   )
-  return { status: 'published', locked, release: finalRel, latest: true, verified, resumedNotes }
+  return { status: 'published', locked, release: finalRel, latest: true, verified, operations }
 }
 
 function parseCli(argv) {

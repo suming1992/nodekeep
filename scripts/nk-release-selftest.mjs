@@ -33,6 +33,7 @@ import {
   expandAssetUploadUrl,
   INPUT_ENV_KEYS,
   LOCKED_OUTPUT_KEYS,
+  lockDigest,
   runCli,
   runPreflight,
   runPublish,
@@ -478,11 +479,14 @@ async function runArchiveTests() {
 
 // ---------- mock GitHub API fixture ----------
 function makeFixture(repoRoot) {
-  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
+  const pkg = {
+    name: 'nodekeep',
+    version: readFileSync(join(repoRoot, 'app-rust/b/version'), 'utf8'),
+  }
   const licenseBuf = readFileSync(join(repoRoot, 'LICENSE'))
-  const noticesBuf = readFileSync(join(repoRoot, 'public/THIRD_PARTY_NOTICES.md'))
+  const noticesBuf = readFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES.md'))
   const notesBuf = readFileSync(join(repoRoot, 'docs/release-notes.md'))
-  const workflowBuf = readFileSync(join(repoRoot, '.github/workflows/verify.yml'))
+  const workflowBuf = readFileSync(join(repoRoot, '.github/workflows/dashboard-local.yml'))
   const blobs = new Map()
   const tree = []
   const addTracked = (p, buf, mode = '100644') => {
@@ -491,14 +495,21 @@ function makeFixture(repoRoot) {
     tree.push({ path: p, mode, type: 'blob', sha })
   }
   addTracked('docs/release-notes.md', notesBuf)
+  for (const f of ['app-rust/b/version', 'app-rust/b/repository'])
+    addTracked(f, readFileSync(join(repoRoot, f)))
+  addTracked('README.md', readFileSync(join(repoRoot, 'README.md')))
   addTracked('LICENSE', licenseBuf)
-  addTracked('public/THIRD_PARTY_NOTICES.md', noticesBuf)
-  addTracked('.github/workflows/verify.yml', workflowBuf)
+  addTracked('THIRD_PARTY_NOTICES.md', noticesBuf)
+  addTracked('.github/workflows/dashboard-local.yml', workflowBuf)
 
   const distFiles = new Map([
-    ['index.html', Buffer.from('<!doctype html><title>NodeKeep</title>')],
+    ['index.html', Buffer.from('<html data-release="01234567890123456789">')],
+    ['sw.js', Buffer.from('worker')],
+    ['nodekeep-beta-sw.js', Buffer.from('worker')],
+    ['assets/01234567890123456789/dashboard_bg.wasm', Buffer.from('wasm')],
+    ['assets/01234567890123456789/dashboard.js', Buffer.from('js')],
     [
-      'assets/index-selftest.js',
+      'assets/01234567890123456789/boot.js',
       Buffer.from(
         `const version="${pkg.version}";const commit="${SHORT_SHA}";const name="NodeKeep";`,
       ),
@@ -517,7 +528,7 @@ function makeFixture(repoRoot) {
     })),
   ])
   const distSha = sha256(innerZip)
-  const shaFileBuf = Buffer.from(`${distSha}  dist.zip\n`)
+  const shaFileBuf = Buffer.from(`${distSha}  nodekeep-dist.zip\n`)
   const buildInfoMap = {
     package_name: 'nodekeep',
     checkout_head: MAIN_SHA,
@@ -525,7 +536,10 @@ function makeFixture(repoRoot) {
     event_sha: MAIN_SHA,
     pr_head: '',
     ref: 'refs/heads/main',
-    event_name: 'push',
+    event_name: 'workflow_dispatch',
+    repository: TARGET_REPOSITORY,
+    distribution_channel: 'stable',
+    dist_zip_name: 'nodekeep-dist.zip',
     version: pkg.version,
     dist_file_count: String(manifest.count),
     license_sha256: sha256(licenseBuf),
@@ -533,7 +547,7 @@ function makeFixture(repoRoot) {
     dist_manifest_sha256: manifest.sha256,
     dist_zip_sha256: distSha,
     distributable: 'true',
-    distribution_note: 'build from final main push; release assets must match this SHA and tag',
+    distribution_note: 'Stable main build. Publication requires independent review and approval.',
   }
   const buildInfoBuf = Buffer.from(
     Object.entries(buildInfoMap)
@@ -546,14 +560,14 @@ function makeFixture(repoRoot) {
     buildInfo: sha256(buildInfoBuf),
   }
   const outerZip = makeZip([
-    { name: 'dist.zip', data: innerZip, method: 8 },
-    { name: 'dist.zip.sha256', data: shaFileBuf, method: 8 },
+    { name: 'nodekeep-dist.zip', data: innerZip, method: 8 },
+    { name: 'nodekeep-dist.zip.sha256', data: shaFileBuf, method: 8 },
     { name: 'dist-build-info.txt', data: buildInfoBuf, method: 8 },
   ])
   const outerDigest = `sha256:${sha256(outerZip)}`
   const artifact = {
     id: ARTIFACT_ID,
-    name: `nodekeep-dist-${MAIN_SHA}`,
+    name: `rust-dashboard-${MAIN_SHA}-${RUN_ATTEMPT}`,
     size_in_bytes: outerZip.length,
     digest: outerDigest,
     expired: false,
@@ -571,9 +585,9 @@ function makeFixture(repoRoot) {
     id: RUN_ID,
     run_attempt: RUN_ATTEMPT,
     workflow_id: WORKFLOW_ID,
-    name: 'Verify NodeKeep',
-    path: '.github/workflows/verify.yml',
-    event: 'push',
+    name: 'Build stable Rust dashboard',
+    path: '.github/workflows/dashboard-local.yml',
+    event: 'workflow_dispatch',
     head_branch: 'main',
     head_sha: MAIN_SHA,
     status: 'completed',
@@ -585,7 +599,8 @@ function makeFixture(repoRoot) {
   const jobs = [
     {
       id: 1,
-      name: 'verify',
+      name: 'package',
+      run_id: RUN_ID,
       run_attempt: RUN_ATTEMPT,
       status: 'completed',
       conclusion: 'success',
@@ -596,8 +611,8 @@ function makeFixture(repoRoot) {
   ]
   const workflow = {
     id: WORKFLOW_ID,
-    name: 'Verify NodeKeep',
-    path: '.github/workflows/verify.yml',
+    name: 'Build stable Rust dashboard',
+    path: '.github/workflows/dashboard-local.yml',
     state: 'active',
   }
   return {
@@ -678,6 +693,33 @@ function makeMockServer(initialState) {
       const override = typeof fault.uploadUrlFor === 'function' ? fault.uploadUrlFor(id) : undefined
       if (override !== undefined) return override
       return `${state.uploadBaseUrl}/repos/${state.repo}/releases/${id}/assets{?name,label}`
+    }
+    if (pathname === '/_simulation/approval') {
+      const locked = Object.fromEntries(readOutputs(state.outputPath))
+      return sendJson(200, {
+        reviewer: 'independent-reviewer',
+        owner: 'owner',
+        approved: true,
+        reviewed: true,
+        digest: lockDigest(locked),
+        ...fault.approval,
+      })
+    }
+    if (!hasAuth && pathname === `${repoBase}/releases`) {
+      const old = ['v3.32.5', 'v4.0.0-beta.14'].map((tag_name, i) => ({
+        id: i + 1,
+        tag_name,
+        draft: false,
+        assets: [],
+      }))
+      if (state.tag !== 'v4.0.0') old.push({ id: 3, tag_name: 'v4.0.0', draft: false, assets: [] })
+      if (fault.lostOld && state.latestId) old.pop()
+      return sendJson(200, [...old, ...state.releases.filter((r) => !r.draft)])
+    }
+    if (!hasAuth && pathname.startsWith(`/${state.repo}/releases/download/${state.tag}/`)) {
+      const upload = state.uploads.find((u) => pathname.endsWith('/' + u.name))
+      if (!upload || !state.latestId) return notFound()
+      return res.end(fault.badPublic ? 'corrupt' : upload.bytes)
     }
     const withFaultFields = (rel) => {
       if (!rel || typeof rel !== 'object') return rel
@@ -977,7 +1019,7 @@ function makeUploadServer(initialState) {
       content_type: req.headers['content-type'] || '',
       browser_download_url: `https://github.com/${state.repo}/releases/download/${rel.tag_name}/${name}`,
     }
-    state.uploads.push({ name, size: bodyBuf.length, id: asset.id })
+    state.uploads.push({ name, size: bodyBuf.length, id: asset.id, bytes: bodyBuf })
     if (f === 'fail-after-store') {
       rel.assets.push(asset)
       res.destroy()
@@ -1036,6 +1078,7 @@ async function withServer(state, fn) {
 }
 
 function baseEnv(fixture, apiBase, tmpDir) {
+  fixture.outputPath = join(tmpDir, 'out.txt')
   return {
     GITHUB_REPOSITORY: TARGET_REPOSITORY,
     GITHUB_EVENT_NAME: 'workflow_dispatch',
@@ -1214,7 +1257,7 @@ async function runReleaseTests() {
           allowedUploadOrigin: state.uploadBaseUrl,
         })
         assert.equal(pre.locked.main_sha, MAIN_SHA)
-        assert.equal(pre.locked.verify_workflow_path, '.github/workflows/verify.yml')
+        assert.equal(pre.locked.verify_workflow_path, '.github/workflows/dashboard-local.yml')
         assert.equal(pre.locked.verify_workflow_id, String(WORKFLOW_ID))
         assert.equal(pre.locked.verify_workflow_blob_sha, gitBlobSha1(fixture.workflowBuf))
         assert.equal(pre.locked.verify_run_id, String(RUN_ID))
@@ -1247,7 +1290,7 @@ async function runReleaseTests() {
           'preflight GITHUB_OUTPUT must contain exactly the 29 locked output keys',
         )
         assert.equal(outputs.get('main_sha'), MAIN_SHA)
-        assert.equal(outputs.get('verify_workflow_path'), '.github/workflows/verify.yml')
+        assert.equal(outputs.get('verify_workflow_path'), '.github/workflows/dashboard-local.yml')
         assert.equal(outputs.get('verify_run_attempt'), String(RUN_ATTEMPT))
         check(
           'preflight resolves/locks explicit objects read-only and writes approval summary (no writes, no auth on signed blob download)',
@@ -1289,11 +1332,11 @@ async function runReleaseTests() {
         assert.equal(rel.assets.length, 3)
         assert.deepEqual(rel.assets.map((a) => a.name).sort(), [...ARTIFACT_FILES].sort())
         assert.equal(
-          rel.assets.find((a) => a.name === 'dist.zip').digest,
+          rel.assets.find((a) => a.name === 'nodekeep-dist.zip').digest,
           `sha256:${fixture.expected.dist}`,
         )
         assert.equal(
-          rel.assets.find((a) => a.name === 'dist.zip.sha256').digest,
+          rel.assets.find((a) => a.name === 'nodekeep-dist.zip.sha256').digest,
           `sha256:${fixture.expected.shaFile}`,
         )
         assert.equal(
@@ -1303,6 +1346,15 @@ async function runReleaseTests() {
         assert.equal(
           rel.html_url,
           `https://github.com/${TARGET_REPOSITORY}/releases/tag/${fixture.tag}`,
+        )
+        assert.equal(
+          state.requests.filter((r) => r.pathname.includes('/releases/download/') && !r.hasAuth)
+            .length,
+          3,
+        )
+        assert.equal(
+          state.requests.filter((r) => r.pathname.startsWith('/_blob/artifact/')).length,
+          2,
         )
         const muts = mutating(state)
         // Asset uploads go to the separate upload host via the draft's upload_url template,
@@ -1483,8 +1535,8 @@ async function runReleaseTests() {
       const opts123 = { repo: TARGET_REPOSITORY, releaseId: 123 }
       assert.equal(validateUploadUrlTemplate(template123, opts123), template123)
       assert.equal(
-        expandAssetUploadUrl(template123, 'dist.zip'),
-        `https://uploads.github.com/repos/${TARGET_REPOSITORY}/releases/123/assets?name=dist.zip`,
+        expandAssetUploadUrl(template123, 'nodekeep-dist.zip'),
+        `https://uploads.github.com/repos/${TARGET_REPOSITORY}/releases/123/assets?name=nodekeep-dist.zip`,
       )
       assert.equal(
         expandAssetUploadUrl(template123, 'dist info+1.txt'),
@@ -1605,6 +1657,105 @@ async function runReleaseTests() {
         assertNoSecrets(logs, [])
       })
     }
+    await expectRejects(
+      'publication hard lock even with caller approval',
+      () => runPublish({ env: { APPROVAL_RECORD: APPROVAL_RECORD } }),
+      /publication locked/,
+    )
+    await expectRejects(
+      'simulation rejects non-loopback API before any request',
+      () => runPublish({ offlineTest: true, apiBase: 'https://example.invalid' }),
+      /loopback only/,
+    )
+    for (const path of ['README.md', 'THIRD_PARTY_NOTICES.md', 'app-rust/b/version']) {
+      await preflightReject(
+        `stale ${path}`,
+        (s) => {
+          const entry = s.tree.find((e) => e.path === path)
+          const stale = Buffer.from('0.0.0')
+          entry.sha = gitBlobSha1(stale)
+          s.blobs.set(entry.sha, stale)
+        },
+        null,
+        /version mismatch|untracked/,
+      )
+    }
+    await preflightReject(
+      'Vue workflow',
+      (s) => {
+        s.run.path = '.github/workflows/verify.yml'
+      },
+      null,
+      /workflow path/,
+    )
+    await preflightReject(
+      'push build',
+      (s) => {
+        s.run.event = 'push'
+      },
+      null,
+      /workflow_dispatch/,
+    )
+    await preflightReject(
+      'job from another run',
+      (s) => {
+        s.jobs[0].run_id++
+      },
+      null,
+      /package job/,
+    )
+    await preflightReject(
+      'artifact from another attempt',
+      (s) => {
+        s.artifact.name += '2'
+      },
+      null,
+      /exactly one/,
+    )
+    await preflightReject(
+      'legacy dist.zip inside a Rust artifact',
+      (s) => {
+        s.outerZip = makeZip([
+          { name: 'dist.zip', data: s.innerZip },
+          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'dist-build-info.txt', data: s.buildInfoBuf },
+        ])
+        s.artifact.size_in_bytes = s.outerZip.length
+        s.artifact.digest = `sha256:${sha256(s.outerZip)}`
+      },
+      null,
+      /unexpected or missing/,
+    )
+    for (const [field, value, pattern] of [
+      ['repository', 'other/repo', /repository/],
+      ['distribution_channel', 'prerelease', /not stable/],
+      ['dist_zip_name', 'dist.zip', /archive name/],
+      ['version', '0.0.0-local', /version/],
+      ['event_name', 'push', /manual build/],
+      ['distribution_note', 'Internal verification only', /distribution note/],
+    ]) {
+      await preflightReject(
+        `Rust metadata drift in ${field}`,
+        (s) => {
+          const info = { ...s.buildInfoMap, [field]: value }
+          s.buildInfoBuf = Buffer.from(
+            Object.entries(info)
+              .map(([k, v]) => `${k}=${v}\n`)
+              .join(''),
+          )
+          s.outerZip = makeZip([
+            { name: ARTIFACT_FILES[0], data: s.innerZip },
+            { name: ARTIFACT_FILES[1], data: s.shaFileBuf },
+            { name: ARTIFACT_FILES[2], data: s.buildInfoBuf },
+          ])
+          s.expected.buildInfo = sha256(s.buildInfoBuf)
+          s.artifact.size_in_bytes = s.outerZip.length
+          s.artifact.digest = `sha256:${sha256(s.outerZip)}`
+        },
+        null,
+        pattern,
+      )
+    }
     await preflightReject(
       'unrenamed repository',
       (s) => {
@@ -1694,7 +1845,7 @@ async function runReleaseTests() {
         s.attempt.event = 'pull_request'
       },
       null,
-      /event must be push/,
+      /event must be workflow_dispatch/,
     )
     await preflightReject(
       'PR head branch',
@@ -1780,7 +1931,7 @@ async function runReleaseTests() {
       /artifact archive SHA-256 differs/,
     )
     await preflightReject(
-      'expected dist.zip digest drift',
+      'expected nodekeep-dist.zip digest drift',
       null,
       (e) => {
         e.EXPECTED_DIST_SHA256 = '1'.repeat(64)
@@ -1822,7 +1973,8 @@ async function runReleaseTests() {
     await preflightReject(
       'release notes path is directory/symlink-like',
       (s) => {
-        for (const e of s.tree) if (e.path === '.github/workflows/verify.yml') e.mode = '120000'
+        for (const e of s.tree)
+          if (e.path === '.github/workflows/dashboard-local.yml') e.mode = '120000'
       },
       null,
       /mode 100644/,
@@ -1831,8 +1983,8 @@ async function runReleaseTests() {
       'outer artifact has extra entry',
       (s) => {
         const extra = makeZip([
-          { name: 'dist.zip', data: s.innerZip },
-          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'nodekeep-dist.zip', data: s.innerZip },
+          { name: 'nodekeep-dist.zip.sha256', data: s.shaFileBuf },
           { name: 'dist-build-info.txt', data: s.buildInfoBuf },
           { name: 'extra.txt', data: Buffer.from('x') },
         ])
@@ -1853,13 +2005,13 @@ async function runReleaseTests() {
             .join('\n') + '\n',
         )
         s.outerZip = makeZip([
-          { name: 'dist.zip', data: s.innerZip },
-          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'nodekeep-dist.zip', data: s.innerZip },
+          { name: 'nodekeep-dist.zip.sha256', data: s.shaFileBuf },
           { name: 'dist-build-info.txt', data: s.buildInfoBuf },
         ])
         s.artifacts[0].size_in_bytes = s.outerZip.length
         s.artifacts[0].digest = `sha256:${sha256(s.outerZip)}`
-        s.artifacts[0].name = `nodekeep-dist-${MAIN_SHA}`
+        s.artifacts[0].name = `rust-dashboard-${MAIN_SHA}-${RUN_ATTEMPT}`
       },
       (e, f, s) => {
         e.EXPECTED_BUILD_INFO_SHA256 = sha256(s.buildInfoBuf)
@@ -1876,8 +2028,8 @@ async function runReleaseTests() {
             .join('\n') + '\n',
         )
         s.outerZip = makeZip([
-          { name: 'dist.zip', data: s.innerZip },
-          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'nodekeep-dist.zip', data: s.innerZip },
+          { name: 'nodekeep-dist.zip.sha256', data: s.shaFileBuf },
           { name: 'dist-build-info.txt', data: s.buildInfoBuf },
         ])
         s.artifacts[0].size_in_bytes = s.outerZip.length
@@ -1892,11 +2044,11 @@ async function runReleaseTests() {
       'sha256 file with two entries',
       (s) => {
         s.shaFileBuf = Buffer.from(
-          `${s.buildInfoMap.dist_zip_sha256}  dist.zip\n${'0'.repeat(64)}  other.zip\n`,
+          `${s.buildInfoMap.dist_zip_sha256}  nodekeep-dist.zip\n${'0'.repeat(64)}  other.zip\n`,
         )
         s.outerZip = makeZip([
-          { name: 'dist.zip', data: s.innerZip },
-          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'nodekeep-dist.zip', data: s.innerZip },
+          { name: 'nodekeep-dist.zip.sha256', data: s.shaFileBuf },
           { name: 'dist-build-info.txt', data: s.buildInfoBuf },
         ])
         s.artifacts[0].size_in_bytes = s.outerZip.length
@@ -1997,6 +2149,46 @@ async function runReleaseTests() {
       })
     }
 
+    for (const approval of [
+      { reviewed: false },
+      { approved: false },
+      { reviewer: 'owner' },
+      { owner: 'caller' },
+      { digest: 'stale' },
+    ]) {
+      await expectPublishReject(`approval rejected ${JSON.stringify(approval)}`, {
+        afterPreflight: (s) => {
+          s.faults.approval = approval
+        },
+        pattern: /independent approval/,
+      })
+    }
+    for (const [fault, pattern] of [
+      ['badPublic', /anonymous download mismatch/],
+      ['lostOld', /previous release changed/],
+    ]) {
+      await withServer(makeFixture(REPO_ROOT), async (apiBase, state) => {
+        const env = baseEnv(state, apiBase, tmp)
+        const opts = {
+          apiBase,
+          offlineTest: true,
+          allowedUploadOrigin: state.uploadBaseUrl,
+          io: {},
+        }
+        await runPreflight({ ...opts, env })
+        state.faults[fault] = true
+        await expectRejects(
+          `post-publication alert for ${fault}`,
+          () => runPublish({ ...opts, env: makePublishEnv(env, readOutputs(env.GITHUB_OUTPUT)) }),
+          pattern,
+        )
+        assert.equal(state.releases[0].draft, false)
+        assert.deepEqual(
+          mutating(state).map((r) => r.method),
+          ['POST', 'POST', 'PATCH'],
+        )
+      })
+    }
     await expectPublishReject('main moved after preflight before first write', {
       afterPreflight: (s) => {
         s.mainSha = OTHER_SHA
@@ -2020,8 +2212,8 @@ async function runReleaseTests() {
     await expectPublishReject('artifact content/digest drift after preflight', {
       afterPreflight: (s) => {
         const extra = makeZip([
-          { name: 'dist.zip', data: s.innerZip },
-          { name: 'dist.zip.sha256', data: s.shaFileBuf },
+          { name: 'nodekeep-dist.zip', data: s.innerZip },
+          { name: 'nodekeep-dist.zip.sha256', data: s.shaFileBuf },
           { name: 'dist-build-info.txt', data: s.buildInfoBuf },
           { name: 'extra.txt', data: Buffer.from('x') },
         ])
@@ -2126,7 +2318,7 @@ async function runReleaseTests() {
           assets: [
             {
               id: 1,
-              name: 'dist.zip',
+              name: 'nodekeep-dist.zip',
               size: 5,
               digest: `sha256:${'0'.repeat(64)}`,
               state: 'uploaded',
@@ -2335,7 +2527,7 @@ async function runReleaseTests() {
             GITHUB_STEP_SUMMARY: join(tmp, 'upload-redirect.md'),
           })
           state.faults.uploadRedirect = {
-            'dist.zip': `${state.spyBaseUrl}/steal?token=${SIGNED_QUERY_SECRET}`,
+            'nodekeep-dist.zip': `${state.spyBaseUrl}/steal?token=${SIGNED_QUERY_SECRET}`,
           }
           await expectRejects(
             'upload target rejected: redirect from upload host is not followed',
@@ -2351,7 +2543,7 @@ async function runReleaseTests() {
             /redirect; refusing to follow or forward credentials/,
           )
           assert.equal(state.uploadRequests.length, 1, 'redirect must not be retried/followed')
-          assert.equal(state.uploadRequests[0].assetNameQuery, 'dist.zip')
+          assert.equal(state.uploadRequests[0].assetNameQuery, 'nodekeep-dist.zip')
           assert.equal(
             state.spyRequests.length,
             0,
@@ -2365,7 +2557,6 @@ async function runReleaseTests() {
       }
     }
 
-    // Null / missing ID responses from draft creation, then safe resume after tag-only state.
     for (const faultName of ['null-id', 'missing-id']) {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
@@ -2416,36 +2607,26 @@ async function runReleaseTests() {
           ['POST', 'POST'],
           'only tag creation and the invalid draft-create response happened before rejection',
         )
-        // recover and resume: tag exists matching SHA, no release
         state.faults.releaseCreate = null
-        const pub = await runPublish({
-          env: pubEnv,
-          repoRoot: REPO_ROOT,
-          io,
-          apiBase,
-          offlineTest: true,
-          allowedUploadOrigin: state.uploadBaseUrl,
-        })
-        assert.equal(pub.status, 'published')
-        assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
-        assert.equal(
-          state.requests.filter(
-            (r) => r.method === 'POST' && r.pathname === `/repos/${TARGET_REPOSITORY}/git/refs`,
-          ).length,
-          1,
-          'resume must not create duplicate tag',
+        const writes = mutating(state).length
+        const uploads = state.uploadRequests.length
+        await assert.rejects(
+          runPublish({
+            env: pubEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          }),
+          /existing tag or release/,
         )
-        assert.equal(state.releases.length, 1)
-        assert.equal(state.releases[0].assets.length, 3)
-        assert.equal(state.latestId, state.releases[0].id)
-        assertNoSecrets(logs, [readFileSync(pubEnv.GITHUB_STEP_SUMMARY, 'utf8')])
-        check(
-          `draft creation ${faultName} fails closed before assets/publish and safely resumes after tag-only state`,
-        )
+        assert.equal(mutating(state).length, writes)
+        assert.equal(state.uploadRequests.length, uploads)
+        check('interrupted publication cannot resume, scenario 1')
       })
     }
 
-    // Interruption: upload fail-after-store (asset stored, response lost), rerun resumes without duplicate upload.
     {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
@@ -2464,7 +2645,7 @@ async function runReleaseTests() {
         const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-upload.md'),
         })
-        state.faults.upload = { 'dist.zip': 'fail-after-store' }
+        state.faults.upload = { 'nodekeep-dist.zip': 'fail-after-store' }
         await expectRejects(
           'publish interruption after first asset stored',
           () =>
@@ -2481,48 +2662,33 @@ async function runReleaseTests() {
         assert.equal(state.tags.get(fixture.tag), MAIN_SHA)
         assert.equal(state.releases.length, 1)
         assert.equal(state.releases[0].draft, true)
-        assert.equal(state.releases[0].assets.length, 1, 'dist.zip stored once before interruption')
+        assert.equal(
+          state.releases[0].assets.length,
+          1,
+          'nodekeep-dist.zip stored once before interruption',
+        )
         assert.equal(state.latestId, null)
         state.faults.upload = null
-        const uploadsBefore = state.uploads.filter((u) => u.name === 'dist.zip').length
-        const pub = await runPublish({
-          env: pubEnv,
-          repoRoot: REPO_ROOT,
-          io,
-          apiBase,
-          offlineTest: true,
-          allowedUploadOrigin: state.uploadBaseUrl,
-        })
-        assert.equal(pub.status, 'published')
-        assert.equal(state.releases.length, 1, 'resume must not create another release')
-        assert.equal(
-          state.requests.filter(
-            (r) => r.method === 'POST' && r.pathname === `/repos/${TARGET_REPOSITORY}/git/refs`,
-          ).length,
-          1,
+        const uploadsBefore = state.uploads.filter((u) => u.name === 'nodekeep-dist.zip').length
+        const writes = mutating(state).length
+        const uploads = state.uploadRequests.length
+        await assert.rejects(
+          runPublish({
+            env: pubEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          }),
+          /existing tag or release/,
         )
-        assert.equal(
-          state.uploads.filter((u) => u.name === 'dist.zip').length,
-          uploadsBefore,
-          'existing dist.zip asset must not be re-uploaded',
-        )
-        assert.deepEqual(
-          state.uploadRequests.map((r) => r.assetNameQuery).sort(),
-          [...ARTIFACT_FILES].sort(),
-          'partial interruption resume must upload only missing assets once each',
-        )
-        assert.equal(state.apiAssetUploadAttempts, 0)
-        assert.equal(state.releases[0].assets.length, 3)
-        assert.equal(state.releases[0].assets.filter((a) => a.name === 'dist.zip').length, 1)
-        assert.equal(state.releases[0].draft, false)
-        assert.equal(state.latestId, state.releases[0].id)
-        check(
-          'asset upload interruption resumes safely: existing matching asset reused, missing uploaded once, no duplicate release',
-        )
+        assert.equal(mutating(state).length, writes)
+        assert.equal(state.uploadRequests.length, uploads)
+        check('interrupted publication cannot resume, scenario 2')
       })
     }
 
-    // Interruption: draft created but no assets stored (fail-before-store), rerun resumes.
     {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
@@ -2541,7 +2707,7 @@ async function runReleaseTests() {
         const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'interrupt-draft.md'),
         })
-        state.faults.upload = { 'dist.zip': 'fail-before-store' }
+        state.faults.upload = { 'nodekeep-dist.zip': 'fail-before-store' }
         await expectRejects(
           'publish interruption after draft before assets',
           () =>
@@ -2560,25 +2726,25 @@ async function runReleaseTests() {
         assert.equal(state.releases[0].assets.length, 0)
         assert.equal(state.uploads.length, 0)
         state.faults.upload = null
-        const pub = await runPublish({
-          env: pubEnv,
-          repoRoot: REPO_ROOT,
-          io,
-          apiBase,
-          offlineTest: true,
-          allowedUploadOrigin: state.uploadBaseUrl,
-        })
-        assert.equal(pub.status, 'published')
-        assert.equal(state.releases.length, 1)
-        assert.equal(state.releases[0].assets.length, 3)
-        assert.equal(state.releases[0].draft, false)
-        check(
-          'draft-before-assets interruption resumes by uploading missing assets once and publishing same draft',
+        const writes = mutating(state).length
+        const uploads = state.uploadRequests.length
+        await assert.rejects(
+          runPublish({
+            env: pubEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          }),
+          /existing tag or release/,
         )
+        assert.equal(mutating(state).length, writes)
+        assert.equal(state.uploadRequests.length, uploads)
+        check('interrupted publication cannot resume, scenario 3')
       })
     }
 
-    // Interruption: publish PATCH response lost after apply -> rerun is no-op idempotent success.
     {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
@@ -2616,30 +2782,25 @@ async function runReleaseTests() {
         assert.equal(state.releases[0].assets.length, 3)
         const mutBefore = mutating(state).length
         state.faults.patch = null
-        const pub = await runPublish({
-          env: pubEnv,
-          repoRoot: REPO_ROOT,
-          io,
-          apiBase,
-          offlineTest: true,
-          allowedUploadOrigin: state.uploadBaseUrl,
-        })
-        assert.equal(pub.status, 'already-published')
-        assert.equal(
-          mutating(state).length,
-          mutBefore,
-          'rerun after completed publish must not write',
+        const writes = mutating(state).length
+        const uploads = state.uploadRequests.length
+        await assert.rejects(
+          runPublish({
+            env: pubEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          }),
+          /existing tag or release/,
         )
-        assert.equal(state.releases.length, 1)
-        assert.equal(state.releases[0].assets.length, 3)
-        assertNoSecrets(logs, [readFileSync(pubEnv.GITHUB_STEP_SUMMARY, 'utf8')])
-        check(
-          'publish PATCH response loss is detected and rerun is no-op idempotent (no duplicate tag/release/asset)',
-        )
+        assert.equal(mutating(state).length, writes)
+        assert.equal(state.uploadRequests.length, uploads)
+        check('interrupted publication cannot resume, scenario 4')
       })
     }
 
-    // Interruption: publish PATCH fails before apply -> rerun publishes draft by ID.
     {
       const fixture = makeFixture(REPO_ROOT)
       await withServer(fixture, async (apiBase, state) => {
@@ -2677,26 +2838,22 @@ async function runReleaseTests() {
         assert.equal(state.releases[0].assets.length, 3)
         state.faults.patch = null
         const uploadsBefore = state.uploads.length
-        const pub = await runPublish({
-          env: pubEnv,
-          repoRoot: REPO_ROOT,
-          io,
-          apiBase,
-          offlineTest: true,
-          allowedUploadOrigin: state.uploadBaseUrl,
-        })
-        assert.equal(pub.status, 'published')
-        assert.equal(
-          state.uploads.length,
-          uploadsBefore,
-          'rerun after complete draft must not re-upload assets',
+        const writes = mutating(state).length
+        const uploads = state.uploadRequests.length
+        await assert.rejects(
+          runPublish({
+            env: pubEnv,
+            repoRoot: REPO_ROOT,
+            io,
+            apiBase,
+            offlineTest: true,
+            allowedUploadOrigin: state.uploadBaseUrl,
+          }),
+          /existing tag or release/,
         )
-        assert.equal(state.releases.length, 1)
-        assert.equal(state.releases[0].draft, false)
-        assert.equal(state.releases[0].assets.length, 3)
-        check(
-          'PATCH-before-apply interruption leaves complete draft; rerun publishes same draft by ID without re-upload',
-        )
+        assert.equal(mutating(state).length, writes)
+        assert.equal(state.uploadRequests.length, uploads)
+        check('interrupted publication cannot resume, scenario 5')
       })
     }
 
@@ -2762,7 +2919,7 @@ async function runReleaseTests() {
         const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'wrong-digest.md'),
         })
-        state.faults.upload = { 'dist.zip.sha256': 'wrong-digest' }
+        state.faults.upload = { 'nodekeep-dist.zip.sha256': 'wrong-digest' }
         await expectRejects(
           'asset upload response digest mismatch',
           () =>
@@ -3073,7 +3230,7 @@ async function runReleaseTests() {
     }
 
     // Whole workflow rerun (fresh preflight) after an interrupted publish must reject the
-    // old tag/draft; only retrying the publish job with the same preflight lock resumes.
+    // old tag/draft; publish retries are also forbidden.
     {
       // (a) Tag-only state after draft creation response lost/ID null.
       const fixture = makeFixture(REPO_ROOT)
@@ -3134,7 +3291,7 @@ async function runReleaseTests() {
         assert.equal(state.uploads.length, 0)
         assertNoSecrets(logs, [summaryText(pubEnv)])
         check(
-          'whole workflow rerun after tag-only interruption is rejected by new preflight (resume only publish job)',
+          'whole workflow rerun after tag-only interruption is rejected by new preflight (no resume)',
         )
       })
       // (b) Tag + draft state after upload failure before first asset store.
@@ -3155,7 +3312,7 @@ async function runReleaseTests() {
         const pubEnv = makePublishEnv(env, outputs, {
           GITHUB_STEP_SUMMARY: join(tmp, 'rerun-preflight-draft.md'),
         })
-        state.faults.upload = { 'dist.zip': 'fail-before-store' }
+        state.faults.upload = { 'nodekeep-dist.zip': 'fail-before-store' }
         await expectRejects(
           'publish interrupted with tag and draft',
           () =>
@@ -3198,7 +3355,7 @@ async function runReleaseTests() {
         assert.equal(state.releases[0].assets.length, 0)
         assertNoSecrets(logs, [summaryText(pubEnv)])
         check(
-          'whole workflow rerun after tag+draft interruption is rejected by new preflight (resume only publish job)',
+          'whole workflow rerun after tag+draft interruption is rejected by new preflight (no resume)',
         )
       })
     }
@@ -3230,10 +3387,12 @@ async function runReleaseTests() {
       const badRepo = join(tmp, 'bad-notes-repo')
       mkdirSync(join(badRepo, 'docs'), { recursive: true })
       mkdirSync(join(badRepo, '.github', 'workflows'), { recursive: true })
-      writeFileSync(join(badRepo, 'package.json'), readFileSync(join(REPO_ROOT, 'package.json')))
+      mkdirSync(join(badRepo, 'app-rust/b'), { recursive: true })
+      for (const f of ['app-rust/b/version', 'app-rust/b/repository'])
+        writeFileSync(join(badRepo, f), readFileSync(join(REPO_ROOT, f)))
       writeFileSync(
-        join(badRepo, '.github/workflows/verify.yml'),
-        readFileSync(join(REPO_ROOT, '.github/workflows/verify.yml')),
+        join(badRepo, '.github/workflows/dashboard-local.yml'),
+        readFileSync(join(REPO_ROOT, '.github/workflows/dashboard-local.yml')),
       )
       const badNotes = Buffer.from('# NodeKeep 3.32.0\n\nbad\x07control\n')
       writeFileSync(join(badRepo, 'docs/release-notes.md'), badNotes)
@@ -3325,15 +3484,33 @@ async function runReleaseTests() {
           `publish env ${envKey} must consume needs.preflight.outputs.${key}`,
         )
       }
-      assert.equal(jobs.preflight.if, false, 'retired Vue publisher must remain disabled')
+      assert.deepEqual(Object.keys(releaseWorkflow.on), ['workflow_dispatch'])
+      assert.equal(
+        jobs.preflight.if,
+        "github.repository == 'suming1992/nodekeep' && github.ref == 'refs/heads/main'",
+      )
+      const rust = yaml.parse(
+        readFileSync(join(REPO_ROOT, '.github/workflows/dashboard-local.yml'), 'utf8'),
+      )
+      const upload = rust.jobs.package.steps.find((step) =>
+        step.uses?.startsWith('actions/upload-artifact@'),
+      )
+      assert.equal(upload.with.name, 'rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}')
+      assert.deepEqual(
+        upload.with.path
+          .trim()
+          .split('\n')
+          .map((x) => x.split('/').at(-1)),
+        ARTIFACT_FILES,
+      )
       assert.equal(jobs.publish.needs, 'preflight')
       assert.equal(jobs.preflight.environment, undefined)
-      assert.equal(jobs.publish.environment, 'release')
+      assert.equal(jobs.publish.environment, undefined)
       assert.equal(jobs.publish.needs, 'preflight')
       assert.deepEqual(jobs.preflight.permissions, { contents: 'read', actions: 'read' })
-      assert.deepEqual(jobs.publish.permissions, { contents: 'write', actions: 'read' })
+      assert.deepEqual(jobs.publish.permissions, { contents: 'read', actions: 'read' })
       assert.deepEqual(releaseWorkflow.permissions, {})
-      assert.equal(jobs.publish['if'], "github.ref == 'refs/heads/main'")
+      assert.equal(jobs.publish['if'], false)
       for (const key of LOCKED_OUTPUT_KEYS) {
         assert(
           releaseText.includes(
@@ -3349,9 +3526,9 @@ async function runReleaseTests() {
           `release.yml must pass ${key} to both preflight and publish jobs (found ${occurrences})`,
         )
       }
-      assert(releaseText.includes('environment: release'))
+      assert(!releaseText.includes('environment:'))
       assert(releaseText.includes('contents: read') && releaseText.includes('actions: read'))
-      assert(releaseText.includes('contents: write'))
+      assert(!releaseText.includes('contents: write'))
       assert(!/secrets\./.test(releaseText), 'release workflow must not reference secrets')
       assert(
         !/\bpnpm\b|\bnpm\b|run build|zip -/.test(releaseText),
@@ -3365,10 +3542,20 @@ async function runReleaseTests() {
       assert(releaseText.includes('node scripts/nk-release.mjs preflight'))
       assert(releaseText.includes('node scripts/nk-release.mjs publish'))
       assert(verifyText.includes('node scripts/nk-release-selftest.mjs'))
-      const vueUpload = verifyWorkflow.jobs.verify.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))
+      const vueUpload = verifyWorkflow.jobs.verify.steps.find((step) =>
+        step.uses?.startsWith('actions/upload-artifact@'),
+      )
       assert.equal(vueUpload.with.name, 'vue-verification-${{ github.sha }}')
-      assert.deepEqual(vueUpload.with.path.trim().split('\n'), ARTIFACT_FILES)
-      assert(verifyText.includes('"${GITHUB_REF}" = "refs/heads/main" ]; then\n            DISTRIBUTABLE=false'))
+      assert.deepEqual(vueUpload.with.path.trim().split('\n'), [
+        'dist.zip',
+        'dist.zip.sha256',
+        'dist-build-info.txt',
+      ])
+      assert(
+        verifyText.includes(
+          '"${GITHUB_REF}" = "refs/heads/main" ]; then\n            DISTRIBUTABLE=false',
+        ),
+      )
       assert(
         verifyText.includes(
           'node scripts/nk-archive-verify.mjs verify-dist --zip dist.zip --sha256-file dist.zip.sha256 --expected-dir dist --license LICENSE --notices public/THIRD_PARTY_NOTICES.md --print-manifest-sha',
@@ -3390,7 +3577,7 @@ async function runReleaseTests() {
       assert(verifyText.includes("VITE_NODEKEEP_UPDATE: ''"))
       assert(verifyText.includes('node test/m3-compat.mjs --dist dist --update disabled'))
       check(
-        'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, protected environment, minimal permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
+        'workflow wiring/static safety: real YAML parsed 29 step->job->publish outputs & inputs mapped, publication disabled, no environment, read-only permissions, no rebuild/PAT, fixed notes, archive validator before extraction, four m3-compat update modes',
       )
     }
   } finally {
