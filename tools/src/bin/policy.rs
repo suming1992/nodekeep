@@ -10,10 +10,11 @@ const BASE: &str = "d684c26483c02ad0bbb2bded015c3f1051fc51b6";
 const VERIFY: &str = ".github/workflows/verify.yml";
 const POLICY: &str = "tools/src/bin/policy.rs";
 const PINS: &[(&str, &str)] = &[
-    (VERIFY, "f3445430f47d4735a95bb1e62248236b02392c3e"),
+    (VERIFY, "e2d9c631527993c17b55e435e30fc584d484a958"),
+    (".github/workflows/dashboard-local.yml", "5a83ba7585b30857dfcfdbb96d95d3cf0639c100"),
     ("tools/.gitignore", "b83d22266ac8aa2f8df2edef68082c789727841d"),
-    ("tools/Cargo.toml", "1f7ca158eccdbf6a293f129b8775568308185b57"),
-    ("tools/Cargo.lock", "ee2f144ba3f077bb7329379eedf4d77195406a60"),
+    ("tools/Cargo.toml", "166176b2e1f5b31c8b632c9324ff8f62c1bce6d9"),
+    ("tools/Cargo.lock", "7a9f6c0b4ecc7d629b06a908f34a3fbaf70ad6f4"),
 ];
 
 fn git(args: &[&str]) -> String {
@@ -132,7 +133,7 @@ fn content(path: &str, bytes: &[u8]) -> bool {
 
 fn allowed(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> bool {
     if let Some((_, pin)) = PINS.iter().find(|(name, _)| *name == path) {
-        return blob == *pin && (path != VERIFY || record == Some(blob));
+        return blob == *pin && (!path.starts_with(".github/workflows/") || record == Some(blob));
     }
     if path == "tools/policy.tsv" {
         return true;

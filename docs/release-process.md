@@ -11,12 +11,19 @@
 
 ## 本机离线验证
 
+首次准备或锁文件变化时，在能获取依赖的环境中，从仓库根目录执行 `cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml`。面板和核包工具使用独立锁文件，两边都要提前取齐。下列测试和打包以 Cargo 离线模式使用缓存。
+
+正式打包由 Rust 工具 `nk-archive-verify verify-dashboard` 核对安装包，日志应显示 Cargo 的 Running 行。保留旧工具 `scripts/nk-archive-verify.mjs` 供打包自测、发布自测和预检独立复核。若回退入口，打包也恢复旧工具。
+
+verify.yml 用 rustc 直接编译仓库检查器和反例测试。旧脚本改动须同步更新 tools/policy.tsv 并由人审查，禁止新增脚本。新增或修改 HTML、SVG 也须登记和人审。工作流、检查器和依赖锁变更须独立核对。
+
 准备 Node.js 24、pnpm 11.20.0、Python 3.10+、Rust 1.101.0（含 wasm32-unknown-unknown）、wasm-bindgen 0.2.130 与已缓存的锁定依赖。将 NODEKEEP_FONT_ARCHIVE 指向本地 v4.0.0-beta.14 的 dist.zip。使用干净检出，新输出目录放在仓库外。根 package.json 和 pnpm 锁保留真实 YAML 解析器和提交工具，版本号不参与正式包命名。
 
 ```sh
 pnpm install --offline --frozen-lockfile --ignore-scripts
 node scripts/nk-release-selftest.mjs
 (cd app-rust/b && cargo test --offline --locked --lib)
+cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
 out=$(mktemp -d)/dashboard
 sh scripts/package-dashboard.sh "$out"
 node scripts/dashboard-selftest.mjs "$out"
