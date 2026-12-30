@@ -36,7 +36,9 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 | App code | 587,325 | 1,711,630 |
 | App code and styles | 638,064 | 1,918,241 |
 
-These are file sizes from the published archive. We summed each file separately, first as served without compression and then with gzip at level 9. App code includes `boot.js`, `dashboard.js` and `dashboard_bg.wasm`. Styles include the eight CSS files directly alongside them in `dist/assets/5cfa45c333e0ef05f23e/`.
+Over HTTPS, the browser then downloads the app again in the background for offline use, along with icons. In our test, a first visit transferred about 2.1 MB in total with gzip, or about 4.7 MB uncompressed.
+
+The table shows file sizes from the published archive. We summed each file separately, first as served without compression and then with gzip at level 9. App code includes `boot.js`, `dashboard.js` and `dashboard_bg.wasm`. Styles include the eight CSS files directly alongside them in `dist/assets/5cfa45c333e0ef05f23e/`.
 
 Enable gzip or Brotli on your server for JavaScript, WebAssembly and CSS to speed up the first visit. Actual transfer sizes vary with server settings. The table excludes HTML, icons, the manifest, service workers and network overhead. Fonts and the globe load on demand and are also excluded.
 
@@ -144,12 +146,12 @@ Keep your complete previous verified directory (`beta.14` or `v3.32.5`) before u
 
 - Replace the entire directory with the previous verified package in one step.
 - **Do not clear browser site data.** Your previous backends, passwords, and settings remain intact, though changes made in `v4.0.0` are not written back to older versions.
-- While online, refresh once (or twice if returning to `beta.14`) so the previous version takes over before going offline.
+- Refresh while online, then check which version opens offline before relying on it.
 
 ## Known limitations
 
 - The first open after replacing files may still show the old version until the background download finishes; wait a few seconds and refresh 1 to 2 times.
-- If you upgraded from `v3.32.5` to `v4.0.0` and later roll back to `beta.14`, refresh once online to confirm `beta.14` takes over before going offline.
+- If you upgraded from `v3.32.5` to `v4.0.0` and later roll back to `beta.14`, you may see `beta.14` online after refreshing but still open `v4.0.0` offline. The `beta.14` service worker does not take over the other script name.
 - Plain HTTP LAN addresses do not enable offline caching; simply refresh after swapping files.
 - Open tabs from a previous version may fail to load on-demand assets (such as Earth) after a swap or rollback; refresh those tabs.
 - New connections may appear up to ~0.25 s late and cannot be batch-closed until shown.

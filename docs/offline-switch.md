@@ -12,7 +12,7 @@ Keep the current directory and a verified copy of the previous package. Preserve
 
 Prepare and check the new directory separately, then switch the whole directory in one operation. Keep the protocol, host, port and path unchanged. If you must upgrade in stages, upload assets first, then both scripts and the entry page. Keep old assets while windows still use them. Always roll back by switching the entire directory to the previous package at once.
 
-Return 404 for missing scripts. If you serve HTML instead, beta.14 may cache it as code and fail to start later. Keep site data so the previous version retains its settings and passwords. Changes made in the new version do not sync back. Download the new globe's city database manually if needed. The previous database stays in place.
+Return 404 for missing scripts. If you serve HTML instead, v4.0.0-beta.14 may cache it as code and fail to start later. Keep site data so the previous version retains its settings and passwords. Changes made in the new version do not sync back. Download the new globe's city database manually if needed. The previous database stays in place.
 
 After either change, open the original URL online. **Wait a few seconds before each refresh. One or two refreshes usually suffice.** Disable proxy or CDN rewriting and script injection. Altered content fails verification and the browser keeps the previous version.
 

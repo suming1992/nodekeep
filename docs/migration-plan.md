@@ -60,5 +60,5 @@
 
 ## 7. 发布与核验入口
 
-- 发布流程与制品绑定规则见 [release-process.md](release-process.md)：自动编译验证产出 `nodekeep-dist-<SHA>`，人工批准后仅发布该同一已测制品（不重建、不改名误发、不未批准发布）。
+- 发布流程与制品绑定规则见 [release-process.md](release-process.md)：手动触发官方构建，产出 `rust-dashboard-<完整提交 SHA>-<尝试号>`。独审通过且群主批准后，发布工程师仅手动发布该制品中已核验的三份文件，不重建、不改名。
 - 旧版 zashboard 3.31.0 的发布说明与回滚记录仍为其版本自身依据；NodeKeep 3.32.0 发布前需完成本地验证、独立测试与人工批准。
