@@ -408,3 +408,57 @@ fn a_login() -> Result<()> {
     }
     done(b)
 }
+
+#[test]
+#[ignore = "one registered Chrome launch"]
+fn immediate_submit() -> Result<()> {
+    fn submit(browser: &mut Browser, host: &Server, enter: bool) -> Result<()> {
+        let mut state = mock::State::default();
+        state.token = Some("synthetic-test".into());
+        let backend = mock::Mock::start(state, None)?;
+        let page = browser.page()?;
+        browser.goto(&page, &host.url())?;
+        browser.wait(&page, "#be-start #be-port")?;
+        browser.clear(&page, "#be-port")?;
+        browser.fill(&page, "#token", "synthetic-test")?;
+        browser.fill(&page, "#be-host", "127.0.0.1")?;
+        let start = Instant::now();
+        browser.fill(&page, "#be-port", &backend.server.port.to_string())?;
+        let marked = browser.node(&page, "#be-save[aria-disabled=true]")? != 0;
+        assert_ne!(browser.node(&page, "#be-save:not([disabled])")?, 0);
+        if enter {
+            browser.key(&page, "Enter", 13)?;
+        } else {
+            browser.click_selector(&page, "#be-save")?;
+        }
+        let elapsed = start.elapsed();
+        println!("enter={enter} marked={marked} edit_to_action_upper_bound={elapsed:?}");
+        if elapsed >= Duration::from_millis(400) {
+            return Err(bad("missed immediate submit window"));
+        }
+        wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
+            Ok(browser.node(&page, "#connection-status[data-phase=online]")? != 0)
+        })?;
+        assert!(!marked);
+        assert!(backend.state.lock().unwrap().requests.iter()
+            .any(|r| r.authorized && r.status == Some(0)));
+        browser.close_page(page)
+    }
+
+    // Keep both origins alive so a saved login cannot affect the second page.
+    let serve = || {
+        let site = package("base")?;
+        Server::serve(None, move |r| site.file(&r.path, false))
+    };
+    let first = serve()?;
+    let second = serve()?;
+    assert_ne!(first.port, second.port);
+    println!("enter origin={} click origin={}", first.url(), second.url());
+    let mut browser = Browser::launch()?;
+    let result = submit(&mut browser, &first, true)
+        .and_then(|_| submit(&mut browser, &second, false));
+    let dropped = browser.dropped_events();
+    browser.close()?;
+    assert_eq!(dropped, 0);
+    result
+}

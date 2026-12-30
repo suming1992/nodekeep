@@ -141,7 +141,7 @@ Running the example counts as one launch and needs the checks above.
 Pass the extracted dist directory as the first argument.
 
 The server chooses mock.server.port. Set state.token to the raw synthetic
-secret for Bearer authentication. Wait for the automatic preview to finish
+secret for Bearer authentication. This example waits for the save button to become enabled
 before submitting. Use clear for empty input, fill to replace a field and
 chord for modifiers (Alt 1, Ctrl 2, Meta 4, Shift 8). Avoid secrets in
 selectors because timeouts include the selector and elapsed time.
@@ -203,6 +203,7 @@ Then select a single approved test using the same command form as above.
 
 | Exact test | Launches | Scope |
 |---|---:|---|
+| scenarios::immediate_submit | 1 | Enter and click within 400 ms of editing the port on separate origins |
 | scenarios::a_login | 1 | Mixed imports, bad host, repair, authenticated subpath, card storage |
 | scenarios::b_faults | 1 | Five distinct origins under /panel/, first visit and recovery |
 | scenarios::c_rollback | 2 | Upgrade, rollback and offline restart with generic WASM MIME |

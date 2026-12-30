@@ -176,7 +176,7 @@ impl App{
     fn waiting(&mut self,w:Wait)->Res{
         self.manager.wait=w;
         let save=element(&self.document,"be-save")?;
-        if w==Wait::No{save.remove_attribute("aria-disabled")}else{save.set_attribute("aria-disabled","true")}
+        if w==Wait::Sent{save.set_attribute("aria-disabled","true")}else{save.remove_attribute("aria-disabled")}
     }
     fn probe_error(&self,badge:&str,detail:&str,password:bool)->Res{
         let state=element(&self.document,"be-state")?;
@@ -515,7 +515,6 @@ impl App{
             "be-add"=>self.show_form(None,false),
             "be-close"=>{self.dialog("be-manager")?.close();Ok(())},
             "be-retry"=>self.check_form(Check::Retry),
-            "be-submit" if self.manager.wait==Wait::Auto=>Ok(()),
             "be-submit"|"be-enter"=>self.check_form(Check::Save),
             "be-try"=>{self.change_connection(self.prefs.active_backend().cloned());self.refresh()},
             "be-race"=>{self.race();Ok(())},
