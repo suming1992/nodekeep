@@ -76,5 +76,4 @@ rust/.gitignore	b83d22266ac8aa2f8df2edef68082c789727841d	保留 原有配置、�
 rust/Cargo.lock	4228ed54490a39f4596019cb353bd102afdda345	保留 原有配置、协议或静态资源
 rust/Cargo.toml	cf08d480ad10cb5e9e969d58139692c9d05b0053	保留 原有配置、协议或静态资源
 rust/LOG-CORE-CONTRACT.md	10396ca0c73fb727412eed40a3650efc49926b70	保留 说明文档
-scripts/nk-archive-verify.mjs	230de1f2121bb866ca736d796cc42642aeb5d9cc	1 归档对照基准
 vendor/sing-box/daemon/started_service.proto	ed5f9f012cd454ea5be6d2df0c6541fe4fc3f985	保留 原有配置、协议或静态资源

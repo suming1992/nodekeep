@@ -11,7 +11,7 @@
 
 ## 本机离线验证
 
-首次准备或锁文件变化时，分别对 app-rust/b、tools、tools/tests/workflows、tools/tests/browser 的 Cargo.toml 执行 `cargo +1.101.0 fetch --locked --manifest-path <清单路径>`。工作流解析器和浏览器测试库的锁仅用于测试，打包机不取这两份锁。准备 Rust 1.101.0、wasm32-unknown-unknown、wasm-bindgen 0.2.130，将 NODEKEEP_FONT_ARCHIVE 指向已核摘要的 v4.0.0-beta.14 dist.zip。审查官使用 Node.js 24 独立核包，只需内置模块。提交前手动执行 `git diff --cached --check` 并审查排版，已取消自动格式化。使用干净检出，在仓库外输出。
+首次准备或锁文件变化时，分别对 app-rust/b、tools、tools/tests/workflows、tools/tests/browser 的 Cargo.toml 执行 `cargo +1.101.0 fetch --locked --manifest-path <清单路径>`。工作流解析器和浏览器测试库的锁仅用于测试，打包机不取这两份锁。准备 Rust 1.101.0、wasm32-unknown-unknown、wasm-bindgen 0.2.130，将 NODEKEEP_FONT_ARCHIVE 指向已核摘要的 v4.0.0-beta.14 dist.zip。提交前手动执行 `git diff --cached --check` 并审查排版，已取消自动格式化。使用干净检出，在仓库外输出。
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml
@@ -36,13 +36,62 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 | nodekeep-dist.zip.sha256 | 小写摘要、两空格、nodekeep-dist.zip 和单个 LF。此文件自身另算摘要 |
 | dist-build-info.txt | 严格字段集合、仓库、版本、提交及短号、事件、main、空 PR、stable、可分发标志和说明、文件名及各摘要 |
 
-审查官必须同时用系统工具和冻结保留的独立核包脚本。先用 `shasum -a 256` 分别算外层与三件摘要，用 `unzip -t`、`unzip -Z -v` 单独复核完整性、条目、模式和压缩方式。仅在外层文件名、类型和范围核清后提取三件。在锁定提交的根目录，将 PKG 指向三件所在目录，再运行以下命令。将结果与构建信息、锁定输出、独立清单逐项核对，任一不符或无法验证就停。
+### 公开前由审查官独立复核
 
-```sh
-node scripts/nk-archive-verify.mjs verify-dashboard --zip "$PKG/nodekeep-dist.zip" --sha256-file "$PKG/nodekeep-dist.zip.sha256" --license LICENSE --notices THIRD_PARTY_NOTICES.md
+群主于 2026-12-31 决定移除最后一个独立 JS 核包脚本，改用系统工具复核并与锁定原件逐字节比较。Rust 打包核验和预检照旧，自动公开仍禁用。先用 `shasum -a 256 "$OUTER"` 和 `wc -c < "$OUTER"` 对照锁定外层摘要、大小，用 `unzip -t "$OUTER"` 和 `unzip -Z -v "$OUTER"` 核实完整性、路径、类型、模式和范围。只在上述三件名称唯一、均为根目录常规文件时提取到新的只读保管目录 LOCK。核实三件摘要与独审记录和预检锁一致。
+
+使用 Bash。LOCK 为锁定原件的绝对目录。分别将 ZIP_URL、SUM_URL、INFO_URL 设为本次待公开的三个附件各自的匿名 HTTPS 下载地址，逐一核实来源和附件身份。不要使用本机包、其他版本或 Latest。若草稿等无法匿名访问，立即停止，不得先公开再补验、带凭据重试或更改公开锁。以下变量从锁定记录抄入，不从下载件生成。SHA 为 main 完整提交，SHORT 为其 7 至 12 位前缀，VERSION 不带 v，LICENSE_SHA、NOTICES_SHA、MANIFEST_SHA 为许可、声明与清单摘要。ZIP_SHA、SUM_SHA、INFO_SHA 依次为上表三件各自的 SHA-256。
+
+```bash
+(
+  set -euo pipefail
+  work=$(mktemp -d)
+  echo "$work"
+  cd "$work"
+  zip=nodekeep-dist.zip
+  sum=$zip.sha256
+  info=dist-build-info.txt
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$zip" "$ZIP_URL"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$sum" "$SUM_URL"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$info" "$INFO_URL"
+  shasum -a 256 "$zip" "$sum" "$info"
+  printf '%s  %s\n' "$ZIP_SHA" "$zip" "$SUM_SHA" "$sum" "$INFO_SHA" "$info" > locked.sha256
+  shasum -a 256 -c locked.sha256
+  cmp "$LOCK/$zip" "$zip"
+  cmp "$LOCK/$sum" "$sum"
+  cmp "$LOCK/$info" "$info"
+  printf '%s  %s\n' "$ZIP_SHA" "$zip" | cmp - "$sum"
+  unzip -t "$zip"
+  unzip -Z -v "$zip" > entries.txt
+  unzip -Z -1 "$zip" > names.txt
+  awk '!/^dist\// || seen[$0]++ {exit 1} !/\/$/ {n++} END {print n; if(n!=242) exit 1}' names.txt
+  [[ $SHA =~ ^[0-9a-f]{40}$ && $SHORT =~ ^[0-9a-f]{7,12}$ && $SHA == "$SHORT"* ]]
+  cmp - "$info" <<END
+package_name=nodekeep
+checkout_head=$SHA
+short_sha=$SHORT
+event_sha=$SHA
+pr_head=
+ref=refs/heads/main
+event_name=workflow_dispatch
+repository=suming1992/nodekeep
+version=$VERSION
+dist_file_count=242
+license_sha256=$LICENSE_SHA
+third_party_notices_sha256=$NOTICES_SHA
+dist_manifest_sha256=$MANIFEST_SHA
+dist_zip_name=nodekeep-dist.zip
+dist_zip_sha256=$ZIP_SHA
+distributable=true
+distribution_channel=stable
+distribution_note=Stable main build. Publication requires independent review and approval.
+END
+)
 ```
 
-该工具使用另一套解压实现，检查路径、重复和大小写碰撞、目录冲突、符号链接、特殊文件、范围和资源上限、压缩方法、加密、ZIP64、长度和 CRC。内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
+任一命令失败、缺值或无法核实就停。逐项复查 entries.txt 和 names.txt，核对清单、242 个常规文件、路径、大小写、类型、模式、无加密及全存储方式，归档记录。文件数变化须另审。独测中，单靠系统解压和条目检查会漏掉包尾多一个字节、只改本地头文件名、只改中央目录文件名。对照可信锁定摘要和原件可发现这三种字节变化。若原件本身已有缺陷，相同摘要和 cmp 一致也不能证明 ZIP 结构正确，仍须 Rust 核包和人工独审。
+
+内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
 ## 手动预检
 
@@ -64,7 +113,7 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 
 ## 预检失败和回退
 
-检查 run、尝试号、证书、跳转、制品与可见冲突。没有完整成功结果就停止，不得临时忽略错误。若需回退，先恢复已删除的旧脚本和登记，再逆序撤销流程切换、固定值、流程测试和预检顺序等关联提交，恢复旧工作流与原 234 自测一起验证。按新 main 重新构建、核包和审批。两个旧发版脚本已退出仓库，历史版本仅供整组回退，旧自测不适用于新工作流。独立核包脚本继续冻结保留。
+检查 run、尝试号、证书、跳转、制品与可见冲突。没有完整成功结果就停止，不得临时忽略错误。若需回退，先恢复已删除的旧脚本和登记，再逆序撤销流程切换、固定值、流程测试和预检顺序等关联提交，恢复旧工作流与原 234 自测一起验证。按新 main 重新构建、核包和审批。两个旧发版脚本已退出仓库，历史版本仅供整组回退，旧自测不适用于新工作流。如需恢复独立核包脚本，须连同禁止恢复名单、登记和文档整笔回退。
 
 冲突、中断、回读不符或公开后异常均停止并通知负责人。记录已产生的标签、草稿、发布和资产 ID，禁止续传、重试覆盖、删改旧版或自动回滚。公开后核验失败时版本可能已可下载，另请群主决定处置。部署者可按 [升级与退回说明](offline-switch.zh-CN.md) 恢复上一整包。
 
@@ -74,7 +123,7 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 
 - 三份工作流、测试启动器、打包和预检的进程入口、tools、tools/tests/workflows 和 tools/tests/browser 三套 Cargo.toml 和 Cargo.lock 固定，禁止直接改动或删除。检查器和登记表必须保留。其他文件可删除，删除后仍须通过编译、测试和发布检查。
 - 常规 Rust 源码、Markdown、样式、着色器、合规图片和字体可新增、修改和改名。普通 Cargo 清单和锁、版本、仓库名按内容检查。.gitignore 和 .editorconfig 自由编辑。Markdown 不扫描正文，代码示例可以保留。旧脚本改名到其他脚本路径仍被拒绝。
-- 已移除的根 Node 清单、锁、工作区、格式配置和提交钩子禁止恢复。保留的旧脚本只准原路径，改动须登记。HTML、SVG 新增或改动须登记。其他已有非脚本文件如 rust-toolchain.toml、主题 JSON、应用清单、LICENSE、协议和 Issue 模板改动也须登记。未知新类型、可执行位、链接和大小写冲突会被拒绝。
+- 已移除的根 Node 清单、锁、工作区、格式配置和提交钩子禁止恢复。已移除的独立核包脚本也禁止恢复。保留的旧脚本只准原路径，改动须登记。HTML、SVG 新增或改动须登记。其他已有非脚本文件如 rust-toolchain.toml、主题 JSON、应用清单、LICENSE、协议和 Issue 模板改动也须登记。未知新类型、可执行位、链接和大小写冲突会被拒绝。
 
 人工审查须逐项检查以下情况，静态检查无法覆盖所有变体。
 
@@ -96,6 +145,6 @@ release.yml 只做检查。独审通过且群主批准同一份锁定摘要后�
 
 ### 核包限制
 
-本机独测 v4.0.1 时，当前调试构建核包约 0.85 秒，旧工具约 0.057 秒。64 MiB 边界样本约 3.78 秒。用法提示保留旧文件名 `nk-archive-verify.mjs` 以兼容旧输出。正式面板内包只接受存储模式，读取字体源、外层归档及通用 verify-dist 仍支持压缩。通用核包的两版均接受 DEFLATE 压缩流内部的尾随字节，拒绝 ZIP 末尾额外数据；个别不合规距离码表只有旧版拒绝，预检须保留旧工具复核。通用构建信息解析只检查语法，打包工具和预检另比实际内容。没有指定参照目录时，不能靠核包命令排除所有额外文件。核包失败后可能留下不完整产物，缺少构建信息的输出不得使用，应在新目录重试。
+本机独测 v4.0.1 时，当前调试构建核包约 0.85 秒，旧工具约 0.057 秒。64 MiB 边界样本约 3.78 秒。用法提示保留旧文件名 `nk-archive-verify.mjs` 以兼容旧输出。正式面板内包只接受存储模式，读取字体源、外层归档及通用 verify-dist 仍支持压缩。通用核包的两版均接受 DEFLATE 压缩流内部的尾随字节，拒绝 ZIP 末尾额外数据；个别不合规距离码表只有旧版拒绝，旧工具已退出，不能宣称系统工具具有同等检错能力。通用构建信息解析只检查语法，打包工具和预检另比实际内容。没有指定参照目录时，不能靠核包命令排除所有额外文件。核包失败后可能留下不完整产物，缺少构建信息的输出不得使用，应在新目录重试。
 
 本机结果不覆盖 GitHub 干净机预取和时限、跨平台差异、系统断网、全部异常压缩流和极端文件读写故障。仍须另验托管构建、浏览器与真机表现及正式发布条件。

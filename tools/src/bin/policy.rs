@@ -147,6 +147,7 @@ const INVENTORY: &str = "tools/policy.tsv";
 const RETIRED: &[&str] = &[
     "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
     "eslint.config.js", ".prettierrc.json", ".lintstagedrc.yaml", ".husky/pre-commit",
+    "scripts/nk-archive-verify.mjs",
 ];
 
 fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {
