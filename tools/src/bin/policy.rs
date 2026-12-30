@@ -11,8 +11,11 @@ const VERIFY: &str = ".github/workflows/verify.yml";
 const POLICY: &str = "tools/src/bin/policy.rs";
 const PROCESS: &str = "tools/src/bin/nk-dashboard/process.rs";
 const PROCESS_BLOB: &str = "99283c345c849ae06cfe0acee65bac680af67d55";
+const GET: &str = "tools/src/bin/nk-release/get.rs";
+const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const PINS: &[(&str, &str)] = &[
     (PROCESS, PROCESS_BLOB),
+    (GET, GET_BLOB),
     (VERIFY, "d535000dccb0ba88ed53227bc43c8594f5976a47"),
     (".github/workflows/dashboard-local.yml", "68b91c435ff88bf5c9c0dc468475c1a56ed88f39"),
     ("tools/Cargo.toml", "a456b86af5049976891596b9923f2ea057ce8990"),
@@ -301,12 +304,23 @@ mod tests {
         for path in paths.split_terminator('\0') {
             let mut text = fs::read_to_string(std::path::Path::new(root).join(path)).unwrap();
             text.push_str("\n// ordinary edit\n");
-            if path == PROCESS {
+            if path == PROCESS || path == GET {
                 assert!(source(path, &text).is_err());
                 continue;
             }
             assert!(source(path, &text).is_ok(), "{path}");
         }
+    }
+
+    #[test]
+    fn fixed_get_module_only() {
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let hash = git(&["-C",root,"hash-object","--no-filters",GET]).unwrap();
+        assert_eq!(hash.trim(), GET_BLOB);
+        assert!(check_file(GET, hash.trim(), None, None).is_ok());
+        let text = fs::read_to_string(std::path::Path::new(root).join(GET)).unwrap();
+        assert!(source("tools/src/other.rs", &text).is_err());
+        assert!(check_file(GET, "wrong", None, Some("wrong")).is_err());
     }
 
     #[test]
