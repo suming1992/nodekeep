@@ -1,9 +1,5 @@
 use super::*;
-#[wasm_bindgen]
-extern "C"{
-    #[wasm_bindgen(js_name=nkEarth)]
-    fn earth(payload:&str,flat:bool,space:bool,action:&str);
-}
+#[path="earth_card.rs"] mod card;
 #[derive(Default)]
 pub(super) struct Globe{
     key:Option<(u64,u64,u64,usize)>,
@@ -100,7 +96,7 @@ impl App{
             }).collect::<Vec<_>>();
             payload=serde_json::to_string(&(lang,local,&rows,busy,answer.is_none())).unwrap()
         }
-        earth(&payload,flat,space,action);Ok(())
+        drop(session);card::refresh(root,&payload,flat,space,l)
     }
 }
 fn masked(ip:&str)->String{

@@ -69,3 +69,6 @@ mod geo;
 mod display_math;
 #[cfg(target_arch="wasm32")]
 mod charts;
+
+#[cfg(any(test, target_arch="wasm32"))]
+mod earth_status;
