@@ -22,6 +22,7 @@ type Rule = Arc<dyn Fn(&Value) -> Action + Send + Sync>;
 struct Feed {
     events: VecDeque<Value>,
     rules: BTreeMap<String, Rule>,
+    closed: std::collections::BTreeSet<String>,
     dropped: usize,
 }
 type Shared = Arc<Mutex<Feed>>;
@@ -116,14 +117,42 @@ fn read_loop(
             auto_id -= 1;
             write(&writer, &intercept(&v, rule, auto_id))?;
         }
-        let mut f = feed.lock().unwrap();
-        if f.events.len() == 4096 {
-            f.events.pop_front();
-            f.dropped += 1;
-        }
-        f.events.push_back(v)
+        feed.lock().unwrap().record(v);
     }
 }
+impl Feed {
+    fn record(&mut self, event: Value) {
+        if event["sessionId"].as_str().is_some_and(|id| self.closed.contains(id)) {
+            return;
+        }
+        if self.events.len() == 4096 {
+            self.events.pop_front();
+            self.dropped += 1;
+        }
+        self.events.push_back(event);
+    }
+
+    fn forget(&mut self, session: String) {
+        self.rules.remove(&session);
+        self.events.retain(|v| v["sessionId"] != session);
+        self.closed.insert(session);
+    }
+}
+
+fn wait_error(selector: &str, start: Instant, error: Error) -> Error {
+    if error.kind() != ErrorKind::TimedOut { return error; }
+    Error::new(error.kind(), format!("waiting for {selector:?} after {:?}: {error}", start.elapsed()))
+}
+
+fn key_event(kind: &str, key: &str, vk: u32, modifiers: u8) -> Result<Value> {
+    if modifiers > 15 { return Err(bad("invalid CDP modifiers")); }
+    let mut args = json!({"type":kind,"key":key,"windowsVirtualKeyCode":vk,"modifiers":modifiers});
+    if kind == "rawKeyDown" && key.eq_ignore_ascii_case("a") && matches!(modifiers, 2 | 4) {
+        args["commands"] = json!(["selectAll"]);
+    }
+    Ok(args)
+}
+
 impl Browser {
     pub fn launch() -> Result<Self> {
         Self::connect(Process::start()?)
@@ -329,6 +358,7 @@ impl Browser {
         n["nodeId"].as_i64().ok_or_else(|| bad("node"))
     }
     pub fn wait(&mut self, p: &Page, selector: &str) -> Result<Duration> {
+        let start = Instant::now();
         wait_for(
             self.timeout,
             Duration::from_millis(50),
@@ -336,7 +366,7 @@ impl Browser {
                 Err(e) if e.to_string().contains("Could not find node") => Ok(false),
                 r => r.map(|id| id != 0),
             },
-        )
+        ).map_err(|e| wait_error(selector, start, e))
     }
     pub fn attr(
         &mut self,
@@ -417,12 +447,41 @@ impl Browser {
         Ok(())
     }
     pub fn key(&mut self, p: &Page, key: &str, vk: u32) -> Result<()> {
-        for kind in ["rawKeyDown", "keyUp"] {
-            self.send(
-                Some(p),
-                "Input.dispatchKeyEvent",
-                json!({ "type" : kind, "key" : key, "windowsVirtualKeyCode" : vk }),
-            )?;
+        self.chord(p, key, vk, 0)
+    }
+    /// CDP modifier bits: Alt 1, Control 2, Meta 4, Shift 8.
+    pub fn chord(&mut self, p: &Page, key: &str, vk: u32, modifiers: u8) -> Result<()> {
+        let down = key_event("rawKeyDown", key, vk, modifiers)?;
+        let up = key_event("keyUp", key, vk, modifiers)?;
+        let pressed = self.send(Some(p), "Input.dispatchKeyEvent", down);
+        let released = self.send(Some(p), "Input.dispatchKeyEvent", up);
+        pressed?;
+        released?;
+        Ok(())
+    }
+    pub fn clear(&mut self, p: &Page, selector: &str) -> Result<()> {
+        self.wait(p, selector)?;
+        let id = self.node(p, selector)?;
+        let attrs = self.send(Some(p), "DOM.getAttributes", json!({"nodeId":id}))?;
+        if attrs["attributes"].as_array().ok_or_else(|| bad("attributes"))?
+            .chunks_exact(2).any(|a| a[0] == "disabled" || a[0] == "readonly") {
+            return Err(bad("field is not editable"));
+        }
+        self.send(Some(p), "DOM.focus", json!({"nodeId":id}))?;
+        if self.node(p, ":focus:is(input,textarea)")? != id {
+            return Err(bad("expected a focused input or textarea"));
+        }
+        self.chord(p, "a", 65, 4)?;
+        self.key(p, "Backspace", 8)
+    }
+    pub fn fill(&mut self, p: &Page, selector: &str, value: &str) -> Result<()> {
+        self.clear(p, selector)?;
+        if !value.is_empty() {
+            let focused = self.node(p, ":focus:is(input,textarea)")?;
+            if focused == 0 || focused != self.node(p, selector)? {
+                return Err(bad("field lost focus"));
+            }
+            self.input(p, value)?;
         }
         Ok(())
     }
@@ -433,7 +492,7 @@ impl Browser {
     }
     pub fn close_page(&mut self, p: Page) -> Result<()> {
         self.send(None, "Target.closeTarget", json!({ "targetId" : p.target }))?;
-        self.feed.lock().unwrap().rules.remove(&p.session);
+        self.feed.lock().unwrap().forget(p.session);
         Ok(())
     }
     pub fn close(mut self) -> Result<()> {
@@ -743,4 +802,36 @@ fn synthetic_dom_responses() -> Result<()> {
     assert!(descendant_text(&json!({"nodeType":3})).is_err());
     assert!(descendant_text(&Value::Null).is_err());
     Ok(())
+}
+
+#[test]
+fn input_and_timeout_data() {
+    for mask in [2, 4] {
+        assert_eq!(key_event("rawKeyDown", "a", 65, mask).unwrap()["commands"], json!(["selectAll"]));
+        assert!(key_event("keyUp", "a", 65, mask).unwrap().get("commands").is_none());
+    }
+    assert!(key_event("keyUp", "x", 88, 16).is_err());
+    let start = Instant::now();
+    let e = wait_for(Duration::ZERO, Duration::ZERO, || Ok(false)).unwrap_err();
+    let e = wait_error("#port", start, e);
+    assert_eq!(e.kind(), ErrorKind::TimedOut);
+    assert!(e.to_string().contains("#port") && e.to_string().contains("elapsed"));
+    assert_eq!(wait_error("#port", start, bad("DOM")).kind(), ErrorKind::InvalidData);
+}
+
+#[test]
+fn page_event_cleanup() {
+    let mut feed = Feed::default();
+    feed.rules.insert("old".into(), Arc::new(|_| Action::Block));
+    feed.record(json!({"sessionId":"live"}));
+    for _ in 0..4095 { feed.record(json!({"sessionId":"old"})); }
+    feed.forget("old".into());
+    feed.record(json!({"sessionId":"old"}));
+    assert_eq!(feed.events.len(), 1);
+    assert_eq!(feed.events[0]["sessionId"], "live");
+    assert!(feed.rules.is_empty());
+    assert_eq!(feed.dropped, 0);
+    for _ in 0..4096 { feed.record(json!({"sessionId":"live"})); }
+    feed.forget("live".into());
+    assert_eq!(feed.dropped, 1);
 }

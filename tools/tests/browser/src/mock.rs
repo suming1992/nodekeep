@@ -100,6 +100,7 @@ pub enum Push {
 }
 #[derive(Debug, Clone)]
 pub struct Record {
+    id: u64,
     pub method: String,
     pub websocket: bool,
     pub authorized: bool,
@@ -124,7 +125,8 @@ pub struct State {
     pub opens: BTreeMap<String, usize>,
     pub pushes: BTreeMap<String, usize>,
     pub initial: BTreeMap<String, usize>,
-    subscribers: BTreeMap<usize, mpsc::Sender<Push>>,
+    next_id: u64,
+    subscribers: BTreeMap<u64, (String, mpsc::Sender<Push>)>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -181,6 +183,7 @@ impl Default for State {
             opens: BTreeMap::new(),
             pushes: BTreeMap::new(),
             initial: BTreeMap::new(),
+            next_id: 0,
             subscribers: BTreeMap::new(),
         }
     }
@@ -243,16 +246,30 @@ impl State {
             .map(|s| self.push(s, Push::End))
             .sum()
     }
+    fn begin(&mut self, method: &str, websocket: bool, authorized: bool) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.requests.push(Record {
+            id, method: method.into(), websocket, authorized,
+            payload: vec![], status: None, cancelled: false,
+        });
+        id
+    }
+
+    // Clearing the visible history does not cancel live streams or reuse their IDs.
+    fn update(&mut self, id: u64, edit: impl FnOnce(&mut Record)) {
+        if let Some(row) = self.requests.iter_mut().rev().find(|row| row.id == id) {
+            edit(row);
+        }
+    }
+
     pub fn active(&self, method: &str) -> usize {
-        self.subscribers.keys().filter(|i| self.requests[**i].method == method).count()
+        self.subscribers.values().filter(|(name, _)| name == method).count()
     }
     pub fn push(&mut self, method: &str, push: Push) -> usize {
         *self.pushes.entry(method.into()).or_default() += 1;
-        self.subscribers
-            .iter()
-            .filter(|(i, s)| {
-                self.requests[**i].method == method && s.send(push.clone()).is_ok()
-            })
+        self.subscribers.values()
+            .filter(|(name, tx)| name == method && tx.send(push.clone()).is_ok())
             .count()
     }
     pub fn publish(&mut self, method: &str, msg: &impl Message) -> usize {
@@ -662,20 +679,11 @@ impl Mock {
                     .token
                     .as_ref()
                     .is_none_or(|token| auth == format!("Bearer {token}"));
-                let id = st.requests.len();
-                st.requests
-                    .push(Record {
-                        method: method.into(),
-                        websocket,
-                        authorized,
-                        payload: vec![],
-                        status: None,
-                        cancelled: false,
-                    });
+                let id = st.begin(method, websocket, authorized);
                 let delay = st.delay;
                 drop(st);
                 if !authorized {
-                    shared.lock().unwrap().requests[id].status = Some(16);
+                    shared.lock().unwrap().update(id, |r| r.status = Some(16));
                     if websocket {
                         ws::send(
                             s.get_mut(),
@@ -692,8 +700,8 @@ impl Mock {
                         Ok(payload) => payload,
                         Err(e) => {
                             let mut state = shared.lock().unwrap();
-                            state.requests[id].cancelled = true;
-                            state.requests[id].status = Some(1);
+                            state.update(id, |r| r.cancelled = true);
+                            state.update(id, |r| r.status = Some(1));
                             return Err(e);
                         }
                     }
@@ -703,7 +711,7 @@ impl Mock {
                     match frames(&r.body).as_deref() {
                         Ok([(0, b)]) => b.to_vec(),
                         _ => {
-                            shared.lock().unwrap().requests[id].status = Some(3);
+                            shared.lock().unwrap().update(id, |r| r.status = Some(3));
                             return reply(s, Err((3, "invalid envelope".into())));
                         }
                     }
@@ -712,23 +720,23 @@ impl Mock {
                     let start = Instant::now();
                     while start.elapsed() < delay {
                         if !matches!(readable(s), Ok(false)) {
-                            shared.lock().unwrap().requests[id].cancelled = true;
+                            shared.lock().unwrap().update(id, |r| r.cancelled = true);
                             return Ok(());
                         }
                     }
                 }
                 let mut st = shared.lock().unwrap();
-                st.requests[id].payload = payload.clone();
+                st.update(id, |r| r.payload = payload.clone());
                 if !STREAMS.contains(&method) {
                     if websocket {
-                        st.requests[id].status = Some(12);
+                        st.update(id, |r| r.status = Some(12));
                         drop(st);
                         return ws::send(s.get_mut(), false, 8, &[]);
                     }
                     let result = st.unary(method, &payload);
-                    st.requests[id].status = Some(
+                    st.update(id, |r| r.status = Some(
                         result.as_ref().err().map_or(0, |v| v.0),
-                    );
+                    ));
                     drop(st);
                     return reply(s, result);
                 }
@@ -737,17 +745,42 @@ impl Mock {
                     tx.send(Push::Bytes(frame(0, &data))).unwrap();
                     *st.initial.entry(method.into()).or_default() += 1;
                 }
-                st.requests[id].status = Some(0);
+                st.update(id, |r| r.status = Some(0));
                 *st.opens.entry(method.into()).or_default() += 1;
-                st.subscribers.insert(id, tx);
+                st.subscribers.insert(id, (method.into(), tx));
                 drop(st);
                 let result = stream(s, websocket, rx);
                 let mut st = shared.lock().unwrap();
                 st.subscribers.remove(&id);
-                st.requests[id].cancelled = result.unwrap_or(true);
+                st.update(id, |r| r.cancelled = result.unwrap_or(true));
                 Ok(())
             },
         )?;
         Ok(Self { state, server })
     }
+}
+
+#[test]
+fn clear_live_history() {
+    let mut state = State::default();
+    let old = state.begin("SubscribeLog", true, true);
+    let (tx, rx) = mpsc::channel();
+    state.subscribers.insert(old, ("SubscribeLog".into(), tx));
+    state.requests.clear();
+    assert_eq!(state.active("SubscribeLog"), 1);
+    assert_eq!(state.push("SubscribeLog", Push::Bytes(vec![7])), 1);
+    assert!(matches!(rx.try_recv(), Ok(Push::Bytes(v)) if v == [7]));
+    let fresh = state.begin("SubscribeStatus", false, true);
+    let (tx, other) = mpsc::channel();
+    state.subscribers.insert(fresh, ("SubscribeStatus".into(), tx));
+    state.update(old, |r| r.cancelled = true);
+    state.update(fresh, |r| r.status = Some(0));
+    assert!(!state.requests[0].cancelled);
+    assert_eq!(state.requests[0].status, Some(0));
+    state.requests.clear();
+    assert_eq!(state.drop_subscriptions(None), 2);
+    assert!(matches!(other.try_recv(), Ok(Push::End)));
+    assert!(matches!(rx.try_recv(), Ok(Push::End)));
+    state.update(fresh, |r| r.status = Some(1));
+    assert!(state.requests.is_empty());
 }

@@ -31,7 +31,7 @@ pub fn wait_for(
         }
         thread::sleep(interval.min(timeout.saturating_sub(start.elapsed())));
     }
-    Err(ErrorKind::TimedOut.into())
+    Err(Error::new(ErrorKind::TimedOut, format!("wait elapsed {:?}, limit {timeout:?}", start.elapsed())))
 }
 pub fn check_window() -> Result<()> {
     let base = std::path::Path::new("/Users/apple/nodekeep-verify/86");
