@@ -128,6 +128,7 @@ impl Process {
                 .env_clear()
                 .env("HOME", &self.profile)
                 .env("TMPDIR", &self.profile)
+                .env("MAC_CHROMIUM_TMPDIR", &self.profile)
                 .args([
                     "-p",
                     &policy(&self.profile, version),
