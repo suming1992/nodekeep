@@ -14,7 +14,7 @@ README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
 THIRD_PARTY_NOTICES.md	727e51f1582fa5995ba625c49360aaf4c09319a9	保留 说明文档
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	46536d2c40f5dc778c97cc7b475dd8ad36549311	187 仅启用现有 web-sys 稳定画布、观察器和请求绑定
+app-rust/b/Cargo.toml	815619bf53df1e862373a48d2578088522a420eb	197 按需地球 cdylib，增开 WebGl2RenderingContext WebGlTexture WebGlProgram WebGlShader WebGlUniformLocation ImageBitmap Url
 app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
@@ -42,7 +42,6 @@ app-rust/b/web/lazy/background.jpg	dfb34bae0d4bae8029e733f3300331b9f710364c	保�
 app-rust/b/web/lazy/earth-day.webp	6cae7a552684175f23d0f98ee0904ca020010024	保留 原有配置、协议或静态资源
 app-rust/b/web/lazy/earth-night.webp	621105f0e0639956e479743cc0da68bae0eca5f6	保留 原有配置、协议或静态资源
 app-rust/b/web/lazy/earth-surface.webp	e07afb98f88b9faff57235169c741c41c27ab0f5	保留 原有配置、协议或静态资源
-app-rust/b/web/lazy/globe.js	9a8be9696abff863f462c15cdf0c4b0333abef41	197 地球航线、颜色、太阳与标签批算迁至 Rust，画布读取结果
 app-rust/b/web/lazy/land.webp	8f173309ca46e93e9e84af226c8d69c7add652ef	保留 原有配置、协议或静态资源
 app-rust/b/web/lazy/public-suffix.txt	47b382e03ba6e20a6f3f40706301ac45d5282c53	保留 原有配置、协议或静态资源
 app-rust/b/web/manifest.webmanifest	286d1c87717694581d1b55c6517d6d02174e987b	保留 原有配置、协议或静态资源

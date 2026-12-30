@@ -444,7 +444,11 @@ impl Card{
             if let Some(el)=e.target().and_then(|v|v.dyn_into::<Element>().ok())&&let Ok(new)=el.clone_node(){let _=el.replace_with_with_node_1(&new);}
             if retry{later(&c,1000,Card::start)}else{c.failed(false)}
         })?;
-        let renderer=run(&get(&modules,"0"),"mount",&[self.root.clone().into(),get(&modules,"1")]).await?;
+        let module=get(&modules,"0");
+        let opts:J=js_sys::Object::new().into();
+        set(&opts,"module",get(&modules,"1"));
+        call(&module,"initSync",&[opts])?;
+        let renderer=call(&module,"mount",&[self.root.clone().into()])?;
         if !self.live(){let _=call(&renderer,"close",&[]);return Ok(())}
         self.loss.replace(Some(lost));
         self.state.borrow_mut().renderer=renderer;

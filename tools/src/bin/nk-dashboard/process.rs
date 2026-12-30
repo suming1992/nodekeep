@@ -70,10 +70,12 @@ fn compile(stage: &Path, bindgen: &Path, version: &str) -> Result<()> {
     run(Command::new(bindgen).args(["--target", "web", "--no-typescript", "--out-dir"])
         .arg(stage).arg(target.join("wasm32-unknown-unknown/release/dashboard.wasm")))?;
     fs::create_dir(stage.join("lazy"))?;
-    run(Command::new("rustc").current_dir(APP).env("NODEKEEP_VERSION", &version)
-        .args(["+1.101.0", "--edition=2021", "--target", "wasm32-unknown-unknown", "--crate-type",
-            "cdylib", "-C", "opt-level=s", "-C", "lto=fat", "-C", "panic=abort", "globe/lib.rs", "-o"])
-        .arg(stage.join("lazy/earth.wasm")))?;
+    run(Command::new("cargo").current_dir(APP).env("NODEKEEP_VERSION", &version)
+        .args(["+1.101.0", "build", "--offline", "--locked", "--release", "--target",
+            "wasm32-unknown-unknown", "--example", "globe", "--target-dir"]).arg(&target))?;
+    run(Command::new(bindgen).args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(stage.join("lazy")).arg(target.join("wasm32-unknown-unknown/release/examples/globe.wasm")))?;
+    fs::rename(stage.join("lazy/globe_bg.wasm"), stage.join("lazy/earth.wasm"))?;
     check_lock()
 }
 

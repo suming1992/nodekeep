@@ -1,29 +1,11 @@
 use super::{acos,angle,cos,floor,pow,sin,K,PI};
 
-// Per instance, no allocator. One buffer is reused until a larger batch arrives.
+// Each renderer owns and reuses its input, dot and command buffers.
 // Five doubles per input row (lng,lat,width,up,down) plus direct flag.
 // Each output row holds x,y,r,label x/y. Commands are signed path id,x,y.
 // <= 72 moves/lines and <= 8 flow vertices per direction per route.
 const STRIDE:usize=6;
-const COMMANDS:usize=3*(72+16);
-const ROW:usize=STRIDE+5+COMMANDS;
-#[cfg(target_arch="wasm32")]
-static mut AREA:(usize,usize)=(0,0);
-
-#[cfg(target_arch="wasm32")]
-#[no_mangle]
-pub unsafe extern "C" fn reserve(n:usize)->usize{
-    use core::arch::wasm32::{memory_grow,memory_size};
-    if n==0 || n>isize::MAX as usize/(ROW*8){return 0}
-    if n>AREA.1{
-        let start=if AREA.0==0{memory_size::<0>()*65536}else{AREA.0};
-        let Some(end)=start.checked_add(n*ROW*8)else{return 0};
-        let extra=end.div_ceil(65536).saturating_sub(memory_size::<0>());
-        if extra!=0 && memory_grow::<0>(extra)==usize::MAX{return 0}
-        AREA=(start,n);
-    }
-    AREA.0
-}
+pub const COMMANDS:usize=3*(72+16);
 
 struct Scene{
     flat:bool,home:f64,src:f64,d:f64,w:f64,h:f64,tx:f64,ty:f64,
@@ -38,15 +20,15 @@ impl Scene{
         let lat=lat*(PI/180.);
         let dx=lng*2./PI;
         let dy=(lat-self.src)*2./PI;
-        let arch=if self.flat{(unsafe{pow(dx*dx+dy*dy,0.5)}*0.14).min(0.45)}else{0.};
-        let a=unsafe{[0.,sin(self.src),cos(self.src)]};
-        let b=unsafe{[cos(lat)*sin(lng),sin(lat),cos(lat)*cos(lng)]};
-        let theta=unsafe{acos((a[1]*b[1]+a[2]*b[2]).clamp(-1.,1.))};
-        let total=unsafe{sin(theta)};
+        let arch=if self.flat{(pow(dx*dx+dy*dy,0.5)*0.14).min(0.45)}else{0.};
+        let a=[0.,sin(self.src),cos(self.src)];
+        let b=[cos(lat)*sin(lng),sin(lat),cos(lat)*cos(lng)];
+        let theta=acos((a[1]*b[1]+a[2]*b[2]).clamp(-1.,1.));
+        let total=sin(theta);
         let [sy,cy]=self.yaw;
         let [sp,cp]=self.pitch;
         let d=self.d;
-        move|t|unsafe{
+        move|t|{
             let wave=sin(PI*t);
             let (x,y,z,visible)=if self.flat{
                 (dx*t+self.tx,self.src*2./PI+dy*t+2.*arch*t*(1.-t)+self.ty,0.006+0.02*wave,true)
@@ -67,7 +49,7 @@ impl Scene{
 
     fn draw(&self,rows:&[f64],dots:&mut[f64],commands:&mut[f64])->usize{
         let scale=1.-if self.flat{(self.d/self.base-0.35)/0.8}else{(self.d-2.65)/4.85};
-        let cap=unsafe{floor(self.w*self.h/5500.)}.clamp(3.,64.);
+        let cap=floor(self.w*self.h/5500.).clamp(3.,64.);
         let limit=(3.5+(cap-3.)*scale*scale) as usize;
         let mut used=[[0.;3];64];let mut labels=0;
         let mut cursor=0;
@@ -143,28 +125,18 @@ impl Scene{
         cursor
     }
 }
-
-#[cfg(target_arch="wasm32")]
-#[no_mangle]
-pub unsafe extern "C" fn routes(n:usize,home:f64,src:f64,flat:bool,yaw:f64,pitch:f64,d:f64,w:f64,h:f64,tx:f64,ty:f64,base:f64,phase:f64)->usize{
-    if n==0||n>AREA.1{return 0}
-    let buf=core::slice::from_raw_parts_mut(AREA.0 as *mut f64,n*ROW);
-    let (rows,out)=buf.split_at_mut(n*STRIDE);
-    let (dots,commands)=out.split_at_mut(n*5);
+pub fn routes(rows:&[f64],dots:&mut[f64],commands:&mut[f64],home:f64,src:f64,flat:bool,yaw:f64,pitch:f64,d:f64,w:f64,h:f64,tx:f64,ty:f64,base:f64,phase:f64)->usize{
     let scene=Scene{flat,home,src,d,w,h,tx,ty,base,phase,yaw:[sin(yaw),cos(yaw)],pitch:[sin(pitch),cos(pitch)]};
     scene.draw(rows,dots,commands)
 }
 
-static mut SUN:[f64;3]=[0.;3];
-#[no_mangle]
-pub unsafe extern "C" fn sun(day:f64,minutes:f64,home:f64,az:f64,tilt:f64)->*const f64{
+pub fn sun(day:f64,minutes:f64,home:f64,az:f64,tilt:f64)->[f64;3]{
     let g=2.*PI/365.*(day-1.5);
     let eq=229.18*(0.000075+0.001868*cos(g)-0.032077*sin(g)-0.014615*cos(2.*g)-0.040849*sin(2.*g));
     let dec=0.006918-0.399912*cos(g)+0.070257*sin(g)-0.006758*cos(2.*g)+0.000907*sin(2.*g)-0.002697*cos(3.*g)+0.00148*sin(3.*g);
     let lon=PI-(minutes+eq)*PI/720.-home+az;
     let y=sin(dec);let z=cos(dec)*cos(lon);
-    SUN=[cos(dec)*sin(lon),y*cos(tilt)-z*sin(tilt),y*sin(tilt)+z*cos(tilt)];
-    (&raw const SUN).cast()
+    [cos(dec)*sin(lon),y*cos(tilt)-z*sin(tilt),y*sin(tilt)+z*cos(tilt)]
 }
 
 #[cfg(test)]
@@ -202,7 +174,7 @@ mod tests{
     #[test]
     fn unit_sun(){
         for day in [1.,91.,182.,275.,366.]{
-            let xyz=unsafe{core::slice::from_raw_parts(sun(day,720.,0.3,0.2,0.1),3)};
+            let xyz=sun(day,720.,0.3,0.2,0.1);
             assert!((xyz.iter().map(|x|x*x).sum::<f64>()-1.).abs()<1e-12);
         }
     }
