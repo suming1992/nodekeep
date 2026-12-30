@@ -3,7 +3,7 @@
 ## Earth textures
 
 The Earth day, night, bump, roughness, and cloud textures in
-`src/assets/images/earth/` are resized/combined derivatives of the Solar System
+`app-rust/b/web/lazy/` are resized/combined derivatives of the Solar System
 Scope planet textures. `background.jpg` preserves the downloaded 2K stars image.
 
 - Source: https://www.solarsystemscope.com/textures/

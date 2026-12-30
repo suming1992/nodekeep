@@ -12,25 +12,6 @@ CHANGELOG.md	cdc015efe64e324fa68b4adc28448a5e8702336f	保留 说明文档
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
 README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
 THIRD_PARTY_NOTICES.md	727e51f1582fa5995ba625c49360aaf4c09319a9	保留 说明文档
-app-rust/a/.gitignore	a742227c7a841ddce1eb889d35d137844d551353	保留 原有配置、协议或静态资源
-app-rust/a/Cargo.lock	53370537b80f24d662f66fce71bc4a2015dcfc82	保留 原有配置、协议或静态资源
-app-rust/a/Cargo.toml	5df980c52690c804038979a9034e5079f9ca5400	保留 原有配置、协议或静态资源
-app-rust/a/README.md	792389366a21c94a08492413306fb9134c874e7d	保留 说明文档
-app-rust/a/build.sh	98e8816a296b20f8e4b5774f2c94d2d2b128d70b	11 原型构建或启动
-app-rust/a/globe/Cargo.toml	5b2fd1b3a55ee6c46e534b88b88bcaad2f59c2a0	保留 原有配置、协议或静态资源
-app-rust/a/globe/src/earth.frag	a4d092677194fc1a06f79dfc48d1566af50e2ad2	保留 GPU 着色器
-app-rust/a/globe/src/earth.vert	94134651ab13be46696ebcee1dd2c5a1cd44c852	保留 GPU 着色器
-app-rust/a/globe/src/panel.html	121ceb6adb1013658eb05935dedee2554e198646	保留 页面骨架含原内联块
-app-rust/a/scene/Cargo.toml	0e8dedce9e324cccae6101ea184f77f67e6eb167	保留 原有配置、协议或静态资源
-app-rust/a/shell/Cargo.toml	164bc6e718593338a562a3df0e6b5fe269b6f937	保留 原有配置、协议或静态资源
-app-rust/a/shell/src/charts.html	8e7b42e2832e5a9f6bf8c95e11c8fc8d8ee517ac	保留 页面骨架含原内联块
-app-rust/a/shell/src/overlays.html	30d6d4f83d67e5c5289b2285ed7859ad74380edf	保留 页面骨架含原内联块
-app-rust/a/shell/src/reorder.html	9904aa63c8fe0fef5e1797f8074b054fab03b28e	保留 页面骨架含原内联块
-app-rust/a/shell/src/table.html	af9572488ede149a00eb7c2d6780dfa9667bdfc0	保留 页面骨架含原内联块
-app-rust/a/shell/src/topology.tsv	75693d2f806807c927a4653223b55a2d1e536b09	保留 原有配置、协议或静态资源
-app-rust/a/web/boot.js	ccb8d894cdf3b31d1f6ea757da42a2f730070f82	11 原型构建或启动
-app-rust/a/web/index.html	ba0c185dcfe0dd4ee834aa2f3a4c5a11a8758a7a	保留 页面骨架含原内联块
-app-rust/a/web/style.css	9f19b3f58697c9e28391d8dfea98bb8925ee30f9	保留 页面样式
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.toml	d8777d394364315bdc2a5b64e3c6b9064dbc5d03	保留 原有配置、协议或静态资源
@@ -79,7 +60,7 @@ docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档
 docs/release-notes.md	88f59c1b3ea7a46bdd7a31ad5c589d10d6e5d1e5	保留 说明文档
 docs/release-process.md	0e1f9684c822cd7c0e64b42c66afbce65b80640e	保留 说明文档
-public/THIRD_PARTY_NOTICES.md	15f5075c7e20aad0d5892d97a823ba670f07e684	保留 说明文档
+public/THIRD_PARTY_NOTICES.md	b39fa222b29e7abb2be001f4467194a4d1f5c6a2	保留 说明文档
 public/apple-touch-icon.png	1686aab84b9a9a7ae7c2e13462d3054ed3c22d86	保留 原有配置、协议或静态资源
 public/favicon-dark.svg	dfc5f2639c1f1ad54d9ce9c68a72932cebbbb909	保留 原有配置、协议或静态资源
 public/favicon.ico	eecfa4b7e9c1b174626b85f5ba7b435a7707dfcd	保留 原有配置、协议或静态资源
@@ -96,7 +77,4 @@ rust/Cargo.lock	4228ed54490a39f4596019cb353bd102afdda345	保留 原有配置、�
 rust/Cargo.toml	cf08d480ad10cb5e9e969d58139692c9d05b0053	保留 原有配置、协议或静态资源
 rust/LOG-CORE-CONTRACT.md	10396ca0c73fb727412eed40a3650efc49926b70	保留 说明文档
 scripts/nk-archive-verify.mjs	230de1f2121bb866ca736d796cc42642aeb5d9cc	1 归档对照基准
-src/assets/images/earth/earth-day.webp	6cae7a552684175f23d0f98ee0904ca020010024	保留 原有配置、协议或静态资源
-src/assets/images/earth/earth-night.webp	621105f0e0639956e479743cc0da68bae0eca5f6	保留 原有配置、协议或静态资源
-src/assets/images/earth/earth-surface.webp	e07afb98f88b9faff57235169c741c41c27ab0f5	保留 原有配置、协议或静态资源
 vendor/sing-box/daemon/started_service.proto	ed5f9f012cd454ea5be6d2df0c6541fe4fc3f985	保留 原有配置、协议或静态资源
