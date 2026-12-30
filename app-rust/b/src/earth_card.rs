@@ -364,7 +364,7 @@ impl Card{
             }
             if s.flat{self.flag(name,"","");return}
             if s.sky=="error"{self.flag(name,error,name);return}
-            if s.sky=="loading"{return}
+            if s.sky=="loading"{self.flag(name,waiting,"");return}
             s.sky="loading";
         }
         let id=if sky{&mut s.sky_id}else{&mut s.mask_id};
