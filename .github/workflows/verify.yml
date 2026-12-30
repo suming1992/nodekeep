@@ -45,8 +45,11 @@ jobs:
           rustup toolchain install 1.101.0 --profile minimal
           cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml
           cargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml
+          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml
       - name: Test all tools and parse the three workflows offline
         run: |
           set -euo pipefail
           cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
           cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml
+          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee "$RUNNER_TEMP/browser-data.log"
+          grep -Fq 'test result: ok. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/browser-data.log"

@@ -259,8 +259,8 @@ fn verify_contract(text: &str) -> Option<()> {
     for (step, cmd) in steps[2..6].iter().zip(commands) {
         if step["run"].as_str()? != cmd { return None; }
     }
-    if steps[7]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\n"
-        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\n" {
+    if steps[7]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n"
+        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\ngrep -Fq 'test result: ok. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\n" {
         return None;
     }
     let checks = steps[6]["run"].as_str()?;
@@ -282,5 +282,22 @@ fn r234_verify_runs_both_suites() {
         let bad = VERIFY.replacen(from,"true",1);
         assert_ne!(bad,VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
+    }
+}
+
+#[test]
+fn browser_data_contract() {
+    for (label, old, new) in [
+        ("remove fetch", "          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n", ""),
+        ("remove test", "          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n", ""),
+        ("remove count", "          grep -Fq 'test result: ok. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\n", ""),
+        ("wrong count", "8 passed", "7 passed"),
+        ("ignored", "--exact", "--ignored --exact"),
+        ("missing name", " mock::golden_frames", ""),
+    ] {
+        let changed = VERIFY.replacen(old, new, 1);
+        assert_ne!(changed, VERIFY, "{label}");
+        assert!(verify_contract(&changed).is_none(), "{label}");
+        println!("rejected: {label}");
     }
 }

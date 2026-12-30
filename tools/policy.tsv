@@ -6,7 +6,7 @@
 .github/ISSUE_TEMPLATE/config.yml	3ba13e0cec6cbbfd462e9ebf529dd2093148cd69	保留 原有配置、协议或静态资源
 .github/workflows/dashboard-local.yml	68b91c435ff88bf5c9c0dc468475c1a56ed88f39	2/4 已有自动化整件锁定
 .github/workflows/release.yml	16bf763115f61e0558f43787845f4d3ebe895ac9	4 Rust 只读预检与离线流程测试
-.github/workflows/verify.yml	9e05aa6f970580345f1151001e636a70abeee7e3	4 Rust 只读预检与离线流程测试
+.github/workflows/verify.yml	02249322b89454b6a106efa4073d3b2cff268fad	6 Rust 只读预检、流程和八项纯数据测试
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
 .husky/pre-commit	cb2c84d5c3c6cf8a76a3f007b875398b854369ca	6 既有提交检查
 .lintstagedrc.yaml	06e50ab7f9085decfc1e2ea4933c2a06c46e6cd5	保留 原有配置、协议或静态资源

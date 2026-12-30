@@ -21,7 +21,7 @@ const PINS: &[(&str, &str)] = &[
     ("tools/tests/browser/Cargo.lock", "28ac6e5abfb2d58297fdb00dec69441d16e074df"),
     (PROCESS, PROCESS_BLOB),
     (GET, GET_BLOB),
-    (VERIFY, "9e05aa6f970580345f1151001e636a70abeee7e3"),
+    (VERIFY, "02249322b89454b6a106efa4073d3b2cff268fad"),
     (".github/workflows/release.yml", "16bf763115f61e0558f43787845f4d3ebe895ac9"),
     ("tools/tests/workflows/Cargo.toml", "3454af57b436584fdbbd70c43edb02d971c58834"),
     ("tools/tests/workflows/Cargo.lock", "1eb1f51e01a2301c9453a8636453d879b07b6fdc"),
