@@ -1,23 +1,14 @@
-> **Supports sing-box 1.14+ native gRPC-Web API only** (no Mihomo/Clash API, sing-box Clash compatibility, or DAE).
->
-> **Using Mihomo or Clash API?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.0 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to the `v3.32.5` URL above.
->
-> **Verification status:** Tested locally on an Apple Silicon Mac against official sing-box 1.14.12 (logs, connections/closing, proxy switching, latency tests, reconnect, and upgrade/rollback from `beta.14` and `v3.32.5`). UI checked in Microsoft Edge, macOS Safari, and iPhone Simulator. Not yet tested on a real iPhone, Windows, Android, Firefox, mobile landscape, phone home-screen installation, or remote/public proxy nodes.
+**NodeKeep v4.0.1** supports only the native sing-box 1.14+ gRPC-Web API. If you use Mihomo, the Clash API, or DAE, stay on [v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5).
 
-## What changed
+## Fixes
 
-- **NodeKeep v4.0.0** ships the full Rust/WASM edition as `nodekeep-dist.zip` (about 9.8 MB archive stored uncompressed, 9.7 MB extracted; final sizes follow the published package). Existing backends, passwords, language, theme, background, and icon settings carry over automatically without clearing browser data.
-- Log messages, search, and exports no longer include terminal color codes (ANSI escape sequences), and log type filtering works properly.
-- Shows offline state with the last updated timestamp instead of "Connected" while LAN backends keep working; prompts and auto-reconnects after ~15 s when a backend stops responding.
-- For installed apps, clicking the **Refresh** button once updates to the new version (reloads when offline).
-- Removed the initial loading/dark-mode flash and the "Back to Vue" switch.
-- Bundles MiSans, Sarasa UI SC, Fira Sans, and flag fonts (PingFang is not bundled); notices are under **Settings -> General -> About -> Licenses and third-party notices**.
+- With search, quick exclusions, or a source IP filter active, a batch disconnect now closes only the selected connections. In v4.0.0 and earlier, it could also close new connections that should have been excluded.
+- Reconnecting no longer clears a paused log list.
+- A successful disconnect no longer clears an earlier failure message. If a disconnect fails after you switch pages, you still see the error.
+- GeoIP database download errors no longer cover the connections table header.
 
-## Before switching
+## Upgrading from v4.0.0
 
-- Replace the entire `dist/` directory at once, keep missing scripts returning HTTP 404, and do not let proxies rewrite HTML.
-- After switching online, wait a few seconds and refresh 1 to 2 times (do not clear site data).
-- In the **Earth** view, download the city database once (~62 MB); the old database (~130 MB) stays in browser storage.
-- Keep your previous verified directory for rollback (changes made in `v4.0.0` are not written back to older versions).
+Replace the entire `dist/` directory in one step. Open the dashboard online, wait a few seconds, then refresh once or twice. If sing-box manages the dashboard and follows the latest release, it will install this version automatically at the next update check.
 
-NodeKeep is based on [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso (MIT License).
+The fixes were tested locally on an Apple Silicon Mac in Microsoft Edge using official sing-box 1.14.12 and simulated backends. Testing did not cover a physical iPhone, Windows, Android, Firefox, or remote proxy nodes.

@@ -4,28 +4,28 @@
   <img src="./app-rust/b/web/icons/pwa-512x512.png" alt="NodeKeep Logo" width="112" height="112">
 </p>
 
-<p align="center"><strong>sing-box 1.14+ native gRPC-Web dashboard (Rust edition, v4.0.0)</strong></p>
+<p align="center"><strong>sing-box 1.14+ native gRPC-Web dashboard (Rust edition, v4.0.1)</strong></p>
 
-> **Important compatibility notice:** **NodeKeep v4.0.0 supports only the sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Mihomo/Clash API, sing-box Clash compatibility, and DAE are **not** supported.
+> **Important compatibility notice:** **NodeKeep v4.0.1 supports only the sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Mihomo/Clash API, sing-box Clash compatibility, and DAE are **not** supported.
 >
-> - **Using Mihomo or Clash API?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.0 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to `https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip`.
+> - **Using Mihomo or Clash API?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.1 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to `https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip`.
 >
-> **Verification status:** Tested locally on an Apple Silicon Mac against official sing-box 1.14.12, covering logs, connections and closing, switching proxies, latency tests, disconnect/reconnect, and upgrading/rolling back from `beta.14` and `v3.32.5`. The UI was also checked in Microsoft Edge, macOS Safari, and the iPhone Simulator. Not yet tested on a real iPhone, Windows, Android, Firefox, mobile landscape, phone home-screen installation, or remote/public proxy nodes.
+> **Verification status:** The fixes were tested locally on an Apple Silicon Mac in Microsoft Edge using official sing-box 1.14.12 and simulated backends. Testing did not cover a physical iPhone, Windows, Android, Firefox, or remote proxy nodes.
 
-NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Version `4.0.0` is the full Rust/WASM edition of NodeKeep, continuing the MIT-licensed fork of [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso.
+NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Version `4.0.1` is the full Rust/WASM edition of NodeKeep, continuing the MIT-licensed fork of [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso.
 
 ## Quick start
 
 To let sing-box download and serve NodeKeep, skip to [Option B](#option-b-let-sing-box-host-nodekeep). To serve NodeKeep yourself, follow these steps and use [Option A](#option-a-serve-nodekeep-yourself).
 
-1. **Download** `nodekeep-dist.zip`, `nodekeep-dist.zip.sha256`, and `dist-build-info.txt` from [v4.0.0](https://github.com/suming1992/nodekeep/releases/tag/v4.0.0).
+1. **Download** `nodekeep-dist.zip`, `nodekeep-dist.zip.sha256`, and `dist-build-info.txt` from [v4.0.1](https://github.com/suming1992/nodekeep/releases/tag/v4.0.1).
 2. **Verify** the SHA-256 checksum of `nodekeep-dist.zip` against `nodekeep-dist.zip.sha256`.
 3. **Extract** `nodekeep-dist.zip` and serve the entire `dist/` folder over HTTP/HTTPS (do not open `index.html` via `file://`).
 4. **Connect** by opening the dashboard URL, filling out the **Setup** form with your sing-box 1.14+ `api` service address and secret, and clicking **Submit**.
 
 ## Download and verification
 
-- Latest release (**v4.0.0**): <https://github.com/suming1992/nodekeep/releases/tag/v4.0.0>
+- Latest release (**v4.0.1**): <https://github.com/suming1992/nodekeep/releases/tag/v4.0.1>
 - Direct assets (Latest): [nodekeep-dist.zip](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip) | [nodekeep-dist.zip.sha256](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip.sha256) | [dist-build-info.txt](https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt)
 - Legacy multi-core release (**v3.32.5**, for Mihomo / Clash API / DAE): [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5) | [Pinned `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)
 - All releases: <https://github.com/suming1992/nodekeep/releases>
@@ -65,7 +65,7 @@ sha256sum -c nodekeep-dist.zip.sha256
 cat dist-build-info.txt
 ```
 
-Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.0` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
+Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.1` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
 
 Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. Do not place real API secrets in URLs, shared configs, or bookmarks.
 
@@ -130,7 +130,7 @@ Start sing-box and open `http://127.0.0.1:9090/dashboard/` locally or `http://<s
 The following behavior comes from the [sing-box 1.14.12 API documentation](https://github.com/SagerNet/sing-box/blob/v1.14.12/docs/configuration/service/api.md) and [dashboard source](https://github.com/SagerNet/sing-box/blob/v1.14.12/service/api/dashboard.go). We have not tested downloading NodeKeep directly from GitHub through sing-box or deploying it on a router.
 
 - **First download.** Choose a new, empty `dashboard.path`. A relative path resolves from the sing-box working directory. Give the account running sing-box write access to the dashboard directory and its parent directory. If the directory contains files but no readable `.etag`, sing-box serves those files as-is and skips downloads and automatic updates.
-- **Version.** The example follows the latest release. To pin v4.0.0, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.0/nodekeep-dist.zip>.
+- **Version.** The example follows the latest release. To pin v4.0.1, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.1/nodekeep-dist.zip>.
 - **GitHub access.** If sing-box cannot reach GitHub directly, add `"http_client": {"detour": "<outbound-tag>"}` inside `dashboard`, using the tag of an outbound that can reach GitHub.
 - **Failed download.** The next attempt is scheduled one `update_interval` (default `1d`) from the start of the failed attempt. Restarting sing-box retries immediately if the directory is missing or empty, or if a managed update is already due.
 - **Changing the URL.** Restart sing-box after changing `download_url` for the new URL to take effect. For a managed installation, sing-box schedules the next check from the modification time of `.etag`. Changing `download_url` alone does not force an immediate download. Wait for the next check or restart with a new, empty `path`.
@@ -164,7 +164,7 @@ To switch, reorder, add, edit, or delete backends later, open the backend select
 - **Timed out**: the backend did not respond in time; verify reachability, firewall rules, or reverse-proxy timeouts.
 - **Protocol mismatch**: the server responded, but it is not the sing-box native gRPC-Web API, or **Secondary path (optional)** is wrong. Legacy Clash/Mihomo/DAE endpoints are not supported.
 
-## Upgrading from beta.14 or v3.32.5
+## Upgrading from v4.0.0, beta.14, or v3.32.5
 
 Serve `dist/` from the same protocol, host, port, and directory path so existing browser settings carry over automatically without clearing site data (backends, passwords, language, theme, background image, and icon settings are preserved in place; old data is not modified).
 
@@ -184,10 +184,10 @@ After replacing files online:
 
 ## Rollback
 
-Keep your complete previous verified directory (`beta.14` or `v3.32.5`) before upgrading.
+Keep your complete previous verified directory (`v4.0.0`, `beta.14`, or `v3.32.5`) before upgrading.
 
 - Replace the entire directory with the previous verified package in one step.
-- **Do not clear browser site data.** Your previous backends, passwords, and settings remain intact, though changes made in `v4.0.0` are not written back to older versions.
+- **Do not clear browser site data.** Your previous backends, passwords, and settings remain intact, though changes made in the Rust edition are not written back to `beta.14` or `v3.32.5`.
 - Refresh while online, then check which version opens offline before relying on it.
 
 ## Known limitations
@@ -196,9 +196,10 @@ Keep your complete previous verified directory (`beta.14` or `v3.32.5`) before u
 - If you upgraded from `v3.32.5` to `v4.0.0` and later roll back to `beta.14`, you may see `beta.14` online after refreshing but still open `v4.0.0` offline. The `beta.14` service worker does not take over the other script name.
 - Plain HTTP LAN addresses do not enable offline caching; simply refresh after swapping files.
 - Open tabs from a previous version may fail to load on-demand assets (such as Earth) after a swap or rollback; refresh those tabs.
-- New connections may appear up to ~0.25 s late and cannot be batch-closed until shown.
-- Pausing while the GeoIP database is still downloading can leave the disconnect button disabled.
-- After reconnecting, logs reflect what the backend resends; a paused log list may become empty.
+- New connections may take up to about 0.25 seconds to appear. A filtered batch disconnect can miss connections that are not yet visible.
+- When a search or quick exclusion is active, batch disconnect is disabled while the GeoIP databases download. It becomes available again when the download succeeds or fails, even if the list is paused.
+- With no filters active, disconnecting all connections while the list is paused also closes connections that arrived during the pause.
+- After reconnecting, unpaused logs reflect what the backend resends.
 
 For additional edge cases, offline switching details, and unverified scenarios, see [docs/offline-switch.md](docs/offline-switch.md).
 
