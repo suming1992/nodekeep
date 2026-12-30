@@ -64,6 +64,9 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
             "(allow process-exec* (literal \"{VERSIONS}/{version}/Helpers/{helper}.app/Contents/MacOS/{helper}\"))\n"
         ));
     }
+    rules.push_str(&format!(
+        "(allow process-exec* (literal \"{VERSIONS}/{version}/Helpers/chrome_crashpad_handler\"))\n"
+    ));
     rules.push_str(r#"
 (deny process-exec* (regex #"/GoogleUpdater\.app/"))
 (deny file-read* file-read-data file-write* (regex #"/[Kk]eychains/") (regex #"\.keychain(-db)?($|-)"))
@@ -258,7 +261,7 @@ fn offline_policy() {
     }
     let v = checked_version(Path::new("123.0.4.5")).unwrap();
     let rules = policy(Path::new("/private/tmp/nodekeep-test-1-2"), v);
-    assert_eq!(rules.matches("(allow process-exec*").count(), 9);
+    assert_eq!(rules.matches("(allow process-exec*").count(), 10);
     assert!(rules.contains(&format!("(allow process-exec* (literal \"{CHROME}\"))")));
     for suffix in ["GPU", "Renderer", "Aperitif", "Aperitif GPU", "Aperitif Renderer", "Aperitif Alerts", "Alerts"] {
         let name = format!("Google Chrome Helper ({suffix})");
