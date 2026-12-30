@@ -38,58 +38,32 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 ### 公开前由审查官独立复核
 
-群主于 2026-12-31 决定移除最后一个独立 JS 核包脚本，改用系统工具复核并与锁定原件逐字节比较。Rust 打包核验和预检照旧，自动公开仍禁用。先用 `shasum -a 256 "$OUTER"` 和 `wc -c < "$OUTER"` 对照锁定外层摘要、大小，用 `unzip -t "$OUTER"` 和 `unzip -Z -v "$OUTER"` 核实完整性、路径、类型、模式和范围。只在上述三件名称唯一、均为根目录常规文件时提取到新的只读保管目录 LOCK。核实三件摘要与独审记录和预检锁一致。
+群主于 2026-12-31 决定移除独立 JS 核包脚本，改用系统工具和锁定原件人工复核。Rust 核包与预检照常，自动公开仍禁用。**逐行执行并记录结果，失败、不符或无法确认就停。**
 
-使用 Bash。LOCK 为锁定原件的绝对目录。分别将 ZIP_URL、SUM_URL、INFO_URL 设为本次待公开的三个附件各自的匿名 HTTPS 下载地址，逐一核实来源和附件身份。不要使用本机包、其他版本或 Latest。若草稿等无法匿名访问，立即停止，不得先公开再补验、带凭据重试或更改公开锁。以下变量从锁定记录抄入，不从下载件生成。SHA 为 main 完整提交，SHORT 为其 7 至 12 位前缀，VERSION 不带 v，LICENSE_SHA、NOTICES_SHA、MANIFEST_SHA 为许可、声明与清单摘要。ZIP_SHA、SUM_SHA、INFO_SHA 依次为上表三件各自的 SHA-256。
+审查官在全新空目录中使用自己的只读 GitHub 登录。将示例编号 `123456789` 换成锁定的制品 ID，将 `/Volumes/Release/LOCK` 换成发布工程师独立锁定的三份原件所在目录。禁止用审查官本次下载包的解压件或其副本充当原件。
 
-```bash
-(
-  set -euo pipefail
-  work=$(mktemp -d)
-  echo "$work"
-  cd "$work"
-  zip=nodekeep-dist.zip
-  sum=$zip.sha256
-  info=dist-build-info.txt
-  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$zip" "$ZIP_URL"
-  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$sum" "$SUM_URL"
-  curl -q -fsSL --proto '=https' --proto-redir '=https' -o "$info" "$INFO_URL"
-  shasum -a 256 "$zip" "$sum" "$info"
-  printf '%s  %s\n' "$ZIP_SHA" "$zip" "$SUM_SHA" "$sum" "$INFO_SHA" "$info" > locked.sha256
-  shasum -a 256 -c locked.sha256
-  cmp "$LOCK/$zip" "$zip"
-  cmp "$LOCK/$sum" "$sum"
-  cmp "$LOCK/$info" "$info"
-  printf '%s  %s\n' "$ZIP_SHA" "$zip" | cmp - "$sum"
-  unzip -t "$zip"
-  unzip -Z -v "$zip" > entries.txt
-  unzip -Z -1 "$zip" > names.txt
-  awk '!/^dist\// || seen[$0]++ {exit 1} !/\/$/ {n++} END {print n; if(n!=242) exit 1}' names.txt
-  [[ $SHA =~ ^[0-9a-f]{40}$ && $SHORT =~ ^[0-9a-f]{7,12}$ && $SHA == "$SHORT"* ]]
-  cmp - "$info" <<END
-package_name=nodekeep
-checkout_head=$SHA
-short_sha=$SHORT
-event_sha=$SHA
-pr_head=
-ref=refs/heads/main
-event_name=workflow_dispatch
-repository=suming1992/nodekeep
-version=$VERSION
-dist_file_count=242
-license_sha256=$LICENSE_SHA
-third_party_notices_sha256=$NOTICES_SHA
-dist_manifest_sha256=$MANIFEST_SHA
-dist_zip_name=nodekeep-dist.zip
-dist_zip_sha256=$ZIP_SHA
-distributable=true
-distribution_channel=stable
-distribution_note=Stable main build. Publication requires independent review and approval.
-END
-)
-```
+| 单独执行的命令 | 人工核对 |
+| --- | --- |
+| `gh api repos/suming1992/nodekeep/actions/artifacts/123456789/zip > outer.zip` | 成功取得指定制品 |
+| `shasum -a 256 outer.zip` | 与锁定的外层 SHA-256 一致 |
+| `wc -c < outer.zip` | 与锁定的外层字节数一致 |
+| `unzip -t outer.zip` | 完整性检查无错误 |
+| `unzip -Z -v outer.zip` | 仅上表三件，根目录常规文件，无重名 |
+| `mkdir review` | 成功新建空目录 |
+| `unzip outer.zip -d review` | 仅解出三件 |
+| `cd review` | 进入新解压目录 |
+| `shasum -a 256 nodekeep-dist.zip` | 与锁定的面板包摘要一致 |
+| `shasum -a 256 nodekeep-dist.zip.sha256` | 与校验文件自身的锁定摘要一致 |
+| `shasum -a 256 dist-build-info.txt` | 与锁定的构建信息摘要一致 |
+| `unzip -t nodekeep-dist.zip` | 全部条目通过 |
+| `unzip -Z -t nodekeep-dist.zip` | 文件数与锁定数一致（v4.0.1 为 242） |
+| `unzip -Z -v nodekeep-dist.zip` | 逐项对照清单，限 dist/ 内常规文件，无重复、大小写冲突、加密或压缩 |
+| `cmp nodekeep-dist.zip /Volumes/Release/LOCK/nodekeep-dist.zip` | 无输出且成功 |
+| `cmp nodekeep-dist.zip.sha256 /Volumes/Release/LOCK/nodekeep-dist.zip.sha256` | 无输出且成功 |
+| `cmp dist-build-info.txt /Volumes/Release/LOCK/dist-build-info.txt` | 无输出且成功 |
+| `cat dist-build-info.txt` | 按文件核对表核全 18 项，版本、完整提交和短号、事件提交、文件数及摘要与锁定记录一致，原仓 refs/heads/main、workflow_dispatch、空 PR、stable、distributable 为 true |
 
-任一命令失败、缺值或无法核实就停。逐项复查 entries.txt 和 names.txt，核对清单、242 个常规文件、路径、大小写、类型、模式、无加密及全存储方式，归档记录。文件数变化须另审。独测中，单靠系统解压和条目检查会漏掉包尾多一个字节、只改本地头文件名、只改中央目录文件名。对照可信锁定摘要和原件可发现这三种字节变化。若原件本身已有缺陷，相同摘要和 cmp 一致也不能证明 ZIP 结构正确，仍须 Rust 核包和人工独审。
+单靠系统解压和条目检查可能漏掉包尾多一字节、只改本地头文件名、只改中央目录文件名。与可信原件逐字节比较能发现这些变化，但不能排除原件自身已有的结构缺陷。
 
 内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
@@ -105,7 +79,17 @@ Rust 命令为 `tools/target/debug/nk-release preflight`。预检核实 main、�
 
 release.yml 只做检查。独审通过且群主批准同一份锁定摘要后，发布工程师方可手动公开。先用能查看草稿的账号另查同名草稿，复查标签、发布和 main。存在冲突、无法核实或锁定内容变化时立即停止。
 
-发布工程师在锁定提交上创建新标签和新草稿，从锁定的制品 ID 取出上表三份文件，逐一核对摘要后原样上传，不重建、不改名。发布正文必须与锁定提交中的 `docs/release-notes.md` 完全一致。公开前再次核对草稿 ID、目标提交、正文和附件，确认没有其他同名草稿后，手动公开为正式 Latest。公开后匿名从固定版本地址重新下载三份文件，与锁定文件逐字节比较并归档核验结果。
+发布工程师在锁定提交上创建新标签和新草稿，从锁定的制品 ID 取出上表三份文件，逐一核对摘要后原样上传，不重建、不改名。发布正文必须与锁定提交中的 `docs/release-notes.md` 完全一致。公开前再次核对草稿 ID、目标提交、正文和附件，确认没有其他同名草稿后，手动公开为正式 Latest。
+
+公开后另在全新空目录中逐条匿名下载。将三处 `v4.0.1` 换成本次锁定标签。每条命令均应成功取得同名文件，无法匿名访问就停，不带凭据重试，不更改公开锁。
+
+| 单独执行的命令 | 预期文件 |
+| --- | --- |
+| `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/nodekeep-dist.zip` | nodekeep-dist.zip |
+| `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/nodekeep-dist.zip.sha256` | nodekeep-dist.zip.sha256 |
+| `curl -q -fsSL --proto '=https' --proto-redir '=https' -O https://github.com/suming1992/nodekeep/releases/download/v4.0.1/dist-build-info.txt` | dist-build-info.txt |
+
+在此目录逐条重做公开前清单中从 `shasum -a 256 nodekeep-dist.zip` 开始的检查。三份摘要分别与锁定值一致，三次 `cmp` 均无输出且成功。归档核验结果。
 
 ## 自动公开仍锁定
 
