@@ -272,6 +272,7 @@ fn lifecycle() -> Result<()> {
 #[ignore = "requires local guard"]
 fn boundaries() -> Result<()> {
     let busy = bind(None)?;
+    assert_eq!(busy.local_addr()?.ip(), Ipv4Addr::LOCALHOST);
     let port = busy.local_addr()?.port();
     assert!(bind(Some(port)).is_err());
     assert!(bind(Some(48099)).is_err());

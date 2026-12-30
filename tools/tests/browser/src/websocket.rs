@@ -167,6 +167,9 @@ pub fn receive(
 }
 #[test]
 fn rfc_sample() {
+    for (client, bytes) in [(true, &[130,128,1,2,3,4][..]), (false, &[130,0][..])] {
+        assert!(receive(&mut &bytes[..], client, |_, _| Ok(())).is_err());
+    }
     assert_eq!(accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     for n in [0, 1, 2, 3, 125, 126, 65536] {
         let data = vec![0xf1; n];

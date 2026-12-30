@@ -790,6 +790,10 @@ fn descendant_text(node: &Value) -> Result<String> {
 
 #[test]
 fn synthetic_dom_responses() -> Result<()> {
+    for url in ["https://outside.invalid/", "http://127.0.0.1:48100@outside.invalid/"] {
+        let event = json!({"params":{"request":{"url":url}}});
+        assert_eq!(intercept(&event, None, -1)["method"], "Fetch.failRequest");
+    }
     let result = json!({"node":{"nodeType":1, "childNodeCount":3, "children":[
         {"nodeType":3,"nodeValue":"NodeKeep "},
         {"nodeType":8,"nodeValue":"ignored"},
