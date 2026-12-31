@@ -72,6 +72,27 @@ fn save_symbols(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// The worker is built from the checkout at packaging time. Read its setup guard
+// there too, even when nk-dashboard was compiled before the checkout changed.
+// Fail closed if the guard is refactored instead of assuming fallback counts.
+fn check_manifest_counts(source: &str, required: &str, optional: &str) -> Result<()> {
+    let source: String = source.split_ascii_whitespace().collect();
+    let start = "letfiles=Object::entries(files.unchecked_ref());letoptional=Object::entries(optional.unchecked_ref());";
+    let (_, guard) = source.split_once(start).ok_or("missing worker manifest setup")?;
+    ensure!(!guard.contains(start), "ambiguous worker manifest setup");
+    let (files, lazy) = guard.strip_prefix("if!rules::version(&id)||files.length()!=")
+        .and_then(|s| s.split_once("{returnErr(J::NULL)}"))
+        .and_then(|(s, _)| s.split_once("||optional.length()!="))
+        .ok_or("unrecognized worker manifest guard")?;
+    for (label, json, limit) in [("required", required, files), ("optional", optional, lazy)] {
+        // Count object keys just as Object.entries does, including index.html.
+        let actual = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)?.len();
+        ensure!(actual.to_string() == limit,
+            "{label} manifest has {actual} entries, worker expects {limit}");
+    }
+    Ok(())
+}
+
 pub fn stage(config: &Config, bindings: &Path, out: &Path, fonts: Assets) -> Result<()> {
     let mut inputs = std::collections::BTreeMap::new();
     for base in [bindings, Path::new(if cfg!(test) { "../app-rust/b/web" } else { "app-rust/b/web" })] {
@@ -145,13 +166,35 @@ pub fn stage(config: &Config, bindings: &Path, out: &Path, fonts: Assets) -> Res
     let html = index.split_once("<html").ok_or("missing html")?.1.split_once('>').ok_or("invalid html")?.0;
     ensure!(html.split_whitespace().any(|s| s == format!("data-release=\"{release}\"")), "missing release");
     sums.push(format!("\"./index.html\":\"{}\"", sha256(index.as_bytes())));
+    let required = format!("{{{}}}", sums.join(","));
+    let source = fs::read_to_string(Path::new(APP).join("offline/worker/mod.rs"))?;
+    check_manifest_counts(&source, &required, &optional)?;
     let worker = replace(&worker, "'@OPTIONAL@'", 1, &optional)?;
-    let worker = replace(&worker, "'@CHECKSUMS@'", 1, &format!("{{{}}}", sums.join(",")))?;
+    let worker = replace(&worker, "'@CHECKSUMS@'", 1, &required)?;
     write(out, "index.html", index.as_bytes(), true)?;
     for name in ["sw.js", "nodekeep-beta-sw.js"] { write(out, name, worker.as_bytes(), true)?; }
     fonts::verify(out, Path::new(&prefix), &fonts)?;
     println!("{release} · {}", out.display());
     Ok(())
+}
+
+#[test]
+fn worker_manifest_contract() {
+    let source = include_str!("../../../../app-rust/b/offline/worker/mod.rs");
+    let manifest = |n| format!("{{{}}}", (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>().join(","));
+    check_manifest_counts(source, &manifest(22), &manifest(8)).unwrap();
+    for (required, optional) in [(21,8), (23,8), (22,7), (22,9), (8,22), (21,9)] {
+        assert!(check_manifest_counts(source, &manifest(required), &manifest(optional)).is_err());
+    }
+    let changed = source.replace("files.length()!=22", "files.length()!=23");
+    assert!(check_manifest_counts(&changed, &manifest(22), &manifest(8)).is_err());
+    check_manifest_counts(&changed, &manifest(23), &manifest(8)).unwrap();
+    let changed = source.replace("optional.length()!=8", "optional.length()!=9");
+    assert!(check_manifest_counts(&changed, &manifest(22), &manifest(8)).is_err());
+    check_manifest_counts(&changed, &manifest(22), &manifest(9)).unwrap();
+    for bad in [String::new(), source.repeat(2), source.replace("!=", "==")] {
+        assert!(check_manifest_counts(&bad, &manifest(22), &manifest(8)).is_err());
+    }
 }
 
 #[test]

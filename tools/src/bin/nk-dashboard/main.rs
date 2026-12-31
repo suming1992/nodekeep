@@ -25,6 +25,10 @@ mod wasm;
 mod metadata;
 #[cfg(test)]
 mod tests;
+// The push workflow runs the tools suite, not the dashboard examples.
+#[cfg(test)]
+#[path = "../../../../app-rust/b/offline/rules.rs"]
+mod offline_rules;
 
 #[derive(Debug)]
 struct Measuring;
