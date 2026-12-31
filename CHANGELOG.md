@@ -1,5 +1,10 @@
 # Changelog
 
+## [4.0.4](https://github.com/suming1992/nodekeep/releases/tag/v4.0.4)
+
+- The offline script now runs its caching logic in Rust. You use the dashboard the same way as before. This change affects HTTPS, localhost and installed apps. Plain HTTP on a LAN does not enable offline caching and is unaffected.
+- The browser downloads the script in the background. With gzip, it grew from about 6 KB in v4.0.3 to 39 KB in v4.0.4.
+
 ## [4.0.3](https://github.com/suming1992/nodekeep/releases/tag/v4.0.3)
 
 - Upload now comes before download in the sidebar, connection table and cards, connection details, sort menu, optional columns, connection statistics and policy groups. Default layouts update automatically. Custom layouts keep their order.
