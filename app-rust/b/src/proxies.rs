@@ -399,8 +399,6 @@ mod latency {
 
     pub async fn measure(h:Handle,generation:u64,key:Test)->Result<Option<Progress>,()> {
         // The sing-box adapter deliberately has no custom URL or clearFixed call.
-        let _saved_url=setting("speedtest-url");
-        let _per_group=setting("group-test-urls");
         let (nodes,native)={
             let mut s=h.borrow_mut();
             if !current(&s,generation){return Ok(None)}

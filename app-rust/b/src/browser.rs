@@ -62,7 +62,6 @@ impl Drop for Page {
 enum FeedbackLifetime {
     Persistent,
     Page,
-    Until(f64),
 }
 
 struct App {
@@ -136,7 +135,7 @@ fn runtime_failure() {
     if let Some(app) = document.get_element_by_id("app") { let _ = app.set_attribute("hidden", ""); }
     if let Some(recovery) = document.get_element_by_id("recovery") { let _ = recovery.remove_attribute("hidden"); }
     let chinese = document.document_element().and_then(|root| root.get_attribute("lang")).is_some_and(|language| language.starts_with("zh"));
-    set_text(&document, "recovery-message", if chinese { "NodeKeep 运行异常。可以重新加载。" }
+    set_text(&document, "recovery-message", if chinese { "NodeKeep 运行异常。内存中的日志不保证恢复。请重新加载。" }
         else { "NodeKeep stopped working. In-memory logs may be lost. Reload." });
     if let Some(recovery) = document.get_element_by_id("recovery") { let _ = recovery.set_attribute("data-failure", "runtime"); }
 }
@@ -397,11 +396,6 @@ impl App {
         set_text(&self.document, "feedback", self.prefs.language.text(english, chinese));
     }
 
-    fn success(&self, english: &'static str, chinese: &'static str) {
-        self.feedback(english, chinese);
-        self.feedback_lifetime.set(FeedbackLifetime::Until(monotonic_ms() + 2000.));
-    }
-
     fn storage_warning(&self,write_failed:bool)->Result<(),JsValue>{
         let warn=element(&self.document,"storage-warning")?;
         warn.toggle_attribute_with_force("hidden",!(crate::migration::unsafe_storage()||write_failed))?;
@@ -493,9 +487,6 @@ impl App {
     }
 
     fn tick(&mut self) -> Result<(), JsValue> {
-        if matches!(self.feedback_lifetime.get(), FeedbackLifetime::Until(end) if monotonic_ms() >= end) {
-            self.feedback("", "");
-        }
         Session::tick(&self.session, &self.window);
         crate::history::flush(&self.session.borrow().data.history,false);
         let phase = self.session.borrow().phase;
@@ -701,24 +692,6 @@ pub fn start() -> Result<(), JsValue> {
     APP.with(|slot| slot.replace(Some(app)));
     crate::offline::start();
     Ok(())
-}
-
-// Explicitly opt-in test adapter for request replay before the page is mounted.
-#[cfg(feature="proxy-fixture")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub async fn proxy_fixture(op:String, group:String, name:String) -> Result<bool,JsValue> {
-    let handle=APP.with(|slot|slot.borrow().as_ref().unwrap().borrow().session.clone());
-    let generation=handle.borrow().proxy_epoch;
-    match op.as_str() {
-        "pause"=>{handle.borrow_mut().data.connections.toggle();Ok(true)},
-        "select"=>crate::proxies::select(handle,generation,group,name).await.map_err(|_|"select".into()),
-        "node"|"group"|"all"=>{
-            use crate::proxies::{Test,measure};
-            let key=match op.as_str(){"node"=>Test::Node(group,name),"group"=>Test::Group(group),_=>Test::All};
-            measure(handle,generation,key).await.map(|v|v.is_some_and(|p|p.failed==0)).map_err(|_|"test".into())
-        },
-        _=>Err("unknown".into())
-    }
 }
 
 pub(crate) use settings_page::label_editor::open as open_labels;

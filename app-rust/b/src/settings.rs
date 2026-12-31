@@ -32,15 +32,6 @@ pub enum Theme {
 }
 
 impl Theme {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "light" => Some(Self::Light),
-            "dark" => Some(Self::Dark),
-            "system" => Some(Self::System),
-            _ => None,
-        }
-    }
-
     pub fn value(self) -> &'static str {
         match self { Self::System => "system", Self::Light => "light", Self::Dark => "dark" }
     }

@@ -1,6 +1,6 @@
 use prost::Message;
 
-// daemon/started_service.proto, as reflected in src/gen/daemon/started_service_pb.ts.
+// vendor/sing-box/daemon/started_service.proto.
 pub const SERVICE: &str = "/daemon.StartedService";
 pub const CONTENT_TYPE: &str = "application/grpc-web+proto";
 pub const EMPTY_REQUEST: [u8; 5] = [0; 5];

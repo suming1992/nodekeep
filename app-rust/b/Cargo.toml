@@ -40,9 +40,6 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
-[features]
-proxy-fixture = []
-
 [[example]]
 name = "globe"
 path = "globe/lib.rs"

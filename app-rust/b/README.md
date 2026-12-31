@@ -1,6 +1,6 @@
 # NodeKeep Rust application
 
-The first-stage application shell uses Leptos 0.8.23 in CSR mode. It serves five
+The application shell uses Leptos 0.8.23 in CSR mode. It serves five
 main pages and `#/setup`. The overview mounts the Rust Canvas traffic chart.
 The app owns its sing-box streams and keeps their data while views are mounted
 and released. Connections use a virtual table or card list with up to 500
@@ -17,7 +17,7 @@ state are session-only.
 
 [charts.rs](src/charts.rs) keeps its own immutable metric snapshots and graph rows. Canvas callbacks never borrow the dashboard session. [curves.rs](src/curves.rs) caches paths between samples. [flow.rs](src/flow.rs) holds new rows during hover. [display_math.rs](src/display_math.rs) contains the curve and flow calculations, wallpaper brightness, size validation, endpoint defaults and visible-time clock. [deadline.rs](src/deadline.rs) pauses checks while hidden. [paint.rs](src/paint.rs) renders themes and decodes wallpaper. Existing picture transactions remain in the boot module.
 
-The boot module also strips login material before starting WebAssembly, provides recovery, refreshes installed copies and registers the offline worker. Keep these paths working when WebAssembly fails. No new browser permissions are required.
+The boot module strips login material before starting WebAssembly and displays recovery instructions if loading fails. The Rust application refreshes installed copies and registers the offline worker. Keep these paths working when WebAssembly fails. No new browser permissions are required.
 
 From the repository root, run each command separately with the cached toolchain below.
 
