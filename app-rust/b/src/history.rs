@@ -60,6 +60,59 @@ impl Record {
 #[derive(Clone,Serialize)]
 struct Delta(String,[String;5],u64,u64);
 #[path="history_store.rs"] mod store;
+
+#[derive(Default)]
+struct SaveClock {
+    next: f64,
+    urgent: bool,
+}
+impl SaveClock {
+    // Only a submission advances the deadline. An urgent tail waits for
+    // the active transaction, never for the ordinary interval.
+    fn submit(&mut self, now: f64, busy: bool, force: bool) -> bool {
+        self.urgent |= force;
+        if busy || (!self.urgent && now < self.next) {
+            return false;
+        }
+        self.urgent = false;
+        self.next = now + 30_000.;
+        true
+    }
+}
+
+#[test]
+fn quiet_start_and_fixed_deadline() {
+    let mut clock = SaveClock::default();
+    let mut pending = Vec::new();
+    let mut writes = Vec::new();
+    for second in 0..30 {
+        pending.push(second);
+        if clock.submit(second as f64 * 1000., false, false) {
+            writes.push(std::mem::take(&mut pending));
+        }
+    }
+    assert_eq!(writes, [vec![0]]);
+    // No further event. The timer alone must drain the entire tail.
+    assert!(clock.submit(30_000., false, false));
+    writes.push(pending);
+    assert_eq!(writes.len(), 2);
+    assert!(writes.into_iter().flatten().eq(0..30));
+    assert!(clock.submit(95_000., false, false));
+}
+
+#[test]
+fn inflight_append_clear_and_hide() {
+    let mut clock = SaveClock::default();
+    assert!(clock.submit(100., false, false));
+    assert!(!clock.submit(200., true, false)); // appended during save
+    assert!(!clock.submit(300., false, false)); // completion
+    assert!(clock.submit(30_100., false, false));
+    assert!(!clock.submit(30_200., true, true)); // clear during save
+    assert!(clock.submit(30_300., false, false));
+    assert!(clock.submit(30_400., false, true)); // hidden
+    assert!(!clock.submit(30_500., false, false));
+}
+
 #[cfg(target_arch="wasm32")]
 mod database {
     use super::*;
@@ -88,6 +141,7 @@ mod database {
         pub dirty:bool,
         connection:Option<Connection>,
         flight:Option<Flight>,
+        clock:SaveClock,
         detached:bool,
         pub failed:bool,
         pub due:f64,
@@ -149,17 +203,17 @@ mod database {
             restore(&mut x,saved);x.loaded=true;
             let pending=!x.pending.is_empty();
             drop(x);
-            if pending||Rc::strong_count(&h)==1{flush(&h,true)}
+            if pending||Rc::strong_count(&h)==1{flush(&h,false)}
         });
     }
-    // Start saving closed rows before the overview can show their count.
-    // Coalesce subsequent messages while busy and respect retry backoff.
+    // Submit the first batch after a quiet interval before the overview
+    // shows its count. The regular tick drains later rows at the deadline.
     pub fn closed_batch(h:&Shared){
         let send={
             let x=h.borrow();
             !x.pending.is_empty()&&!x.failed&&x.flight.is_none()
         };
-        if send{flush(h,true)}
+        if send{flush(h,false)}
     }
     pub fn finish(h:&Shared){
         let mut x=h.borrow_mut();
@@ -174,8 +228,8 @@ mod database {
             let saving=transact(&db,id,Job::Save(batch,crate::suffix::ready()));
             spawn_local(async move{let _=saving.await;});
         }
-        // IDB close waits for already submitted transactions, including the
-        // final read-modify-write. No connection is retained by the callback.
+        // Only the transaction and read have started here. A normal reload
+        // can destroy the page before the read callback issues the write.
     }
     pub fn flush(h:&Shared,force:bool){
         let mut x=h.borrow_mut();
@@ -183,7 +237,14 @@ mod database {
             if x.failed&&!x.reading&&js_sys::Date::now()>=x.due{let id=x.id.clone();drop(x);open(h,&id)}
             return
         }
-        if x.detached||x.flight.is_some()||!x.dirty||(!force&&x.due>js_sys::Date::now()){return}
+        if x.detached||!x.dirty||x.connection.is_none(){return}
+        // Preserve retry backoff and the delay for regroup-only changes.
+        if !force&&!x.clock.urgent&&(x.failed||x.pending.is_empty())&&x.due>js_sys::Date::now(){return}
+        let busy=x.flight.is_some();
+        if let Some(f)=x.flight{
+            if x.pending.len()==f.count&&(x.clear_to.is_none()||f.clearing){return}
+        }
+        if !x.clock.submit(crate::browser::monotonic_ms(),busy,force){return}
         let clear=x.clear_to;
         let count=x.pending.len();
         let job=Job::Save(Batch{rows:x.pending.clone(),clear},crate::suffix::ready());
@@ -201,6 +262,7 @@ mod database {
             if x.detached{return}
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
                 x.failed=true;x.due=js_sys::Date::now()+30000.;
+                x.clock.urgent=false;
                 x.clear_to=None;
                 let notify=x.on_clear.take();
                 drop(x);
@@ -218,7 +280,7 @@ mod database {
             let again=x.clear_to.is_some()||!x.pending.is_empty()||Rc::strong_count(&h)==1;
             drop(x);
             if let Some(done)=notify{done(true)}
-            if again{flush(&h,true)}
+            if again{flush(&h,false)}
         });
     }
     pub fn clear(h:&Shared,notify:Option<Box<dyn FnOnce(bool)>>){
