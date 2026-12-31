@@ -13,8 +13,7 @@ thread_local! {
     static PLACEHOLDER:Cell<bool>=const{Cell::new(false)};
     static MEMORY_ONLY:Cell<bool>=const{Cell::new(false)};
 }
-pub use crate::migration_core::{object,slot,keys,id,CN,LOG};
-pub fn decode(k:&str,v:&str)->Option<V>{core::decode(k,v,&connection_fields::KEYS)}
+pub use crate::migration_core::{object,slot,keys};
 pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
     let valid=|c:&V|->bool{serde_json::from_value::<connection_fields::Options>(c.clone()).is_ok()};
     let labels=|c:&V|->Result<V,()>{
@@ -23,8 +22,6 @@ pub fn project(m:&mut Map,changes:&Map,initial:bool)->Result<(),()>{
     };
     core::project_core(m,changes,initial,P,&connection_fields::KEYS,&valid,&labels)
 }
-pub fn normalize(k:&str,v:String)->String{core::normalize(k,v,&connection_fields::KEYS)}
-pub fn import_value(k:&str,v:String)->(String,usize){core::import_value(k,v,&connection_fields::KEYS)}
 
 fn snapshot(s:&Storage,initial:bool)->Result<Map,()>{
     let raw=s.get_item(KEY).map_err(|_|())?;

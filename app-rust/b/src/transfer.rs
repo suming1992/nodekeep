@@ -4,7 +4,7 @@ use crate::transfer_core::{URL,AUTO,DEFAULT,SKIP,HASH};
 use web_sys::{Window,Storage,Url,HtmlElement,HtmlInputElement};
 use wasm_bindgen::{JsCast,JsValue};
 use wasm_bindgen_futures::JsFuture;
-use serde_json::{json,Value as V};
+use serde_json::json;
 const MARK:&str="nk-import:";
 thread_local! {static STARTED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 
