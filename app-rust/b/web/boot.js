@@ -345,28 +345,6 @@ function reportFailure(filename, error) {
 window.addEventListener('error', (event) => reportFailure(event.filename, event.error))
 window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
-// Keep inherited pictures read-only. New uploads use their own immutable key
-// so a failed settings save never replaces the user's previous picture.
-const pictures = 'nodekeep-rust-b/base64'
-async function picture(dbName, key, value) {
-  const db = await new Promise((resolve,reject)=>{
-    const r=indexedDB.open(dbName)
-    r.onupgradeneeded=()=>dbName===pictures ? r.result.createObjectStore(dbName) : r.transaction.abort()
-    r.onsuccess=()=>resolve(r.result)
-    r.onerror=()=>reject(r.error)
-  })
-  try {
-    return await transaction(db,dbName,store=>value===undefined ? store.get(key) :
-      value===null ? store.delete(key) : store.put(value,key),value===undefined?'readonly':'readwrite')
-  } finally { db.close() }
-}
-window.nkDropPicture = key => { if(key.startsWith('local-image-rust-')) return picture(pictures,key,null).catch(()=>{}) }
-window.nkStorePicture = async (key,url) => {
-  if (key.startsWith('local-image-rust-')) return picture(pictures,key,url)
-  const own=localStorage.getItem('nodekeep-beta/config/custom-background-image')!==null
-  return (await picture(own?'nodekeep-beta/base64':'base64','background-image'))?.value
-}
-
 // Per-card lifetime. The optional renderer, coast and images come only from
 // this immutable release. The city stream is opened only by a button click.
 const cityKey='earth:https://cdn.jsdelivr.net/npm/dbip-city-lite/dbip-city-lite.mmdb.gz'

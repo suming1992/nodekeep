@@ -146,9 +146,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             if let Some(key)=picture{
                 let w=w.clone();
                 wasm_bindgen_futures::spawn_local(async move{
-                    #[wasm_bindgen::prelude::wasm_bindgen]
-                    extern "C"{#[wasm_bindgen::prelude::wasm_bindgen(js_name=nkDropPicture,catch)] async fn drop_wall(key:&str)->Result<JsValue,JsValue>;}
-                    let _=drop_wall(&key).await;let _=w.location().reload();
+                    crate::pictures::remove(&key).await;let _=w.location().reload();
                 });
                 Ok(())
             }else{w.location().reload()}

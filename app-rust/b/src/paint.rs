@@ -5,11 +5,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::{JsFuture,spawn_local};
 use web_sys::{CanvasRenderingContext2d as Context,HtmlCanvasElement,HtmlElement,HtmlImageElement,Url};
 type Res<T = ()> = Result<T, JsValue>;
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(catch, js_name = nkStorePicture)]
-    async fn picture(key: &str, value: &JsValue) -> Res<JsValue>;
-}
+use crate::pictures::picture;
 thread_local!{static CURRENT:RefCell<Option<String>>=const{RefCell::new(None)};}
 
 fn doc() -> web_sys::Document {

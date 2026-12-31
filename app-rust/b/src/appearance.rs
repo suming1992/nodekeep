@@ -9,10 +9,9 @@ thread_local! {static DRAFT:RefCell<Option<Value>>=const{RefCell::new(None)};}
 
 #[path="paint.rs"] mod paint;
 use paint::{hex_color,paint,preset,store_picture};
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_name=nkDropPicture)]
-    pub(super) fn drop_picture(key:&str);
+pub(super) fn drop_picture(key:&str){
+    let key=key.to_owned();
+    spawn_local(async move{crate::pictures::remove(&key).await});
 }
 fn custom(values:&Map)->Option<Value>{
     serde_json::from_str::<Value>(get(values,"custom-themes")).ok()?.get(0).filter(|v|v.is_object()).cloned()
