@@ -46,5 +46,5 @@ jobs:
       - name: Test dashboard and globe units offline
         run: |
           set -euo pipefail
-          (cd app-rust/b && cargo test --offline --locked --lib)
+          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib
           cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe

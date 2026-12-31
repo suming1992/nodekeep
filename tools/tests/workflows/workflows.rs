@@ -262,7 +262,7 @@ fn verify_contract(text: &str) -> Option<()> {
     if steps[6]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"
         || steps[7]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n"
         || steps[8]["name"].as_str()? != "Test dashboard and globe units offline"
-        || steps[8]["run"].as_str()? != "set -euo pipefail\n(cd app-rust/b && cargo test --offline --locked --lib)\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n" {
+        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n" {
         return None;
     }
     Some(())
@@ -275,7 +275,7 @@ fn r234_verify_runs_both_suites() {
         "test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml",
         "set -euo pipefail", "nodekeep-policy\"", "fetch-depth: 0",
         "fetch --locked --manifest-path app-rust/b/Cargo.toml",
-        "(cd app-rust/b && cargo test --offline --locked --lib)",
+        "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib",
         "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe"] {
         let bad = VERIFY.replacen(from,"true",1);
         assert_ne!(bad,VERIFY);
