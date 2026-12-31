@@ -8,14 +8,10 @@
 .github/workflows/release.yml	16bf763115f61e0558f43787845f4d3ebe895ac9	4 Rust 只读预检与离线流程测试
 .github/workflows/verify.yml	e6742d9a4259980f797f2341cfdfc65d7117566a	6 Rust 只读预检、流程和八项纯数据测试
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
-CHANGELOG.md	cdc015efe64e324fa68b4adc28448a5e8702336f	保留 说明文档
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
-README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
-THIRD_PARTY_NOTICES.md	dca2abac3e17d3268e737c0a1ce71bad06d7d63b	保留 说明文档
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.lock	345eed0721d92cb507aaf774a3f96849a7b609d2	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	a972cc242c66c646cf08fa333549b715fc44c55e	207 保留地球 cdylib，新增 offline cdylib，不改依赖
-app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
+app-rust/b/Cargo.toml	a972cc242c66c646cf08fa333549b715fc44c55e	207 保留地球 cdylib，新增 offline cdylib，依赖按 Cargo.lock 锁定
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
 app-rust/b/licenses/MiSans-License.pdf	1fe2a6fb53f35da55fe3bf93b14ce2f37bbc2c53	保留 原有配置、协议或静态资源
@@ -25,7 +21,6 @@ app-rust/b/rust-toolchain.toml	b281a95235ddd29bb20bdb9f2fd601029d022c31	保留 �
 app-rust/b/src/custom_theme.json	032ed5b1d0bd57449ce687644085e12803be01a3	保留 原有配置、协议或静态资源
 app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原有配置、协议或静态资源
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
-app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	4507ed89b009ded995e5877767b74434b5c87b63	保留 说明文档
 app-rust/b/web/boot.js	dab60abaf8999afeb421e50ec34efe9b810ec2db	207 安装态、刷新和注册已迁 Rust，保留清单、早锁、清密、加载和恢复
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
@@ -48,8 +43,6 @@ app-rust/b/web/manifest.webmanifest	286d1c87717694581d1b55c6517d6d02174e987b	保
 app-rust/b/web/sw.js	b693bc987296aa734acfc7b73d593cd475cb7882	207 离线规则迁入 Rust，保留同步装载、事件与故障出口
 docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文档
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档
-docs/release-notes.md	88f59c1b3ea7a46bdd7a31ad5c589d10d6e5d1e5	保留 说明文档
-docs/release-process.md	0e1f9684c822cd7c0e64b42c66afbce65b80640e	保留 说明文档
 public/THIRD_PARTY_NOTICES.md	b39fa222b29e7abb2be001f4467194a4d1f5c6a2	保留 说明文档
 readme/mobile.png	683790480e1d7888eeff35491a5fa2232bbb9d92	保留 原有配置、协议或静态资源
 readme/pc.png	8a6f93ead2e7dcf27b43f6b8214c6eeb8452d793	保留 原有配置、协议或静态资源
