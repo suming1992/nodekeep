@@ -2,13 +2,13 @@
 
 ## Changes
 
-The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why.
+The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why. If an earlier version saved a blank value as 0, set the limit again in **Log settings**.
 
 If saving settings on the Connections, Proxies or Overview page fails, the dashboard now shows **Settings could not be saved**.
 
-On wide-screen touchscreens, the **Quick filter**, **Collapse all groups**/**Expand all groups** and **Hide log** buttons now respond on the first touch.
+On wide screens, tapping the **Hide connection**/**Show connection**, **Collapse all groups**/**Expand all groups** or **Hide log**/**Show log** button could do nothing because its tooltip covered the button. The tooltip no longer blocks these taps. We tested this with simulated touch only.
 
-The compressed first download is about 28 KB smaller than in v4.0.4.
+The compressed first download is about 28 KB smaller than in v4.0.4, mainly because the dashboard no longer includes a UI framework.
 
 We have not tested v4.0.5 on a real iPhone, on real tablets (including wide-screen touch), on Windows or Android, in Safari or Firefox, as an installed app, or over a real LAN or HTTPS connection.
 

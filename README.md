@@ -14,13 +14,13 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 
 ## What's new in v4.0.5
 
-The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why.
+The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why. If an earlier version saved a blank value as 0, set the limit again in **Log settings**.
 
 If saving settings on the Connections, Proxies or Overview page fails, the dashboard now shows **Settings could not be saved**.
 
-On wide-screen touchscreens, the **Quick filter**, **Collapse all groups**/**Expand all groups** and **Hide log** buttons now respond on the first touch.
+On wide screens, tapping the **Hide connection**/**Show connection**, **Collapse all groups**/**Expand all groups** or **Hide log**/**Show log** button could do nothing because its tooltip covered the button. The tooltip no longer blocks these taps. We tested this with simulated touch only.
 
-The compressed first download is about 28 KB smaller than in v4.0.4.
+The compressed first download is about 28 KB smaller than in v4.0.4, mainly because the dashboard no longer includes a UI framework.
 
 After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2, v4.0.3 and v4.0.4, you may need to refresh the dashboard once or twice. If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
 
