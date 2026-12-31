@@ -8,6 +8,14 @@ pub fn tip_above(anchor_top: f64, anchor_bottom: f64, top: f64, bottom: f64, hei
     above >= height + 4. || above > below
 }
 
+// A tip inside a <label> must not forward the press or click to the labeled
+// input/switch. Touch taps still need touchstart/touchend default handling so
+// the browser emits mouseover (which opens the tip) before the compatibility
+// mousedown/click that are cancelled here.
+pub fn cancel_label_tip(kind: &str, inside_label: bool) -> bool {
+    inside_label && matches!(kind, "mousedown" | "click")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -21,6 +29,36 @@ mod tests {
         assert!(!tip_above(8.5, 40.5, 8., 792., 34.));
         assert!(!tip_above(8., 40., 8., 792., 34.));
         assert!(tip_above(760., 792., 8., 792., 34.));
+    }
+
+    #[test]
+    fn label_tips_cancel_press_and_click_only_inside_labels() {
+        assert!(cancel_label_tip("mousedown", true));
+        assert!(cancel_label_tip("click", true));
+        assert!(!cancel_label_tip("mousedown", false));
+        assert!(!cancel_label_tip("click", false));
+        for kind in ["mouseover", "mouseout", "focusin", "focusout", "keydown", "touchstart", "touchend", "pointerdown"] {
+            assert!(!cancel_label_tip(kind, true), "{kind}");
+        }
+    }
+
+    #[test]
+    fn label_tip_sites_match_source_structure() {
+        let controls = include_str!("controls.rs");
+        assert!(controls.contains("tip_rule::cancel_label_tip"));
+        assert!(controls.contains("target.closest(\"[data-tip]\")?.is_some_and(|tip| tip.closest(\"label\").ok().flatten().is_some())"));
+        let backend = include_str!("backend.rs");
+        assert!(backend.contains("let tip=if id==\"be-path\""));
+        assert!(backend.contains("<label><span>{label}{tip}</span><input type={kind} id={id}"));
+        let settings = include_str!("settings_page.rs");
+        assert!(settings.contains("let help=if id==\"auto-import-settings\""));
+        assert!(settings.contains("<label class=st-row><span>{label}{help}</span><input class=ui-switch type=checkbox role=switch id={id}></label>"));
+        assert!(settings.contains("if !tip.is_empty(){label+=&format!(\" <button class=st-help data-tip='{tip}'"));
+        assert!(settings.contains("<label for='{id}'>{label}</label>"));
+        let log = include_str!("log_page.rs");
+        assert!(log.contains(r#"<label for="log-enabled">{hide}</label><button type="button" id="log-help""#));
+        let connections = include_str!("connection_settings.rs");
+        assert!(connections.contains(r#"<label for="cn-hide">{}</label><button id="cn-help""#));
     }
 
     #[test]

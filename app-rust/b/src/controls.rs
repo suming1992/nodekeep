@@ -388,6 +388,11 @@ impl Controls {
 
     pub fn event(&mut self, target: &Element, event: &Event) -> Result<Action> {
         let kind = event.type_();
+        let inside_label = target.closest("[data-tip]")?.is_some_and(|tip| tip.closest("label").ok().flatten().is_some());
+        if crate::tip_rule::cancel_label_tip(&kind, inside_label) {
+            event.prevent_default();
+            return Ok(Action::Handled);
+        }
         let option = target.closest("[data-option]")?;
         if let Some(row) = option {
             if kind == "mousedown" { event.prevent_default(); return Ok(Action::Handled); }
