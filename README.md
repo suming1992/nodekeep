@@ -14,7 +14,7 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 
 ## What's new in v4.0.3
 
-- Upload now comes before download in the sidebar, connection table, connection details, sort menu, optional columns, connection statistics and policy groups. Default layouts update automatically. Custom layouts keep their order.
+- Upload now comes before download in the sidebar, connection table and cards, connection details, sort menu, optional columns, connection statistics and policy groups. Default layouts update automatically. Custom layouts keep their order.
 - Recently closed connections stay in history when you refresh, close the tab or quit the browser normally. A crash or power loss can interrupt saving.
 - The globe, storage, downloads and some startup code now run in Rust. You use them the same way as before.
 - The compressed first download is about 44 KB larger than in v4.0.2. The dashboard may take a little longer to open on slow connections.
@@ -36,7 +36,7 @@ To let sing-box download and serve NodeKeep, skip to [Option B](#option-b-let-si
 - Direct assets (Latest): [nodekeep-dist.zip](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip) | [nodekeep-dist.zip.sha256](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip.sha256) | [dist-build-info.txt](https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt)
 - Legacy multi-core release (**v3.32.5**, for Mihomo / Clash API / DAE): [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5) | [Pinned `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)
 - All releases: <https://github.com/suming1992/nodekeep/releases>
-- Package size: about **9.8 MB archive** (`nodekeep-dist.zip`, stored uncompressed for easy verification) and **9.7 MB extracted** (`dist/`); exact sizes follow the published package.
+- Package size: about **10.1 MB archive** (`nodekeep-dist.zip`, stored uncompressed for easy verification) and about **10.1 MB extracted** (`dist/`); exact sizes follow the published package.
 
 ### First visit
 
@@ -74,7 +74,7 @@ cat dist-build-info.txt
 
 Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.3` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
 
-Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. We have not tested v4.0.3 on a real iPhone, on Windows or Android, or in Safari or Firefox. Do not place real API secrets in URLs, shared configs, or bookmarks.
+Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. We have not tested v4.0.3 on a real iPhone, on Windows or Android, in Safari or Firefox, as an installed app, or over a real LAN or HTTPS connection. Do not place real API secrets in URLs, shared configs, or bookmarks.
 
 ## Connect sing-box native gRPC-Web
 
@@ -184,7 +184,7 @@ Deployment requirements:
 
 After replacing files online:
 
-1. Open the dashboard once and wait a few seconds for the new version (~2.5 MB) to download in the background.
+1. Open the dashboard once and wait a few seconds for the new version (~2.7 MB) to download in the background.
 2. Refresh 1 to 2 times (wait 2 to 3 seconds between refreshes rather than rapid-refreshing).
 3. If you use the Earth view, download the city database once (~62 MB). The previous database (~130 MB) remains in browser storage and is not automatically removed.
 4. When installed as an app, click the **Refresh** button in **Settings** once to update to the new version (when offline, it reloads).
