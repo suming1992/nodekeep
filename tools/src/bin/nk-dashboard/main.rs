@@ -17,6 +17,7 @@ macro_rules! ensure {
 }
 mod archive;
 mod assets;
+mod embedded;
 mod styles;
 mod fonts;
 mod process;

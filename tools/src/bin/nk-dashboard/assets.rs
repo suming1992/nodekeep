@@ -94,6 +94,10 @@ pub fn stage(config: &Config, bindings: &Path, out: &Path, fonts: Assets) -> Res
         ensure!(inputs.contains_key(Path::new(name)), "missing asset: {name}");
     }
     inputs.remove(Path::new(NOTICE)).ok_or("missing notices")?;
+    let glue=inputs.remove(Path::new("offline.js")).ok_or("missing worker bindings")?;
+    let binary=inputs.remove(Path::new("offline_bg.wasm")).ok_or("missing worker module")?;
+    let worker=inputs.get_mut(Path::new("sw.js")).ok_or("missing worker")?;
+    *worker=embed(worker,&glue,&binary)?;
     let mut files = Assets::new();
     for (path, data) in inputs {
         ensure!(!path.starts_with("fonts"), "unexpected embedded font directory");
@@ -167,4 +171,18 @@ fn symbols_and_missing_inputs() -> Result<()> {
     let cfg = Config { version: String::new(), repository: String::new(), legal: vec![] };
     assert!(stage(&cfg, &tmp.0, &tmp.0, vec![]).unwrap_err().to_string().contains("missing asset"));
     Ok(())
+}
+
+pub(super) fn embed(template:&[u8],glue:&[u8],binary:&[u8])->Result<Vec<u8>> {
+    check_paths(binary)?;
+    let js=std::str::from_utf8(glue)?;
+    for name in ["setup","install","activate","message","route"] {
+        ensure!(js.contains(&format!("exports.{name} = {name};")), "missing worker export {name}");
+    }
+    let wasm=wasm::strip(binary)?;
+    let encoded=embedded::encode(&wasm);
+    ensure!(embedded::decode(&encoded).as_deref()==Some(wasm.as_slice()), "worker encoding");
+    let bundle=format!("/*offline {} {}*/\n{js}",sha256(glue),sha256(&wasm));
+    let shell=replace(std::str::from_utf8(template)?,"/*@GLUE@*/",1,&bundle)?;
+    Ok(replace(&shell,"@RULES@",1,&encoded)?.into_bytes())
 }

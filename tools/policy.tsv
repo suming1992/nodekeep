@@ -14,7 +14,7 @@ README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
 THIRD_PARTY_NOTICES.md	727e51f1582fa5995ba625c49360aaf4c09319a9	保留 说明文档
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
 app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	815619bf53df1e862373a48d2578088522a420eb	197 按需地球 cdylib，增开 WebGl2RenderingContext WebGlTexture WebGlProgram WebGlShader WebGlUniformLocation ImageBitmap Url
+app-rust/b/Cargo.toml	875560b017ff508260217d390ebbf2770f352312	207 保留地球 cdylib，新增 offline cdylib，不改依赖
 app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
@@ -27,7 +27,7 @@ app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原�
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
-app-rust/b/web/boot.js	dab60abaf8999afeb421e50ec34efe9b810ec2db	207 安装版判断、刷新和离线注册迁入主程序 Rust
+app-rust/b/web/boot.js	dab60abaf8999afeb421e50ec34efe9b810ec2db	207 安装态、刷新和注册已迁 Rust，保留清单、早锁、清密、加载和恢复
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon.ico	03429b61419000325dc411174a90e2737c42e9f9	保留 原有配置、协议或静态资源
@@ -45,7 +45,7 @@ app-rust/b/web/lazy/earth-surface.webp	e07afb98f88b9faff57235169c741c41c27ab0f5	
 app-rust/b/web/lazy/land.webp	8f173309ca46e93e9e84af226c8d69c7add652ef	保留 原有配置、协议或静态资源
 app-rust/b/web/lazy/public-suffix.txt	47b382e03ba6e20a6f3f40706301ac45d5282c53	保留 原有配置、协议或静态资源
 app-rust/b/web/manifest.webmanifest	286d1c87717694581d1b55c6517d6d02174e987b	保留 原有配置、协议或静态资源
-app-rust/b/web/sw.js	02fecb58cdf454741ef36aa4e425e26a253a9af0	10 离线服务入口
+app-rust/b/web/sw.js	b693bc987296aa734acfc7b73d593cd475cb7882	207 离线规则迁入 Rust，保留同步装载、事件与故障出口
 docs/migration-plan.md	e60d9d1c0155ced1094eb5ff7966ad9b089bdc12	保留 说明文档
 docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文档
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档

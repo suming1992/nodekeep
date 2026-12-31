@@ -529,3 +529,24 @@ fn globe_card()->Result<()>{
     b.close_page(p)?;
     b.close()
 }
+
+#[test]
+#[ignore = "requires a local Rust worker package, no browser"]
+fn offline_manifest() -> Result<()> {
+    let dir=std::env::var_os("NODEKEEP_OFFLINE_PACKAGE").ok_or_else(||bad("missing offline package"))?;
+    let dist=PathBuf::from(dir).join("dist");
+    let site=Site::checked(&dist)?;
+    let worker=std::fs::read_to_string(dist.join("sw.js"))?;
+    let field=|name:&str|worker.lines().find_map(|s|s.strip_prefix(name)).unwrap();
+    let optional=field("const optionalFiles = ");
+    let sums=field("const checksums = ");
+    for (needle,replacement) in [
+        ("\\x00asm","\\x00asx"), ("exports.setup = setup;","exports.setup = null;"),
+        ("function discard","function altered"), ("/*offline ","/*missing "),
+    ] {
+        let corrupt=worker.replacen(needle,replacement,1);
+        assert_ne!(corrupt,worker);
+        assert!(server::check_worker(&corrupt,site.release()?,optional,sums).is_err());
+    }
+    Ok(())
+}

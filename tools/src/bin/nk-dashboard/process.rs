@@ -76,6 +76,11 @@ fn compile(stage: &Path, bindgen: &Path, version: &str) -> Result<()> {
     run(Command::new(bindgen).args(["--target", "web", "--no-typescript", "--out-dir"])
         .arg(stage.join("lazy")).arg(target.join("wasm32-unknown-unknown/release/examples/globe.wasm")))?;
     fs::rename(stage.join("lazy/globe_bg.wasm"), stage.join("lazy/earth.wasm"))?;
+    run(Command::new("cargo").current_dir(APP).env("NODEKEEP_VERSION", &version)
+        .args(["+1.101.0", "build", "--offline", "--locked", "--release", "--target",
+            "wasm32-unknown-unknown", "--example", "offline", "--target-dir"]).arg(&target))?;
+    run(Command::new(bindgen).args(["--target", "no-modules", "--no-typescript", "--out-dir"])
+        .arg(stage).arg(target.join("wasm32-unknown-unknown/release/examples/offline.wasm")))?;
     check_lock()
 }
 

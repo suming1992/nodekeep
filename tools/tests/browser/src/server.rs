@@ -347,12 +347,42 @@ impl Site {
         let mut ordered = serde_json::to_string(&sums)?;
         ordered.pop();
         ordered.push_str(&format!(",\"./index.html\":\"{entry}\"}}"));
-        let template = include_str!("../../../../app-rust/b/web/sw.js");
-        let expected = template.replace("@RELEASE@", id)
-            .replace("'@OPTIONAL@'", &serde_json::to_string(&optional)?)
-            .replace("'@CHECKSUMS@'", &ordered);
-        if expected != worker { return Err(bad("worker template or manifest differs")); }
+        check_worker(worker,id,&serde_json::to_string(&optional)?,&ordered)?;
         println!("{} {id} required=22 optional=8 worker={}", root.display(), digest(worker.as_bytes()));
         Ok(site)
     }
+}
+
+#[cfg(test)]
+#[path="../../../src/bin/nk-dashboard/embedded.rs"]
+mod embedded;
+
+#[cfg(test)]
+pub(crate) fn check_worker(worker:&str,id:&str,optional:&str,ordered:&str)->Result<()> {
+    let template=include_str!("../../../../app-rust/b/web/sw.js");
+    let mut normalized=worker.to_owned();
+    for (field,value,marker) in [
+        ("release",format!("'{id}'"),"'@RELEASE@'"),
+        ("optionalFiles",optional.to_owned(),"'@OPTIONAL@'"),
+        ("checksums",ordered.to_owned(),"'@CHECKSUMS@'"),
+    ] {
+        let line=format!("const {field} = {value}\n");
+        if normalized.matches(&line).count()!=1 { return Err(bad("worker data")); }
+        normalized=normalized.replace(&line,&format!("const {field} = {marker}\n"));
+    }
+    // Exact pre-migration template, without retaining a second copy of its rules.
+    if digest(normalized.as_bytes())=="db0c77354d1e02f2dfd5516fb5a1a164d20e34f5448312c87199beedfc0a15c9" {
+        return Ok(())
+    }
+    let (prefix,rest)=template.split_once("/*@GLUE@*/").unwrap();
+    let (middle,suffix)=rest.split_once("@RULES@").unwrap();
+    let (bundle,data)=normalized.strip_prefix(prefix).and_then(|s|s.strip_suffix(suffix))
+        .and_then(|s|s.split_once(middle)).ok_or_else(||bad("worker shell"))?;
+    let (header,glue)=bundle.split_once('\n').ok_or_else(||bad("worker bindings"))?;
+    let wasm=embedded::decode(data).ok_or_else(||bad("worker encoding"))?;
+    if !wasm.starts_with(b"\0asm\x01\0\0\0") || embedded::encode(&wasm)!=data
+        || header!=format!("/*offline {} {}*/",digest(glue.as_bytes()),digest(&wasm)) {
+        return Err(bad("worker payload"));
+    }
+    Ok(())
 }

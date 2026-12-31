@@ -56,7 +56,7 @@ fn version_and_destination() -> Result<()> {
 
 #[test]
 fn templates_and_wasm() {
-    for marker in ["'@OPTIONAL@'", "'@CHECKSUMS@'", "@RELEASE@", "@REPOSITORY@", "@VERSION@"] {
+    for marker in ["/*@GLUE@*/","@RULES@","'@OPTIONAL@'", "'@CHECKSUMS@'", "@RELEASE@", "@REPOSITORY@", "@VERSION@"] {
         assert!(assets::replace("", marker, 1, "").is_err());
         assert!(assets::replace(&marker.repeat(2), marker, 1, "").is_err());
     }
@@ -125,4 +125,29 @@ fn recheck_all_local_fields_and_artifacts() -> Result<()> {
     fs::remove_file(dir.join(ZIP))?;
     assert!(archive::write_zip(dir).is_err());
     Ok(())
+}
+
+#[test]
+fn worker_embedding() {
+    let bytes=(0..=255u8).collect::<Vec<_>>();
+    let s=embedded::encode(&bytes);
+    assert_eq!(embedded::decode(&s),Some(bytes));
+    for bad in ["\\","\\x","\\x01","\\u0040","\r","\n","'","@","\0","Ā"] {
+        assert!(embedded::decode(bad).is_none());
+    }
+    let js=b"exports.setup = setup;exports.install = install;exports.activate = activate;exports.message = message;exports.route = route;";
+    let template=include_bytes!("../../../../app-rust/b/web/sw.js");
+    let binary=b"\0asm\x01\0\0\0\0\x05\x04name\x0a\x01\0";
+    let built=assets::embed(template,js,binary).unwrap();
+    assert_ne!(built,template);
+    for bad in [&b""[..], &binary[..binary.len()-1], &binary[1..]] {
+        assert!(assets::embed(template,js,bad).is_err());
+    }
+    assert!(assets::embed(template,&js[1..],binary).is_err());
+    for marker in ["/*@GLUE@*/","@RULES@"] {
+        let text=std::str::from_utf8(template).unwrap();
+        for bad in [text.replace(marker,""),text.replace(marker,&marker.repeat(2))] {
+            assert!(assets::embed(bad.as_bytes(),js,binary).is_err());
+        }
+    }
 }
