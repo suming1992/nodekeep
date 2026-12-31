@@ -1199,4 +1199,218 @@ mod tests {
         assert!(!invalid_options.contains_key(C_KEY));
         assert!(!invalid_options.contains_key(P_KEY));
     }
+
+    #[test]
+    fn project_initial_keeps_existing_log_fields() {
+        reset_skipped();
+        let mut m = Map::new();
+        m.insert(L_KEY.into(), json!({"level":"warn","enabled":true,"hide":"old","style":"card"}).to_string());
+        let changes = map(&[
+            ("log-level", "debug"),
+            ("log-filter-enabled", "false"),
+            ("log-filter-regex", "fresh"),
+            ("log-display-style", "table"),
+            ("log-retention-limit", "500"),
+        ]);
+        run_project(&mut m, &changes, true, true).unwrap();
+        assert_eq!(skipped(), 0);
+        let l = obj(&m, L_KEY);
+        assert_eq!(l["level"], json!("warn"));
+        assert_eq!(l["enabled"], json!(true));
+        assert_eq!(l["hide"], json!("old"));
+        assert_eq!(l["style"], json!("card"));
+        assert_eq!(l["limit"].as_f64(), Some(500.0));
+        for (k, v) in [("log-level", "debug"), ("log-filter-enabled", "false"),
+                       ("log-filter-regex", "fresh"), ("log-display-style", "table"),
+                       ("log-retention-limit", "500")] {
+            assert_eq!(m[&slot(k)], v);
+        }
+    }
+
+    #[test]
+    fn inherit_beta_own_backend_list_does_not_split_legacy_channels() {
+        let mut store = Store::new();
+        store.insert("nodekeep-beta/setup/api-list".into(), json!([
+            {"type": "clash", "uuid": "beta-parent", "protocol": "http", "host": "127.0.0.1",
+             "port": "9090", "secondaryPath": "", "password": "parent-secret", "label": "Old",
+             "singboxChannel": {"host": "127.0.0.1", "secret": "child-secret"}},
+            {"type": "singbox", "uuid": "beta-direct", "protocol": "https", "host": "localhost",
+             "port": "9090", "secondaryPath": "/api", "password": "beta-secret", "label": "Home"}
+        ]).to_string());
+        store.insert("nodekeep-beta/setup/active-uuid".into(), "beta-direct".into());
+        let (out, skip, unsafe_) = run_inherit(&store, false);
+        let m = out.unwrap();
+        assert_eq!(skip, 1);
+        assert!(!unsafe_);
+        let p = obj(&m, P_KEY);
+        assert_eq!(p["active_id"], json!("beta-direct"));
+        assert_eq!(p["backends"], json!([
+            {"id": "beta-direct", "endpoint": "https://localhost:9090/api", "label": "Home", "password": "beta-secret"}
+        ]));
+    }
+
+    #[test]
+    fn all_98_settings_migrate_and_import_with_expected_values() {
+        const ALL_SETTINGS: [(&str, &str); 98] = [
+            ("auto-connection-check", "true"),
+            ("auto-disconnect-idle-udp", "true"),
+            ("auto-disconnect-idle-udp-time", "300"),
+            ("auto-import-settings", "false"),
+            ("auto-ip-check", "true"),
+            ("auto-theme", "false"),
+            ("auto-upgrade", "false"),
+            ("automatic-disconnection", "true"),
+            ("blur-intensity", "10"),
+            ("connection-card-group-key", "host"),
+            ("connection-card-lines", r#"[["host"]]"#),
+            ("connection-display-style", "card"),
+            ("connection-history-auto-cleanup-interval", "1h"),
+            ("connection-show-closed-only", "false"),
+            ("connection-sort-direction", "asc"),
+            ("connection-sort-type", "host"),
+            ("connection-table-columns", r#"["host"]"#),
+            ("connection-table-size", "small"),
+            ("custom-background-image", "image.png"),
+            ("custom-css", "body{}"),
+            ("custom-themes", r#"[{"name":"custom"}]"#),
+            ("dark-theme", "dark"),
+            ("dashboard-transparent", "90"),
+            ("default-theme", "light"),
+            ("disable-proxies-page-text-select", "false"),
+            ("disable-pull-to-refresh", "false"),
+            ("disconnect-on-rule-disable", "false"),
+            ("display-global-by-mode", "false"),
+            ("display-latency-in-rule", "false"),
+            ("display-now-node-in-rule", "false"),
+            ("earth-ip-info-api", "ip.sb"),
+            ("earth-projection", "3d"),
+            ("earth-visual-mode", "flat"),
+            ("emoji", "twemoji"),
+            ("font", "MiSans"),
+            ("geoip-asn-database-url", "https://example.com/asn.mmdb"),
+            ("geoip-country-database-url", "https://example.com/country.mmdb"),
+            ("geoip-info-api", "ipwho.is"),
+            ("group-test-urls", r#"[{"name":"test","url":"https://example.com/204","uuid":"u1"}]"#),
+            ("hidden-group-map", r#"{"group-a":true}"#),
+            ("hidden-settings-items", r#"{"generalSettings":true}"#),
+            ("hide-unavailable-proxies", "false"),
+            ("icon-reflect-list", r#"[{"icon":"star","name":"icon","uuid":"i1"}]"#),
+            ("import-settings-url", "https://example.com/settings.json"),
+            ("independent-latency-test", "false"),
+            ("ip-check-primary-api", "ip.sb"),
+            ("ip-check-secondary-api", "ipapi.is"),
+            ("ipv6-test", "false"),
+            ("is-sidebar-collapsed", "false"),
+            ("keyboard-shortcuts", r#"{"search":"Ctrl+K"}"#),
+            ("language", "en-US"),
+            ("log-display-style", "card"),
+            ("log-filter-enabled", "true"),
+            ("log-filter-regex", "secret"),
+            ("log-level", "warn"),
+            ("log-retention-limit", "1000"),
+            ("logs-table-sorting", r#"[{"desc":true,"id":"time"}]"#),
+            ("low-latency", "400"),
+            ("manage-hidden-group-mode", "false"),
+            ("medium-latency", "800"),
+            ("min-proxy-card-width", "145"),
+            ("number-of-charts-in-sidebar", "2"),
+            ("overview-card-order", r#"[{"card":"ChartsCard","visible":true}]"#),
+            ("proxy-card-size", "large"),
+            ("proxy-chain-direction", "normal"),
+            ("proxy-folder-mode-setting", "auto"),
+            ("proxy-folders", r#"{"folder-a":["node-a"]}"#),
+            ("proxy-group-icon-margin", "6"),
+            ("proxy-group-icon-size", "24"),
+            ("proxy-preview-type", "auto"),
+            ("proxy-search-mode", "global"),
+            ("proxy-sort-type", "defaultsort"),
+            ("quick-filter-enabled", "true"),
+            ("quick-filter-regex", "direct|dns-out"),
+            ("resolve-client-hostname", "false"),
+            ("rule-display-style", "card"),
+            ("scroll-animation-effect", "true"),
+            ("search-hidden-columns", "false"),
+            ("settings-menu-order", r#"["generalSettings"]"#),
+            ("show-full-proxy-chain", "true"),
+            ("show-selected-for-now-node", "true"),
+            ("show-statistics-when-sidebar-collapsed", "true"),
+            ("source-ip-label-list", r#"[{"key":"10.0.0.1","label":"Office"}]"#),
+            ("speedtest-mode", "dashboard"),
+            ("speedtest-timeout", "5000"),
+            ("speedtest-url", "https://example.com/speed"),
+            ("split-overview-page", "false"),
+            ("swipe-in-pages", "false"),
+            ("swipe-in-tabs", "false"),
+            ("table-column-pinning", r#"{"left":["host"],"right":[]}"#),
+            ("table-column-width", r#"{"host":100}"#),
+            ("table-expanded", r#"{"host:example.com":true}"#),
+            ("table-grouping", r#"["type"]"#),
+            ("table-sorting", r#"[{"desc":true,"id":"connectTime"}]"#),
+            ("table-width-mode", "auto"),
+            ("topology-apply-connection-filter", "true"),
+            ("truncate-proxy-name", "true"),
+            ("two-columns", "true"),
+        ];
+        assert_eq!(ALL_SETTINGS.len(), 98);
+        let mut names = ALL_SETTINGS.iter().map(|(k, _)| *k).collect::<Vec<_>>();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 98);
+
+        let mut store = Store::new();
+        for (name, value) in ALL_SETTINGS {
+            store.insert(format!("config/{name}"), value.to_owned());
+        }
+        let (out, skip, unsafe_) = run_inherit(&store, false);
+        let upgraded = out.unwrap();
+        assert_eq!(skip, 0);
+        assert!(!unsafe_);
+        for (name, value) in ALL_SETTINGS {
+            assert_eq!(upgraded.get(&slot(name)).map(String::as_str), Some(value), "slot {name}");
+        }
+        let slot_count = upgraded.keys().filter(|k| {
+            k.starts_with("nodekeep-rust-b/proxies-v1/")
+                || k.as_str() == "nodekeep-rust-b/config/is-sidebar-collapsed"
+                || k.as_str() == "nodekeep-rust-b/config/split-overview-page"
+        }).count();
+        assert_eq!(slot_count, 98);
+
+        let doc: Map = ALL_SETTINGS.into_iter().map(|(name, value)| (format!("config/{name}"), value.to_owned())).collect();
+        let text = serde_json::to_string(&doc).unwrap();
+        let url_ok = |u: &str| u.starts_with("http://") || u.starts_with("https://");
+        let p = crate::transfer_core::prepare_import(&Map::new(), &text, "import-file", &url_ok, &COLUMNS, P_KEY)
+            .unwrap().unwrap();
+        assert_eq!(p.skipped, 0);
+        assert_eq!(p.delta.len(), 98);
+        for (name, value) in ALL_SETTINGS {
+            assert_eq!(p.delta.get(name).map(String::as_str), Some(value), "delta {name}");
+        }
+        reset_skipped();
+        let mut imported = Map::new();
+        run_project(&mut imported, &p.delta, false, true).unwrap();
+        for (name, value) in ALL_SETTINGS {
+            assert_eq!(imported.get(&slot(name)).map(String::as_str), Some(value), "imported slot {name}");
+        }
+        assert_eq!(obj(&imported, C_KEY), obj(&upgraded, C_KEY));
+        assert_eq!(obj(&imported, L_KEY), obj(&upgraded, L_KEY));
+
+        for (name, value) in [
+            ("log-retention-limit", "not-a-number"),
+            ("connection-table-columns", r#"{"host":true}"#),
+            ("proxy-folders", "[]"),
+        ] {
+            let mut bad = Store::new();
+            bad.insert(format!("config/{name}"), value.to_owned());
+            let (out, skip, unsafe_) = run_inherit(&bad, false);
+            let m = out.unwrap();
+            assert_eq!(skip, 1, "upgrade {name}");
+            assert!(!unsafe_);
+            assert!(!m.contains_key(&slot(name)), "upgrade slot {name}");
+            let bad_doc: Map = [(format!("config/{name}"), value.to_owned())].into_iter().collect();
+            let bad_text = serde_json::to_string(&bad_doc).unwrap();
+            let err = crate::transfer_core::prepare_import(&Map::new(), &bad_text, "import-file", &url_ok, &COLUMNS, P_KEY)
+                .unwrap_err();
+            assert_eq!(err, crate::transfer_core::ImportError::Key(name.into()), "import {name}");
+        }
+    }
 }

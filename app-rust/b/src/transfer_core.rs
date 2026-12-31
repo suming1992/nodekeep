@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(p.delta.get("ip-check-secondary-api").map(String::as_str), Some("ipwho.is"));
         assert_eq!(p.skipped, 0);
 
-        let current = map(&[("nodekeep-rust-b/proxies-v1/ip-check-secondary-api", "ipwho.is")]);
+        let current = map(&[("nodekeep-rust-b/proxies-v1/ip-check-secondary-api", "ipapi.is")]);
         let p = prep(&current, &text, "import-file").unwrap().unwrap();
         assert_eq!(p.delta.get("geoip-info-api").map(String::as_str), Some("ipwho.is"));
         assert!(!p.delta.contains_key("ip-check-secondary-api"));
@@ -665,5 +665,74 @@ mod tests {
         let skip_false = map(&[("nodekeep-rust-b/proxies-v1/skip-confirm", "false")]);
         assert!(prep(&skip_false, &plain, "import-url").unwrap().unwrap().ask);
         assert!(prep(&Map::new(), &plain, "import-url").unwrap().unwrap().ask);
+    }
+
+    #[test]
+    fn legacy_column_names_map_in_both_directions() {
+        let names = [
+            ("dlSpeed", "dl"),
+            ("ulSpeed", "ul"),
+            ("dl", "download"),
+            ("ul", "upload"),
+            ("connectTime", "time"),
+            ("sourceIP", "source"),
+            ("sourcePort", "port"),
+            ("sniffHost", "sniff"),
+            ("destinationType", "addressType"),
+            ("geoip", "geo"),
+            ("remoteAddress", "remote"),
+            ("inboundUser", "user"),
+        ];
+        for (old, internal) in names {
+            let old_list = json!([old]).to_string();
+            assert_eq!(
+                migration::decode("connection-table-columns", &old_list, &COLUMNS),
+                Some(json!([internal])),
+                "decode {old}"
+            );
+
+            let options = json!({"columns": [internal]}).to_string();
+            let m = map(&[(C_KEY, &options)]);
+            let doc = export(&m, P_KEY).unwrap();
+            assert_eq!(
+                parse(&doc["connection-table-columns"]),
+                json!([old]),
+                "export {internal}"
+            );
+
+            let text = file_text(&[("config/connection-table-columns", &old_list)]);
+            let p = prep(&Map::new(), &text, "import-file").unwrap().unwrap();
+            assert_eq!(
+                parse(&p.delta["connection-table-columns"]),
+                json!([old]),
+                "import delta {old}"
+            );
+            let mut fresh = Map::new();
+            apply_delta(&mut fresh, &p.delta).unwrap();
+            assert_eq!(
+                parse(&fresh[C_KEY])["columns"],
+                json!([internal]),
+                "import pack {old}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_fills_default_theme_when_only_theme_is_stored() {
+        let dark = map(&[(P_KEY, r#"{"theme":"Dark"}"#)]);
+        let doc = export(&dark, P_KEY).unwrap();
+        assert_eq!(doc.len(), 2);
+        assert_eq!(doc["auto-theme"], "false");
+        assert_eq!(doc["default-theme"], "dark");
+
+        let light = map(&[(P_KEY, r#"{"theme":"Light"}"#)]);
+        let doc = export(&light, P_KEY).unwrap();
+        assert_eq!(doc["auto-theme"], "false");
+        assert_eq!(doc["default-theme"], "light");
+
+        let system = map(&[(P_KEY, r#"{"theme":"System"}"#)]);
+        let doc = export(&system, P_KEY).unwrap();
+        assert_eq!(doc["auto-theme"], "true");
+        assert!(!doc.contains_key("default-theme"));
     }
 }

@@ -1,6 +1,6 @@
 // Stored settings samples copied in shape from the released versions.
-// Source commits and exact file lines are recorded in
-// /Users/apple/nodekeep-verify/248/dev/commit1/sources/ and commit1/expectations.md.
+// Source commits and file names are recorded in commit1/sources/ and
+// commit1/expectations.md.
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -78,7 +78,7 @@ pub fn vue_v3_32_5() -> Store {
         "destination": 150, "geoip": 200, "connectTime": 100
     }).to_string());
     put(&mut s, "config/table-column-pinning", json!({"left": ["host"], "right": ["close"]}).to_string());
-    put(&mut s, "config/table-sorting", json!([{"id": "time", "desc": true}]).to_string());
+    put(&mut s, "config/table-sorting", json!([{"id": "connectTime", "desc": true}]).to_string());
     put(&mut s, "config/table-grouping", json!(["type"]).to_string());
     put(&mut s, "config/table-expanded", json!({"host:example.com": true}).to_string());
     put(&mut s, "config/source-ip-label-list", json!([
