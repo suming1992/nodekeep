@@ -178,12 +178,15 @@ fn save_rows(rows:&[(usize,bool)])->String{
     serde_json::Value::Array(rows.iter().map(|&(i,v)|serde_json::json!({"card":CARDS[i],"visible":v})).collect()).to_string()
 }
 impl App{
-    fn save_ov(&self,k:&str,v:&str)->Result{
+    fn save_ov_result(&self,k:&str,v:&str)->bool{
         crate::save_notice::save_or_notify(
             || self.storage.as_ref().ok_or(())
                 .and_then(|s|crate::migration::write(s,&crate::migration::slot(k),v)),
             || crate::ui::save_failed(),
-        );
+        )
+    }
+    fn save_ov(&self,k:&str,v:&str)->Result{
+        let _=self.save_ov_result(k,v);
         Ok(())
     }
     fn refresh_network(&mut self)->Result{
@@ -253,7 +256,10 @@ impl App{
         let visible=|i|rows.contains(&(i,true));
         let network=visible(1)&&self.document.get_element_by_id("ov-ping").is_none();
         let earth=visible(2)&&!order().contains(&(2,true));
-        self.save_ov("overview-card-order",&save_rows(rows))?;
+        let failed=self.save_ov_result("overview-card-order",&save_rows(rows));
+        if crate::save_notice::redraw_card_switches(failed){
+            self.ov_rows()?;
+        }
         checks::auto(network,earth);
         element(&self.document,"ov-list")?.remove_attribute("data-ready")?;
         self.dashboard()

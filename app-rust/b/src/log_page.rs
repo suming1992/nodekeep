@@ -251,6 +251,15 @@ impl LogPage {
         self.get("log-notice").set_text_content(Some(self.lang.text("Log operation failed","日志操作失败")));
     }
 
+    fn show_save_result(&self, failed: bool) {
+        let notice = self.get("log-notice");
+        if failed {
+            notice.set_text_content(Some(self.lang.text("Settings could not be saved","设置保存失败")));
+        } else if crate::save_notice::is_settings_save_failure(notice.text_content().as_deref()) {
+            notice.set_text_content(None);
+        }
+    }
+
     fn option(&self, parent: &Element, value: &str, label: &str) -> Result {
         let option = self.doc.create_element("option")?;
         option.set_attribute("value",value)?;
@@ -450,8 +459,8 @@ impl LogPage {
             }
             _ => return Ok(()),
         }
-        if save && logs.cfg.save(self.storage.as_ref()).is_err() {
-            self.get("log-notice").set_text_content(Some(self.lang.text("Settings could not be saved","设置保存失败")));
+        if save {
+            self.show_save_result(logs.cfg.save(self.storage.as_ref()).is_err());
         }
         logs.revision += 1;
         if level { session.change_level(); }
@@ -475,9 +484,7 @@ impl LogPage {
         if let Some(crate::log_limit::Commit::Saved(value)) = outcome {
             let logs = &mut session.data.logs;
             logs.cfg.limit = Some(value);
-            if logs.cfg.save(self.storage.as_ref()).is_err() {
-                self.get("log-notice").set_text_content(Some(self.lang.text("Settings could not be saved","设置保存失败")));
-            }
+            self.show_save_result(logs.cfg.save(self.storage.as_ref()).is_err());
             logs.revision += 1;
             drop(session);
             return self.refresh();

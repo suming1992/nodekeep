@@ -16,6 +16,12 @@ pub fn action(kind: &str, text: &str, existing_text: Option<&str>) -> NoticeActi
     NoticeAction::Replace
 }
 
+// A newly inserted notice should move above an open settings dialog. If the
+// popover is already open, hide it first so show_popover puts it on top again.
+pub fn reshow_notice_layer(open: bool, dialog_open: bool) -> bool {
+    open && dialog_open
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -30,6 +36,23 @@ mod tests {
     fn different_failure_recreates_and_restarts_countdown() {
         assert_eq!(action("failure", "new failure", Some("old failure")), NoticeAction::Replace);
         assert_eq!(action("failure", "new failure", None), NoticeAction::Replace);
+    }
+
+    #[test]
+    fn new_notices_raise_above_open_dialog_but_kept_failure_does_not_replay() {
+        assert!(reshow_notice_layer(true, true));
+        assert!(!reshow_notice_layer(true, false));
+        assert!(!reshow_notice_layer(false, true));
+        assert!(!reshow_notice_layer(false, false));
+        let ui = include_str!("ui.rs");
+        let keep = ui.find("NoticeAction::Keep => return").unwrap();
+        let insert = ui.find("host.insert_before").unwrap();
+        let raise = ui.find("raise_notice_layer(&host)").unwrap();
+        assert!(keep < insert && insert < raise);
+        let helper = ui.split("fn raise_notice_layer").nth(1).and_then(|s| s.split("pub fn reduced_motion").next()).unwrap();
+        assert!(helper.contains("reshow_notice_layer"));
+        assert!(helper.contains("hide_popover"));
+        assert!(helper.contains("show_popover"));
     }
 
     #[test]

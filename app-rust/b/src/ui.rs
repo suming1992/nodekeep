@@ -103,7 +103,16 @@ if let Some(s)=switch{
         let done=wasm_bindgen::closure::Closure::once_into_js(move ||el.remove());
         let _=w.set_timeout_with_callback_and_timeout_and_arguments_0(done.unchecked_ref(),3000);
     }
-    let _=host.unchecked_ref::<web_sys::HtmlElement>().show_popover();
+    raise_notice_layer(&host);
+}
+fn raise_notice_layer(host:&Element){
+    let popover=host.unchecked_ref::<web_sys::HtmlElement>();
+    let open=host.matches(":popover-open").unwrap_or(false);
+    let dialog_open=host.owner_document().and_then(|d|d.query_selector("dialog[open]").ok().flatten()).is_some();
+    if crate::notice_rule::reshow_notice_layer(open,dialog_open){
+        let _=popover.hide_popover();
+    }
+    let _=popover.show_popover();
 }
 pub fn reduced_motion()->bool{
     web_sys::window().and_then(|w|w.match_media("(prefers-reduced-motion: reduce)").ok().flatten()).is_some_and(|m|m.matches())
