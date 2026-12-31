@@ -245,7 +245,7 @@ impl Model{
         let title=t("Settings","设置");
         let customize=t("Customize settings","自定义设置页");
         let custom=format!("<button id=st-customize data-open-dialog=st-custom data-tip='{customize}' aria-label='{customize}'>{}{}</button>",icons::ADJUSTMENTS_HORIZONTAL,if self.wide{t("Customize","自定义")}else{""});
-        let custom=if js_sys::Reflect::get(&js_sys::global(),&"nkInstalled".into()).ok().and_then(|v|v.as_bool())==Some(true) {
+        let custom=if crate::offline::installed() {
             let name=t("Refresh","刷新");
             let refresh=format!("<button type=button id=st-refresh data-tip='{name}' aria-label='{name}'>{}</button>",icons::ARROW_PATH);
             if self.wide{format!("{custom}{refresh}")}else{format!("{refresh}{custom}")}

@@ -550,6 +550,11 @@ pub fn start() -> Result<(), JsValue> {
     })?;
     let weak = Rc::downgrade(&app);
     let click = Listener::new(&host, "click", move |event| {
+        if let Some(button) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|target| target.closest("#st-refresh").ok().flatten()) {
+            crate::offline::refresh(button);
+            return;
+        }
         if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
             && let Ok(Some(menu)) = target.closest("#backend-menu")
             && target.closest("a").ok().flatten().is_some()
@@ -614,6 +619,7 @@ pub fn start() -> Result<(), JsValue> {
     let weak = Rc::downgrade(&app);
     let show = Listener::new(&window, "pageshow", move |event| {
         if event.unchecked_into::<PageTransitionEvent>().persisted() && let Some(app) = weak.upgrade() {
+            crate::offline::restored();
             guarded(&app, |app| {
                 if let Some(s)=&app.storage{crate::migration::reload(s);}
                 app.reload_preferences(false)?;
@@ -691,6 +697,7 @@ pub fn start() -> Result<(), JsValue> {
     doc.add_event_listener_with_callback_and_bool("error",failed.as_ref().unchecked_ref(),true)?;
     failed.forget();
     APP.with(|slot| slot.replace(Some(app)));
+    crate::offline::start();
     Ok(())
 }
 
