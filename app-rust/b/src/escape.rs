@@ -12,8 +12,7 @@ fn entity(src: &[u8]) -> Option<(usize, &str)> {
     let end = src.iter().position(|b| !b.is_ascii_alphanumeric())?;
     if *src.get(end)? != b';' { return None; }
     let name = std::str::from_utf8(&src[..end]).ok()?;
-    let index = html_names::NAMES.binary_search_by_key(&name, |&(key,_)| key).ok()?;
-    Some((end+2, html_names::NAMES[index].1))
+    Some((end+2, html_names::lookup(name)?))
 }
 
 // Byte escapes can span a UTF-8 scalar. The other escapes denote code points.
@@ -54,7 +53,7 @@ mod tests {
 
     #[test]
     fn named_references_are_sorted_and_round_trip() {
-        for &(name, value) in html_names::NAMES {
+        for (name, value) in html_names::entries() {
             let source = format!("&{name};");
             let mut buf = [0; 4];
             assert!(token(source.as_bytes(), &mut buf) == Some((source.len(), value.as_bytes())));
