@@ -41,8 +41,7 @@ pub struct State {
 thread_local!{pub static STATE:RefCell<State>=RefCell::new(State::default());}
 pub fn source(n:usize)->usize{
     let key=["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n];
-    let val=setting(key).unwrap_or_default();
-    API.iter().position(|x|*x==val).unwrap_or(usize::from(n==1))
+    crate::overview_rule::api_index(setting(key).as_deref(), &API, n)
 }
 pub fn lookup(i:usize,force:bool){
     let Some(round)=STATE.with_borrow_mut(|s|{

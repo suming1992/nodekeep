@@ -25,6 +25,7 @@ mod notice_rule;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod tip_rule;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod overview_rule;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod save_notice;
 #[cfg(any(test, target_arch = "wasm32"))]

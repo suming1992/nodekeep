@@ -189,6 +189,33 @@ impl App{
         let _=self.save_ov_result(k,v);
         Ok(())
     }
+    fn ov_display_value(&self,id:&str)->Option<String>{
+        match id{
+            "ov-style"=>Some(crate::overview_rule::style_option(setting("earth-visual-mode").as_deref()).into()),
+            "ov-by"=>Some(statistics::selected_by().into()),
+            "ov-period"=>Some(statistics::selected_period().into()),
+            _=>{
+                let n=id.strip_prefix("ov-ip")?.parse::<usize>().ok().filter(|i|*i<3)?;
+                let key=["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n];
+                Some(checks::API[crate::overview_rule::api_index(setting(key).as_deref(),&checks::API,n)].into())
+            }
+        }
+    }
+    fn restore_ov_select(&self,id:&str)->Result{
+        let Some(value)=self.ov_display_value(id) else{return Ok(())};
+        let Some(sel)=self.document.get_element_by_id(id).and_then(|el|el.dyn_into::<HtmlSelectElement>().ok()) else{return Ok(())};
+        if sel.value()!=value{
+            sel.set_value(&value);
+            crate::controls::sync(&sel)?;
+        }
+        Ok(())
+    }
+    fn restore_ov_filter(&self,checked:bool)->Result{
+        if let Some(input)=self.document.query_selector("#ov-flow input[data-action=ov-filter]")?.and_then(|el|el.dyn_into::<web_sys::HtmlInputElement>().ok()){
+            input.set_checked(checked);
+        }
+        Ok(())
+    }
     fn refresh_network(&mut self)->Result{
         let doc=&self.document;
         let l=self.prefs.language;
@@ -272,7 +299,13 @@ impl App{
                 btn.set_inner_html(if paused{icons::PLAY_CIRCLE}else{icons::PAUSE_CIRCLE});
                 btn.set_attribute("aria-pressed",if paused{"true"}else{"false"})?;curves(None,self.session.borrow().phase==Phase::Online);
             },
-            "ov-filter"=>self.save_ov("topology-apply-connection-filter",if self.flag("topology-apply-connection-filter",true){"false"}else{"true"})?,
+            "ov-filter"=>{
+                let key="topology-apply-connection-filter";
+                let stored=self.flag(key,true);
+                let wanted=!stored;
+                let failed=self.save_ov_result(key,&wanted.to_string());
+                self.restore_ov_filter(crate::overview_rule::switch_after_save(failed,wanted,stored))?;
+            },
             "ov-stop"|"ov-full"=>{
                 let root=element(&self.document,"ov-flow")?;
                 let btn=element(&self.document,op)?;
@@ -298,13 +331,17 @@ impl App{
     pub(super) fn ov_select(&mut self,id:&str,v:&str)->Result{
         let sel=element(&self.document,id)?.unchecked_into::<HtmlSelectElement>();
         sel.set_value(v);crate::controls::sync(&sel)?;
-        if id=="ov-style"{self.save_ov("earth-visual-mode",v)?}
+        let mut failed=false;
+        let mut lookup=None;
+        if id=="ov-style"{failed=self.save_ov_result("earth-visual-mode",v)}
         else if id=="ov-by"||id=="ov-period"{
-            self.save_ov(if id=="ov-by"{"cache/connection-history-aggregation-type"}else{"connection-history-auto-cleanup-interval"},v)?;
+            failed=self.save_ov_result(if id=="ov-by"{"cache/connection-history-aggregation-type"}else{"connection-history-auto-cleanup-interval"},v);
         }else if let Some(n)=id.strip_prefix("ov-ip").and_then(|s|s.parse::<usize>().ok()).filter(|i|*i<3){
-            self.save_ov(["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n],v)?;
-            checks::lookup(checks::source(n),true);
+            failed=self.save_ov_result(["ip-check-primary-api","ip-check-secondary-api","earth-ip-info-api"][n],v);
+            lookup=Some(n);
         }
+        if failed{self.restore_ov_select(id)?;}
+        else if let Some(n)=lookup{checks::lookup(checks::source(n),true);}
         self.dashboard()
     }
     pub(super) fn install_overview(&mut self,host:&EventTarget)->Result{
@@ -316,10 +353,7 @@ impl App{
                 if kind!="change"&&el.closest("#ov-dialog").ok().flatten().is_none(){return}
                 APP.with(|slot|if let Some(app)=slot.borrow().as_ref(){guarded(app,|a|{
                     if kind=="change"{
-                        let n=usize::from(el.id()=="ov-ip1");
-                        a.save_ov(["ip-check-primary-api","ip-check-secondary-api"][n],&el.unchecked_ref::<HtmlSelectElement>().value())?;
-                        checks::lookup(checks::source(n),true);
-                        return a.dashboard()
+                        return a.ov_select(&el.id(),&el.unchecked_ref::<HtmlSelectElement>().value())
                     }
                     let p=e.unchecked_ref::<web_sys::PointerEvent>();
                     if kind=="pointerdown"{a.ov.drag=crate::controls::SortDrag::start(&el,p)?}

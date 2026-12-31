@@ -12,7 +12,7 @@ impl App{
         let mut apis=String::new();
         for (i,name) in checks::API.iter().enumerate(){apis+=&format!("<option value='{name}' {}>{name}</option>",if i==checks::source(2){"selected"}else{""})}
         let btn=|id:&str,label:&str,icon:&str|format!("<button id=ov-earth-{id} data-action=ov-earth-{id} aria-label='{label}' title='{label}'>{icon}</button>");
-        let [style,flat]=if setting("earth-visual-mode").as_deref()==Some("space"){["selected",""]}else{["","selected"]};
+        let [style,flat]=match crate::overview_rule::style_option(setting("earth-visual-mode").as_deref()){"space"=>["selected",""],_=>["","selected"]};
         format!("<div class='ov-card earth-card'><header class=ov-toolbar><span class=ov-title>{}</span><div class=earth-tools><div>{}{}</div><select id=ov-style><option value=space {style}>{}</option><option value=flat {flat}>{}</option></select>{}{}{}</div></header><div id=ov-earth><canvas class=earth-gl></canvas><canvas class=earth-overlay></canvas><div class=earth-top><select id=ov-ip2>{apis}</select><div>{} <code id=earth-local>—</code>{}</div>{}<section role=status id=earth-flags></section></div><div id=earth-center></div><div class=earth-links><a href='https://db-ip.com/db/lite.php' target=_blank rel=noreferrer>DB-IP City Lite · CC&nbsp;BY&nbsp;4.0</a><br><a href='https://www.solarsystemscope.com/textures/' target=_blank rel=noreferrer>Solar System Scope · CC&nbsp;BY&nbsp;4.0</a></div><div class=earth-legend><span>{}</span><span>{}</span><span>{}</span></div><div id=earth-tip hidden></div><div class=earth-wheel></div></div></div>",
             t("Global connections","全球连接"),btn("3d","3D","3D"),btn("2d","2D","2D"),t("Space","星空"),t("Flat","扁平"),
             btn("labels",t("Hide city names","隐藏城市名称"),icons::MAP_PIN),btn("spin",t("Pause globe rotation","停止地球自转"),icons::PAUSE),btn("full",t("Expand globe view","扩展地球画面"),icons::ARROWS_POINTING_OUT),
@@ -62,7 +62,7 @@ impl App{
             }
         }
         let flat=setting("earth-projection").as_deref()==Some("2d");
-        let space=setting("earth-visual-mode").as_deref()==Some("space");
+        let space=crate::overview_rule::style_option(setting("earth-visual-mode").as_deref())=="space";
         let api=checks::source(2);
         let (rev,busy,answer)=checks::STATE.with_borrow(|s|(s.revision,s.busy[api],s.results[api].clone()));
         let local=answer.as_ref().and_then(|v|v.as_ref().ok());

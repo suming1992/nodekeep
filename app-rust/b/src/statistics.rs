@@ -13,10 +13,11 @@ fn sorting()->Vec<Sort>{
     setting(SORT).and_then(|s|serde_json::from_str(&s).ok()).unwrap_or_else(||vec![Sort{id:"download".into(),desc:true}])
 }
 fn group()->usize{
-    let value=setting(BY).unwrap_or_default();
-    history::TYPES.iter().position(|k|*k==value).unwrap_or(0)
+    crate::overview_rule::group_index(setting(BY).as_deref(), &history::TYPES)
 }
-fn days()->u32{match setting(INTERVAL).as_deref(){Some("never")=>0,Some("week")=>7,Some("quarter")=>90,_=>30}}
+pub(super) fn selected_by()->&'static str{history::TYPES[group()]}
+fn days()->u32{crate::overview_rule::period_days(setting(INTERVAL).as_deref())}
+pub(super) fn selected_period()->&'static str{crate::overview_rule::period_option(setting(INTERVAL).as_deref())}
 fn names(l:Language)->[&'static str;5]{
     [l.text("Source IP","源IP"),l.text("Host","主机"),l.text("Process","进程"),l.text("Outbound","出站节点"),l.text("Proxy group","策略组")]
 }
@@ -203,8 +204,7 @@ impl App{
                 APP.with(|slot|if let Some(app)=slot.borrow().as_ref(){guarded(app,|a|{
                     match kind{
                         "change" if el.id()=="ov-by"||el.id()=="ov-period"=>{
-                            a.save_ov(if el.id()=="ov-by"{BY}else{INTERVAL},&el.unchecked_ref::<HtmlSelectElement>().value())?;
-                            a.dashboard()?
+                            a.ov_select(&el.id(),&el.unchecked_ref::<HtmlSelectElement>().value())?
                         },
                         "contextmenu" if el.matches(".ov-row td")?=>{
                             event.prevent_default();
