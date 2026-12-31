@@ -356,9 +356,10 @@ impl App{
                 }
                 side.set_inner_html(&plots);
                 foot.set_inner_html(&format!("{}<span id=ov-sver data-delay=700></span><small id=ov-sapi></small>",include_str!("sing-box.svg").replace("id=\"","id=\"side-").replace("url(#","url(#side-").replace("href=\"#","href=\"#side-")));
-                stats.set_inner_html(&titles.iter().enumerate().map(|(i,t)|format!("<div>{t}<div id=ov-v{i}></div></div>")).collect::<String>());
+                // Two columns: connections/memory, then total/speed for each direction.
+                stats.set_inner_html(&[0,1,3,5,2,4].into_iter().map(|i|format!("<div>{}<div id=ov-v{i}></div></div>",titles[i])).collect::<String>());
             }else if display{
-                stats.set_inner_html(&[icons::ARROWS_RIGHT_LEFT,icons::ARROW_DOWN,icons::ARROW_UP,icons::CPU_CHIP].iter().enumerate().map(|(i,svg)|format!("<div id=ov-g{i} data-tip-right>{svg}<span id=ov-v{i}></span><small id=ov-u{i}></small><small id=ov-t{i}></small></div>")).collect::<String>());
+                stats.set_inner_html(&[(0,icons::ARROWS_RIGHT_LEFT),(2,icons::ARROW_UP),(1,icons::ARROW_DOWN),(3,icons::CPU_CHIP)].into_iter().map(|(i,svg)|format!("<div id=ov-g{i} data-tip-right>{svg}<span id=ov-v{i}></span><small id=ov-u{i}></small><small id=ov-t{i}></small></div>")).collect::<String>());
             }
         }
         if !display{return Ok(changed)}
