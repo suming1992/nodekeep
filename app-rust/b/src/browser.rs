@@ -388,6 +388,7 @@ impl App {
         if self.prefs.active_backend() != next.active_backend() {
             self.change_connection(next.active_backend().cloned());
         }
+        if next.backends!=self.prefs.backends{crate::history::prune(&next.backends);}
         self.prefs = next;
     }
 
@@ -533,6 +534,7 @@ pub fn start() -> Result<(), JsValue> {
     let storage = window.local_storage().ok().flatten();
     if let Some(s)=&storage {let _=crate::migration::init(s);}
     let prefs = Preferences::load(&window, storage.as_ref());
+    if storage.is_some()&&!crate::migration::unsafe_storage(){crate::history::prune(&prefs.backends);}
     let app = Rc::new(RefCell::new(App {
         gestures:Default::default(),
         label_all:false,

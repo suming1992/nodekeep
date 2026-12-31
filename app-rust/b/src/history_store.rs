@@ -144,6 +144,67 @@ impl Batch{
 #[cfg(test)]
 mod departure{
     use super::*;
+    use super::super::{snapshot,CopyBatch,Record,MAX_BYTES,MAX_ROWS};
+    #[test]
+    fn clear_time_and_recent_window(){
+        let text=snapshot("backend","anchor",&rows(),&[10,12,11],None).unwrap();
+        let batch=CopyBatch::read(&text).unwrap();
+        assert_eq!(batch.id,"backend");
+        let mut saved=Record{started:11,..Default::default()};
+        assert!(!batch.valid(&saved));
+        saved.started=10;
+        saved.recent.resize(3999,String::new());
+        assert!(batch.valid(&saved));
+        saved.recent.push_back("other".into());
+        assert!(!batch.valid(&saved));
+        saved.recent[0]="anchor".into();
+        assert!(batch.valid(&saved));
+        let missing=snapshot("backend","",&rows(),&[10;3],None).unwrap();
+        assert!(!CopyBatch::read(&missing).unwrap().valid(&saved));
+    }
+    #[test]
+    fn departure_includes_flight_and_replay_is_idempotent(){
+        let rows=rows();
+        let flight=Flight{count:2,clearing:false};
+        assert_eq!(flight.tail(&rows,None).unwrap().rows.len(),1);
+        let text=snapshot("b","",&rows,&[1,2,3],None).unwrap();
+        let copy=CopyBatch::read(&text).unwrap();
+        assert_eq!(copy.rows.len(),3);
+        let mut saved=Saved::default();
+        saved.merge(&rows[..flight.count],false,None,str::to_owned);
+        for _ in 0..2{
+            saved.merge(&copy.rows,false,None,str::to_owned);
+            for g in &saved.groups{assert_eq!(g.0[0].1,[12288,3072,3])}
+            assert_eq!(saved.recent.len(),3);
+        }
+        let tail=snapshot("b","",&rows,&[1,2,3],Some((2,5))).unwrap();
+        let copy=CopyBatch::read(&tail).unwrap();
+        assert_eq!((copy.rows.len(),copy.start),(1,5));
+        assert_eq!(copy.rows[0].0,rows[2].0);
+        assert!(snapshot("b","",&rows,&[1,2,3],Some((3,5))).is_none());
+    }
+    #[test]
+    fn malformed_and_oversized_snapshots(){
+        let keys:Vec<_>=(10..20).map(|i|i.to_string()).collect();
+        assert!(super::super::excess(&keys[..8]).is_empty());
+        assert_eq!(super::super::excess(&keys),["10","11"]);
+        let mut v=rows();
+        v[0].0="a".repeat(MAX_BYTES);
+        v[2].1[0]="a\nb".into();
+        let text=snapshot("b","",&v,&[1,2,3],None).unwrap();
+        let copy=CopyBatch::read(&text).unwrap();
+        assert_eq!((copy.rows.len(),copy.start),(2,2));
+        assert_eq!(copy.rows[1].1[0],"a\nb");
+        for bad in ["","null",&text[..text.len()-1],&"a".repeat(MAX_BYTES+1)]{
+            assert!(CopyBatch::read(bad).is_none());
+        }
+        let mut many=vec![v[1].clone();MAX_ROWS+1];
+        many[0].0="discard".into();
+        let text=snapshot("b","",&many,&vec![2;many.len()],None).unwrap();
+        let copy=CopyBatch::read(&text).unwrap();
+        assert_eq!(copy.rows.len(),MAX_ROWS);
+        assert!(copy.rows.iter().all(|d|d.0!="discard"));
+    }
     fn rows()->Vec<Delta>{
         (1..=3).map(|i|Delta(format!("imm-close-{i}"),Default::default(),4096,1024)).collect()
     }

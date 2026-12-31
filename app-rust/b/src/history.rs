@@ -59,6 +59,50 @@ impl Record {
 
 #[derive(Clone,Serialize)]
 struct Delta(String,[String;5],u64,u64);
+
+const MAX_BYTES:usize=256*1024;
+const MAX_ROWS:usize=2000;
+fn excess(keys:&[String])->&[String]{&keys[..keys.len().saturating_sub(8)]}
+// A header and newest-first JSON lines keep the byte limit exact without
+// repeatedly encoding the entire batch. JSON escapes embedded newlines.
+fn snapshot(id:&str,mark:&str,rows:&[Delta],times:&[i64],clear:Option<(usize,i64)>)->Option<String>{
+    if id.is_empty(){return None}
+    let (skip,floor)=clear.unwrap_or_default();
+    let mut text=serde_json::to_string(&[id,mark]).ok()?;
+    for (Delta(key,names,down,up),at) in rows[skip..].iter().zip(&times[skip..]).rev().take(MAX_ROWS){
+        let mut fields=vec![key.clone(),down.to_string(),up.to_string(),(*at).max(floor).to_string()];
+        fields.extend_from_slice(names);
+        let line=serde_json::to_string(&fields).ok()?;
+        if text.len()+1+line.len()>MAX_BYTES{break}
+        text.push('\n');
+        text.push_str(&line);
+    }
+    text.contains('\n').then_some(text)
+}
+
+struct CopyBatch{ id:String, mark:String, rows:Vec<Delta>, start:i64 }
+impl CopyBatch{
+    fn read(text:&str)->Option<Self>{
+        if text.len()>MAX_BYTES{return None}
+        let mut lines=text.lines();
+        let fields=|s:&str|serde_json::from_str::<Vec<String>>(s).ok();
+        let [id,mark]:[String;2]=fields(lines.next()?)?.try_into().ok()?;
+        let mut rows=Vec::new();
+        let mut start=i64::MAX;
+        for line in lines{
+            if rows.len()==MAX_ROWS{return None}
+            let [key,d,u,t,a,b,c,e,f]:[String;9]=fields(line)?.try_into().ok()?;
+            start=start.min(t.parse().ok()?);
+            rows.push(Delta(key,[a,b,c,e,f],d.parse().ok()?,u.parse().ok()?));
+        }
+        rows.reverse();
+        (!rows.is_empty()&&!id.is_empty()).then_some(Self{id,mark,rows,start})
+    }
+    fn valid(&self,saved:&Record)->bool{
+        saved.started<=self.start && (saved.recent.len()<4000 ||
+            !self.mark.is_empty() && saved.recent.contains(&self.mark))
+    }
+}
 #[path="history_store.rs"] mod store;
 
 #[derive(Default)]
@@ -120,6 +164,40 @@ mod database {
     use std::rc::Rc;
     use wasm_bindgen_futures::spawn_local;
     use super::store::{Batch,Connection,Flight,Job,transact};
+    const PREFIX:&str="nk/pending1/";
+    fn storage()->Option<web_sys::Storage>{web_sys::window()?.local_storage().ok()?}
+    fn keys_in(s:&web_sys::Storage)->Vec<String>{
+        let mut keys:Vec<_>=(0..s.length().unwrap_or(0)).filter_map(|i|s.key(i).ok().flatten())
+            .filter(|k|k.starts_with(PREFIX)).collect();
+        keys.sort_unstable();
+        keys
+    }
+    fn scan(keep:&mut dyn FnMut(String,CopyBatch)->bool){
+        let Some(s)=storage()else{return};
+        for key in keys_in(&s){
+            let Ok(Some(raw))=s.get_item(&key)else{continue};
+            if !CopyBatch::read(&raw).is_some_and(|batch|keep(key.clone(),batch)){
+                let _=s.remove_item(&key);
+            }
+        }
+    }
+    pub fn prune(list:&[crate::settings::Backend]){
+        scan(&mut |_,b|list.iter().any(|p|p.id==b.id))
+    }
+    fn cleared(id:&str,at:i64){
+        // A departing tab may already have backed up the post-clear tail.
+        scan(&mut |_,b|b.id!=id||b.start>=at)
+    }
+    fn backup(x:&History){
+        if x.pending.is_empty(){return}
+        let Some(s)=storage()else{return};
+        let Some(text)=snapshot(&x.id,&x.mark,&x.pending,&x.times,x.clear_to)else{return};
+        let key=format!("{PREFIX}{}-{}",js_sys::Date::now() as i64,js_sys::Math::random());
+        if s.set_item(&key,&text).is_ok(){
+            let keys=keys_in(&s);
+            for k in excess(&keys){let _=s.remove_item(k);}
+        }
+    }
     impl Delta{
         fn apply(&self,r:&mut Record){
             if r.recent.contains(&self.0){return}
@@ -133,6 +211,7 @@ mod database {
     }
     #[derive(Default)]
     pub struct History{
+        times:Vec<i64>,mark:String,recovered:Vec<String>,
         on_clear:Option<Box<dyn FnOnce(bool)>>,
         pending:Vec<Delta>,clear_to:Option<(usize,i64)>,reading:bool,
         pub id:String,
@@ -154,6 +233,7 @@ mod database {
             let delta=Delta(r.id.clone(),keys(r).map(str::to_owned),r.downlink_total.max(0) as u64,r.uplink_total.max(0) as u64);
             delta.apply(&mut self.data);
             self.pending.push(delta);
+            self.times.push(js_sys::Date::now() as i64);
             self.changed();
         }
         pub fn changed(&mut self){
@@ -163,6 +243,7 @@ mod database {
         }
     }
     fn restore(x:&mut History,mut saved:Record){
+        x.mark=saved.recent.back().cloned().unwrap_or_default();
         saved.regroup();
         for delta in &x.pending{delta.apply(&mut saved)}
         saved.trim(crate::suffix::ready());
@@ -200,6 +281,16 @@ mod database {
                 x.connection=None;
                 x.failed=true;x.due=js_sys::Date::now()+30000.;return
             };
+            scan(&mut |key,b|{
+                if b.id!=x.id||x.recovered.contains(&key){return true}
+                if !b.valid(&saved){return false}
+                x.recovered.push(key);
+                let total=x.pending.len()+b.rows.len();
+                x.times.resize(total,b.start);
+                x.pending.extend(b.rows);
+                x.changed();
+                true
+            });
             restore(&mut x,saved);x.loaded=true;
             let pending=!x.pending.is_empty();
             drop(x);
@@ -217,6 +308,7 @@ mod database {
     }
     pub fn finish(h:&Shared){
         let mut x=h.borrow_mut();
+        backup(&x);
         x.detached=true;
         let Some(db)=x.connection.take() else{return};
         let flight=x.flight.unwrap_or_default();
@@ -225,8 +317,9 @@ mod database {
         let regroup=x.dirty&&x.flight.is_none();
         drop(x);
         if let Some(batch)=batch.or_else(||regroup.then(||Batch{rows:vec![],clear:None})){
-            let saving=transact(&db,id,Job::Save(batch,crate::suffix::ready()));
-            spawn_local(async move{let _=saving.await;});
+            let clear=batch.clear;
+            let saving=transact(&db,id.clone(),Job::Save(batch,crate::suffix::ready()));
+            spawn_local(async move{if saving.await.is_ok()&&let Some((_,at))=clear{cleared(&id,at)}});
         }
         // Only the transaction and read have started here. A normal reload
         // can destroy the page before the read callback issues the write.
@@ -259,6 +352,7 @@ mod database {
             let result=saving.await;
             let mut x=h.borrow_mut();
             x.flight=None;
+            if result.is_ok()&&let Some((_,at))=clear{cleared(&x.id,if x.detached{at}else{i64::MAX})}
             if x.detached{return}
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
                 x.failed=true;x.due=js_sys::Date::now()+30000.;
@@ -270,6 +364,10 @@ mod database {
                 return
             };
             x.pending.drain(..count);
+            x.times.drain(..count);
+            if !x.recovered.is_empty()&&let Some(s)=storage(){
+                for key in x.recovered.drain(..){let _=s.remove_item(&key);}
+            }
             if x.clear_to==clear{
                 x.clear_to=None;
                 let dirty=x.serial!=serial;

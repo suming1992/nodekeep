@@ -164,6 +164,7 @@ impl Session {
         }
         if !same {
             self.reset_backend();
+            self.data.history.borrow_mut().id=backend.id.clone();
         }
         let cfg = self.data.logs.cfg.clone();
         self.data.logs.configure(cfg, &backend.id);
