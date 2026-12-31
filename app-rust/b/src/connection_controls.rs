@@ -11,7 +11,7 @@ impl Page {
         let mut html = String::new();
         for (name, keys) in [
             (t("Basic", "基本"), "host type rule chains time"),
-            (t("Traffic", "流量"), "dl ul download upload"),
+            (t("Traffic", "流量"), "ul dl upload download"),
             (t("Source and destination", "来源与目的"), "source user"),
         ] {
             html += &format!(r#"<optgroup label="{name}">"#);

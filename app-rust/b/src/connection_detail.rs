@@ -34,7 +34,7 @@ pub fn content(r: &Row, closed: bool, display: &Display) -> String {
     for (label, keys) in [
     (t("Basic", "基本"), "id type time rule process user"),
     (t("Source and destination", "来源与目的"), "source port host sniff destination addressType remote"),
-    (t("Traffic", "流量"), "download upload dl ul"),
+    (t("Traffic", "流量"), "upload download ul dl"),
     (t("Outbound", "出站节点"), "chains outbound"),
     ]{
         let mut rows = String::new();

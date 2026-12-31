@@ -46,6 +46,8 @@ mod suffix;
 mod connections;
 #[cfg(target_arch = "wasm32")]
 mod connection_fields;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod traffic_order;
 #[cfg(target_arch = "wasm32")]
 mod connection_page;
 #[cfg(target_arch = "wasm32")]

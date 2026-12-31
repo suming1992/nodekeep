@@ -1,7 +1,7 @@
 use super::*;
 
 const PICKER: &str = "type process host sniff rule chains outbound source port destination addressType geo remote user";
-const AVAILABLE: &str = "close host type process rule chains outbound dl ul download upload time source port sniff destination addressType geo remote user";
+const AVAILABLE: &str = "close host type process rule chains outbound ul dl upload download time source port sniff destination addressType geo remote user";
 
 fn choices(lang:Language, keys:&str, value:&str) -> String {
     keys.split_whitespace().map(|k|option(k,title(k,lang),k==value)).collect()

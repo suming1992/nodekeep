@@ -44,8 +44,8 @@ impl App{
             intervals+=&format!("<option value={v} {}>{t}</option>",check(days()==n));
         }
         let labels=["",l.text("Download","下载"),l.text("Upload","上传"),l.text("Total traffic","总流量"),l.text("Connection count","连接数")];
-        for i in [0,3,1,2,4]{boxes+=&format!("<div><span class=ov-title id=ov-label{i}>{}</span><div id=ov-sum{i}></div></div>",labels[i])}
-        for (i,name) in labels.iter().enumerate(){heads+=&format!("<th><button data-sort-col={i}><span id=ov-col{i}>{name}</span><span id=ov-dir{i}></span></button></th>")}
+        for i in [0,3,2,1,4]{boxes+=&format!("<div><span class=ov-title id=ov-label{i}>{}</span><div id=ov-sum{i}></div></div>",labels[i])}
+        for i in [0,2,1,3,4]{let name=labels[i];heads+=&format!("<th><button data-sort-col={i}><span id=ov-col{i}>{name}</span><span id=ov-dir{i}></span></button></th>")}
         let by=l.text("Aggregate by","聚合方式");
         let interval=l.text("Auto cleanup interval","自动清理间隔");
         format!("<div class='ov-card history-card'><div class=ov-summary><header><div><span class=ov-title>{}</span><button data-action=ov-clear aria-label='{}'>{}</button><button id=ov-help>{}</button></div><div><button id=ov-reload data-action=ov-reload hidden>{}</button>{by}<select id=ov-by aria-label='{by}'>{types}</select></div><div>{interval}<select id=ov-period aria-label='{interval}'>{intervals}</select></div></header><div id=ov-boxes>{boxes}</div></div><div id=ov-scroll><table><thead><tr>{heads}</tr></thead><tbody id=ov-body></tbody></table></div><div id=ov-copy class=ui-notice role=status></div></div>",l.text("Connection statistics","连接统计"),l.text("Clear connection history","清空连接历史"),icons::TRASH,icons::QUESTION_MARK_CIRCLE,icons::ARROW_PATH)
@@ -163,7 +163,7 @@ impl App{
             let k=escape(name);
             let icon=if by>=3{crate::color_icon::icon(name,16,4,0)}else{String::new()};
             body+=&format!("<tr class=ov-row data-alt={}><td title='{k}'>{icon}{k}</td>",(first+idx)%2);
-            for (i,&n) in values.iter().enumerate(){
+            for i in [1,0,2,3]{let n=values[i];
                 body+=&format!("<td title='{n}'>{}</td>",if i==3{n.to_string()}else{bytes(n,false,false)});
             }
             body+="</tr>";

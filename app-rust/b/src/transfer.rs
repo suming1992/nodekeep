@@ -138,7 +138,7 @@ pub fn action(w:&Window,s:&Storage,name:&str)->Result<(),JsValue>{
             let picture=m.get(&slot("custom-background-image")).cloned();
             let mut p=object(&m,P).map_err(|_|JsValue::NULL)?;
             p.as_object_mut().unwrap().retain(|k,_|!matches!(k.as_str(),"language"|"theme"));
-            m.retain(|k,_|k.contains("/cache/"));
+            m.retain(|k,_|k.contains("/cache/")||k==crate::traffic_order::MARK);
             m.insert(P.into(),p.to_string());
             for pack in [C,L]{let old=object(&load(s).map_err(|_|JsValue::NULL)?,pack).map_err(|_|JsValue::NULL)?;
                 if old["history"].is_array(){m.insert(pack.into(),json!({"history":old["history"]}).to_string());}}
@@ -226,7 +226,7 @@ async fn receive(w:&Window,s:&Storage,name:&str,mut m:Map)->Result<(),JsValue>{
         if matches!(raw,"css-enabled"|SKIP|HASH|"__proto__"|"constructor"|"")||raw.contains('/'){return Err(JsValue::NULL)}
         let Some(k)=keys().find(|a|*a==raw)else{skipped+=1;continue};
         if remote&&k==URL&&v.is_empty(){continue}
-        let (v,count)=import_value(k,v);
+        let (v,count)=import_value(k,crate::traffic_order::imported(k,v));
         skipped+=count;
         if k=="table-expanded"&&matches!(v.as_str(),"true"|"false"){skipped+=1;continue}
         let Some(value)=comparable(k,&v)else{

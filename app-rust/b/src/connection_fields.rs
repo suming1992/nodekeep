@@ -45,8 +45,8 @@ impl Default for Options {
 
     fn default() -> Self {
         Self {mode: "auto".into(), closed_only: false, quick: false, exclude: "direct|dns-out".into(), hidden: false, source_labels: None, labels: BTreeMap::new(), history: Some(vec![]), full: true, reverse: false,
-            columns: KEYS[..10].iter().map(|s|s.to_string()).collect(), widths: BTreeMap::new(), pinned: BTreeMap::new(), manual: false, small: false, sorts: vec![], groups: vec![], expanded: BTreeSet::new(),
-            lines: ["host time", "type download upload", "chains dl close"].map(|s|s.split_whitespace().map(String::from).collect()).to_vec(), card_group: String::new(), sort: "host".into(), desc: false}
+            columns: crate::traffic_order::TABLE.iter().map(|s|s.to_string()).collect(), widths: BTreeMap::new(), pinned: BTreeMap::new(), manual: false, small: false, sorts: vec![], groups: vec![], expanded: BTreeSet::new(),
+            lines: crate::traffic_order::CARD.map(|s|s.split_whitespace().map(String::from).collect()).to_vec(), card_group: String::new(), sort: "host".into(), desc: false}
     }
 }
 

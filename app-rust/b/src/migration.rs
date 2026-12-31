@@ -22,8 +22,12 @@ fn skip(){SKIPPED.with(|n|n.set(n.get()+1))}
 fn clean_list(k:&str,v:&mut V){
     let Some(items)=v.as_array_mut()else{return};
     if k=="connection-card-lines"{
-        for row in items.iter_mut(){clean_list("connection-table-columns",row)}
-        items.retain(|r|{if !r.is_array(){skip()}r.as_array().is_some_and(|a|!a.is_empty())});
+        items.retain_mut(|row|{
+            if !row.is_array(){skip();return false}
+            if row.as_array().is_some_and(Vec::is_empty){return true}
+            clean_list("connection-table-columns",row);
+            row.as_array().is_some_and(|a|!a.is_empty())
+        });
         return
     }
     items.retain(|item|{
@@ -62,18 +66,23 @@ fn isolate(m:&mut Map)->bool{
     if bad{quarantine(m)}
     bad
 }
-fn snapshot(s:&Storage)->Result<Map,()>{
+fn snapshot(s:&Storage,initial:bool)->Result<Map,()>{
     let raw=s.get_item(KEY).map_err(|_|())?.ok_or(())?;
     let mut m=serde_json::from_str::<Map>(&raw).map_err(|_|())?;
     if !m.contains_key(P){return Err(())}
-    isolate(&mut m);
+    let damaged=isolate(&mut m);
+    // If storage is full, reads still see the same layout. The next successful
+    // settings write carries both the marker and the user's latest selection.
+    if crate::traffic_order::once(&mut m,C)&&initial&&!damaged{
+        let _=commit(s,m.clone());
+    }
     Ok(m)
 }
 pub fn load(s:&Storage)->Result<Map,()>{
     if MEMORY_ONLY.with(Cell::get)&&s.get_item(KEY).map_err(|_|())?.is_none(){
         return CURRENT.with(|v|v.borrow().clone()).ok_or(())
     }
-    snapshot(s)
+    snapshot(s,false)
 }
 pub fn commit(s:&Storage,m:Map)->Result<(),()>{
     s.set_item(KEY,&serde_json::to_string(&m).map_err(|_|())?).map_err(|_|())?;
@@ -96,7 +105,7 @@ pub fn recover(s:&Storage)->Result<(),()>{
     Ok(())
 }
 pub fn reload(s:&Storage)->Vec<String>{
-    let mut next=snapshot(s).inspect(|_|PLACEHOLDER.with(|v|v.set(false))).unwrap_or_else(|_|{
+    let mut next=snapshot(s,false).inspect(|_|PLACEHOLDER.with(|v|v.set(false))).unwrap_or_else(|_|{
         let mut m=CURRENT.with(|v|v.borrow().clone()).unwrap_or_default();
         quarantine(&mut m);m
     });
@@ -250,7 +259,7 @@ fn seed(s:&Storage)->Result<(),()>{
     let read=|k:&str|s.get_item(k).map_err(|_|());
     UNSAFE.with(|v|v.set(false));
     if read(KEY)?.is_some(){
-        let m=snapshot(s)?;
+        let m=snapshot(s,true)?;
         CURRENT.with(|v|v.replace(Some(m)));
         return Ok(())
     }
@@ -272,6 +281,8 @@ fn inherit(s:&Storage)->Result<Map,()>{
     let mut m=Map::new();let mut changes=Map::new();
     for k in [C,L,P]{if let Some(v)=read(k)?{m.insert(k.into(),v);}}
     isolate(&mut m);
+    // Compare native and legacy arrays separately before any lossy cleanup.
+    crate::traffic_order::once(&mut m,C);
     for k in keys(){
         let mut val=read(&slot(k))?.or(old(&format!("config/{k}"))?);
         if val.is_none(){val=match k{
@@ -284,7 +295,7 @@ fn inherit(s:&Storage)->Result<Map,()>{
         if let Some(mut v)=val{
             if matches!(k,"automatic-disconnection"|"disconnect-on-rule-disable")&&v.parse::<bool>().is_err(){skip()}
             if matches!(k,"automatic-disconnection"|"disconnect-on-rule-disable")&&v!="true"{v="false".into()}
-            v=normalize(k,v);
+            v=normalize(k,crate::traffic_order::imported(k,v));
             changes.insert(k.into(),v);
         }
     }

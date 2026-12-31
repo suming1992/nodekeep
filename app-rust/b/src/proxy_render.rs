@@ -35,7 +35,7 @@ impl Render<'_>{
     fn speed(&self,g:&Group)->String{
         let (down,up)=self.speed.get(&g.tag).copied().unwrap_or_default();
         let mut h="<div class=px-speed>".to_owned();
-        for (v,svg,title) in [(down,icons::ARROW_DOWN,self.lang.text("Download speed","下载速度")),(up,icons::ARROW_UP,self.lang.text("Upload speed","上传速度"))]{
+        for (v,svg,title) in [(up,icons::ARROW_UP,self.lang.text("Upload speed","上传速度")),(down,icons::ARROW_DOWN,self.lang.text("Download speed","下载速度"))]{
             let s=bytes(v);let (n,u)=s.split_once(' ').unwrap_or(("0","B"));
             let _=write!(h,"<span class='{}' title='{title}' aria-label='{title}'>{svg}{n} <small>{u}/s</small></span>",if v==0{"zero"}else{""});
         }
