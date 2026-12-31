@@ -182,9 +182,8 @@ impl Logs {
         self.scheduled = false;
         self.tail = None;
         self.deadline = if force { 0. } else { now + 500. };
-        let n = self.cfg.limit.unwrap_or(1000.).trunc();
         let total = self.pending.len() + self.retained.len();
-        let keep = if n < 0. { total.saturating_sub((-n) as usize) } else { n as usize };
+        let keep = crate::log_limit::keep_count(self.cfg.limit, total);
         self.pending.truncate(keep);
         self.retained.truncate(keep.saturating_sub(self.pending.len()));
         while let Some(row) = self.pending.pop_back() { self.retained.push_front(row); }

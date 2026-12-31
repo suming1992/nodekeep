@@ -18,7 +18,9 @@ mod envelope;
 mod logs;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod sorting;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
+mod log_limit;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod log_settings;
 #[cfg(target_arch = "wasm32")]
 mod log_page;

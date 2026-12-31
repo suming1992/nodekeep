@@ -1,5 +1,6 @@
 use crate::sorting::Sort;
 use serde::{Deserialize, Serialize};
+#[cfg(target_arch = "wasm32")]
 use web_sys::Storage;
 
 pub const KEY: &str = "nodekeep-rust-b/logs-v1";
@@ -34,6 +35,7 @@ fn array<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Option<Ve
 }
 
 impl Options {
+    #[cfg(target_arch = "wasm32")]
     pub fn load(storage: Option<&Storage>) -> Self {
         Self::parse(storage.and_then(|s| crate::migration::read(s,KEY)))
     }
@@ -56,6 +58,7 @@ impl Options {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub fn save(&self, storage: Option<&Storage>) -> Result<(), ()> {
         crate::migration::write(storage.ok_or(())?,KEY, &serde_json::to_string(self).map_err(|_| ())?).map_err(|_| ())
     }
@@ -67,6 +70,22 @@ impl Options {
             "silent" => None, "panic" => Some(0), "fatal" => Some(1), "error" => Some(2),
             "warn" | "warning" => Some(3), "debug" => Some(5), "trace" => Some(6), _ => Some(4),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_zero_limit_is_read_back_as_zero() {
+        assert_eq!(KEY, "nodekeep-rust-b/logs-v1");
+        let old = Options::parse(Some(r#"{"limit":0}"#.into()));
+        assert_eq!(old.limit, Some(0.));
+        assert_eq!(crate::log_limit::display(old.limit), "0");
+        let raw = serde_json::to_string(&old).unwrap();
+        let again = Options::parse(Some(raw));
+        assert_eq!(again.limit, Some(0.));
     }
 }
 

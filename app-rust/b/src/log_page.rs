@@ -85,6 +85,7 @@ pub struct LogPage {
     session: Rc<RefCell<Session>>,
     storage: Option<Storage>,
     list: RefCell<WindowRows>,
+    limit: RefCell<crate::log_limit::Editor>,
     controls: RefCell<Controls>,
     history: controls::History,
     listeners: RefCell<Vec<Listener>>,
@@ -147,7 +148,7 @@ impl LogPage {
                 <div class="dialog-head"><strong id="log-dialog-title">{settings}</strong><button id="log-close" data-close-dialog aria-label="close">{cross}</button></div>
                 <div class="dialog-body">
                     <label>{style}<select id="log-style"><option value="card">{card}</option><option value="table">{table}</option></select></label>
-                    <label>{limit}<input type="number" max="9999" id="log-limit" class="ui-input"></label>
+                    <label>{limit}<input type="number" min="0" max="9999" id="log-limit" class="ui-input"></label>
                     <label>{rule}<input type="text" id="log-rule" class="ui-input"></label>
                     <div class="hide-check"><label for="log-enabled">{hide}</label><button type="button" id="log-help" data-tip-right aria-label="{help}" data-tip="{help}">{question}</button><input type="checkbox" role="switch" id="log-enabled" class="ui-switch"></div>
                 </div>
@@ -160,10 +161,12 @@ impl LogPage {
             style=t("Log style","日志样式"),card=t("Card","卡片"),table=t("Table","表格"),
             limit=t("Log retention limit","日志保留条数"),rule=t("Hide log regex","隐藏日志正则"),hide=t("Hide log","隐藏日志"),
             help=t("You can use case-insensitive regular expressions to match and hide unwanted logs.","可通过不区分大小写的正则表达式来匹配并隐藏不需要看到的日志")));
+        let limit = crate::log_limit::Editor::new(session.borrow().data.logs.cfg.limit);
         let page = Rc::new(Self {
             doc: doc.clone(), root, session, lang, storage,
             scroll: doc.get_element_by_id("log-scroll").unwrap().unchecked_into(),
             rows: doc.get_element_by_id("log-rows").unwrap().unchecked_into(),
+            limit: RefCell::new(limit),
             controls: RefCell::default(), history: controls::History::default(), list: RefCell::default(), listeners: RefCell::default(), observer: RefCell::default(),
         });
         {
@@ -174,7 +177,8 @@ impl LogPage {
             page.select("log-level").set_value(logs.cfg.level());
             page.select("log-style").set_value(if logs.cfg.table() {"table"} else {"card"});
             page.input("log-search").set_value(&logs.search);
-            page.input("log-limit").set_value(&logs.cfg.limit.unwrap_or(1000.).to_string());
+            let limit = page.limit.borrow().text().to_owned();
+            page.input("log-limit").set_value(&limit);
             page.input("log-rule").set_value(logs.cfg.hide.as_deref().unwrap_or_default());
         }
         for (id,label) in [("log-level",t("Log level","日志等级")),("log-type",t("Log type","日志类型")),("log-style",t("Log style","日志样式"))] {
@@ -378,6 +382,15 @@ impl LogPage {
             ("focusout","log-search") => self.commit_history(),
             _ => {}
         }
+        if kind == "input" && id == "log-limit" {
+            self.limit.borrow_mut().edit(&self.input("log-limit").value());
+            return Ok(());
+        }
+        if kind == "keydown" && id == "log-limit" {
+            let key = event.unchecked_ref::<web_sys::KeyboardEvent>();
+            if key.key() != "Enter" || key.is_composing() || key.key_code() == 229 { return Ok(()); }
+            event.prevent_default();
+        }
         let Ok(mut session) = self.session.try_borrow_mut() else { return Ok(()); };
         let logs = &mut session.data.logs;
         let mut save = false;
@@ -409,10 +422,18 @@ impl LogPage {
                 logs.cfg.hide = Some(self.input("log-rule").value());
                 save = true;
             }
-            ("input","log-limit") => {
-                logs.cfg.limit = Some(self.input("log-limit").value().parse().unwrap_or(0.));
-                save = true;
-                reset = false;
+            ("focusout" | "keydown","log-limit") => {
+                let result = self.limit.borrow_mut().commit();
+                let text = self.limit.borrow().text().to_owned();
+                self.input("log-limit").set_value(&text);
+                match result {
+                    crate::log_limit::Commit::Saved(value) => {
+                        logs.cfg.limit = Some(value);
+                        save = true;
+                        reset = false;
+                    }
+                    crate::log_limit::Commit::Invalid | crate::log_limit::Commit::Unchanged => return Ok(()),
+                }
             }
             ("change","log-style") => {
                 logs.cfg.style = Some(self.select("log-style").value());
@@ -467,9 +488,16 @@ impl LogPage {
         let cfg = &session.data.logs.cfg;
         self.select("log-level").set_value(cfg.level());
         self.select("log-style").set_value(if cfg.table() { "table" } else { "card" });
-        for (id,value) in [("log-limit",cfg.limit.unwrap_or(1000.).to_string()),
-                           ("log-rule",cfg.hide.clone().unwrap_or_default())] {
-            let input = self.input(id);
+        {
+            let input = self.input("log-limit");
+            let focused = input.matches(":focus")?;
+            let mut editor = self.limit.borrow_mut();
+            editor.sync(cfg.limit, focused);
+            if !focused && input.value() != editor.text() { input.set_value(editor.text()); }
+        }
+        {
+            let input = self.input("log-rule");
+            let value = cfg.hide.clone().unwrap_or_default();
             if !input.matches(":focus")? && input.value() != value { input.set_value(&value); }
         }
         drop(session);
