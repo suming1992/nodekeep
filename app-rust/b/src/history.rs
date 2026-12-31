@@ -66,7 +66,7 @@ mod database {
     use std::cell::RefCell;
     use std::rc::Rc;
     use wasm_bindgen_futures::spawn_local;
-    use super::store::{Job,transact};
+    use super::store::{Batch,Connection,Flight,Job,transact};
     impl Delta{
         fn apply(&self,r:&mut Record){
             if r.recent.contains(&self.0){return}
@@ -86,7 +86,9 @@ mod database {
         pub data:Record,
         pub loaded:bool,
         pub dirty:bool,
-        pub writing:bool,
+        connection:Option<Connection>,
+        flight:Option<Flight>,
+        detached:bool,
         pub failed:bool,
         pub due:f64,
         pub serial:u64,
@@ -114,21 +116,66 @@ mod database {
     }
     pub fn open(h:&Shared,id:&str){
         let mut x=h.borrow_mut();
-        if x.reading||x.loaded||id.is_empty()||x.failed&&js_sys::Date::now()<x.due{return}
+        if x.connection.as_ref().is_some_and(Connection::closed){
+            x.connection=None;x.loaded=false;
+        }
+        if x.detached||x.flight.is_some()||x.reading||x.loaded||id.is_empty()||x.failed&&js_sys::Date::now()<x.due{return}
         x.reading=true;x.id=id.into();
         let h=h.clone();
         let id=id.to_owned();
         spawn_local(async move{
-            let result=transact(id,Job::Open).await;
+            let result=async{
+                let db=Connection::connect().await?;
+                // A backend switch can finish while the first open is pending.
+                // Do not attach the late connection to a retired session.
+                if h.borrow().detached{
+                    let pending=Flight::default().tail(&h.borrow().pending,None);
+                    if let Some(batch)=pending{
+                        return transact(&db,id,Job::Save(batch,crate::suffix::ready())).await
+                    }
+                    return Ok(wasm_bindgen::JsValue::UNDEFINED)
+                }
+                let reading=transact(&db,id,Job::Open);
+                h.borrow_mut().connection=Some(db);
+                reading.await
+            }.await;
             let mut x=h.borrow_mut();
             x.reading=false;
+            if x.detached{return}
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
+                x.connection=None;
                 x.failed=true;x.due=js_sys::Date::now()+30000.;return
             };
             restore(&mut x,saved);x.loaded=true;
+            let pending=!x.pending.is_empty();
             drop(x);
-            if Rc::strong_count(&h)==1{flush(&h,true)}
+            if pending||Rc::strong_count(&h)==1{flush(&h,true)}
         });
+    }
+    // Start saving closed rows before the overview can show their count.
+    // Coalesce subsequent messages while busy and respect retry backoff.
+    pub fn closed_batch(h:&Shared){
+        let send={
+            let x=h.borrow();
+            !x.pending.is_empty()&&!x.failed&&x.flight.is_none()
+        };
+        if send{flush(h,true)}
+    }
+    pub fn finish(h:&Shared){
+        let mut x=h.borrow_mut();
+        x.detached=true;
+        let Some(db)=x.connection.take() else{return};
+        let flight=x.flight.unwrap_or_default();
+        let batch=flight.tail(&x.pending,x.clear_to);
+        let id=x.id.clone();
+        let regroup=x.dirty&&x.flight.is_none();
+        drop(x);
+        if let Some(batch)=batch.or_else(||regroup.then(||Batch{rows:vec![],clear:None})){
+            let saving=transact(&db,id,Job::Save(batch,crate::suffix::ready()));
+            spawn_local(async move{let _=saving.await;});
+        }
+        // IDB close waits for already submitted transactions, including the
+        // final read-modify-write. No connection is retained by the callback.
     }
     pub fn flush(h:&Shared,force:bool){
         let mut x=h.borrow_mut();
@@ -136,20 +183,22 @@ mod database {
             if x.failed&&!x.reading&&js_sys::Date::now()>=x.due{let id=x.id.clone();drop(x);open(h,&id)}
             return
         }
-        if x.writing||!x.dirty||(!force&&x.due>js_sys::Date::now()){return}
+        if x.detached||x.flight.is_some()||!x.dirty||(!force&&x.due>js_sys::Date::now()){return}
         let clear=x.clear_to;
-        let count=clear.map_or(x.pending.len(),|c|c.0);
-        let job=Job::Save(x.pending[..count].to_vec(),crate::suffix::ready(),clear.map(|v|v.1));
+        let count=x.pending.len();
+        let job=Job::Save(Batch{rows:x.pending.clone(),clear},crate::suffix::ready());
         let id=x.id.clone();
         let serial=x.serial;
-        x.writing=true;
+        let Some(db)=x.connection.as_ref()else{return};
+        let saving=transact(db,id,job);
+        x.flight=Some(Flight{count,clearing:clear.is_some()});
         drop(x);
-        let saving=transact(id,job);
         let h=h.clone();
         spawn_local(async move{
             let result=saving.await;
             let mut x=h.borrow_mut();
-            x.writing=false;
+            x.flight=None;
+            if x.detached{return}
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
                 x.failed=true;x.due=js_sys::Date::now()+30000.;
                 x.clear_to=None;
@@ -166,7 +215,7 @@ mod database {
                 x.dirty=dirty;
             }else if let Some((n,_))=&mut x.clear_to{*n=n.saturating_sub(count)}
             let notify=if clear.is_some(){x.on_clear.take()}else{None};
-            let again=x.clear_to.is_some()||Rc::strong_count(&h)==1;
+            let again=x.clear_to.is_some()||!x.pending.is_empty()||Rc::strong_count(&h)==1;
             drop(x);
             if let Some(done)=notify{done(true)}
             if again{flush(&h,true)}
@@ -195,8 +244,11 @@ mod database {
         let before=now-i64::from(days)*86400000;
         if !h.borrow().loaded{return}
         if h.borrow().data.started<=before{clear(h,None)}
-        let id=h.borrow().id.clone();
-        spawn_local(async move{let _=transact(id,Job::Expire(before,now,ids)).await;});
+        let x=h.borrow();
+        if let Some(db)=&x.connection{
+            let expiry=transact(db,x.id.clone(),Job::Expire(before,now,ids));
+            spawn_local(async move{let _=expiry.await;});
+        }
     }
 }
 #[cfg(target_arch="wasm32")]

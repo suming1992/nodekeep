@@ -114,8 +114,110 @@ fn expire(cursor:&J,id:&str,before:i64,now:i64,ids:&[String])->R<()>{
     }else{call(cursor,"delete",&[])?;}
     Ok(())
 }
+// At most one ordinary batch is outstanding. A departing session may
+// enqueue its tail behind that batch without waiting for its callback.
+#[derive(Clone,Copy,Default)]
+pub(super) struct Flight{pub count:usize,pub clearing:bool}
+impl Flight{
+    pub fn tail(self,pending:&[Delta],clear:Option<(usize,i64)>)->Option<Batch>{
+        let rows=pending.get(self.count..)?;
+        let clear=clear.filter(|_|!self.clearing)
+            .map(|(n,at)|(n.saturating_sub(self.count),at));
+        if rows.is_empty()&&clear.is_none(){return None}
+        Some(Batch{rows:rows.to_vec(),clear})
+    }
+}
+pub(super) struct Batch{pub rows:Vec<Delta>,pub clear:Option<(usize,i64)>}
+impl Batch{
+    fn apply(&self,value:&mut Saved,ready:bool){
+        let mut rows=self.rows.as_slice();
+        if let Some((count,at))=self.clear{
+            let (before,after)=rows.split_at(count);
+            value.merge(before,ready,Some(at),crate::suffix::domain);
+            rows=after;
+            if rows.is_empty(){return}
+        }
+        value.merge(rows,ready,None,crate::suffix::domain);
+    }
+}
+
+#[cfg(test)]
+mod departure{
+    use super::*;
+    fn rows()->Vec<Delta>{
+        (1..=3).map(|i|Delta(format!("imm-close-{i}"),Default::default(),4096,1024)).collect()
+    }
+    #[test]
+    fn immediate_three_and_cross_tab_duplicate(){
+        let rows=rows();
+        let mut saved=Saved::default();
+        let batch=Flight::default().tail(&rows,None).unwrap();
+        batch.apply(&mut saved,false);
+        assert_eq!(saved.recent.len(),3);
+        assert_eq!(saved.revision,1);
+        batch.apply(&mut saved,false);
+        for group in &saved.groups{assert_eq!(group.0[0].1,[12288,3072,3])}
+        assert!(Flight{count:3,clearing:false}.tail(&rows,None).is_none());
+    }
+    #[test]
+    fn save_then_clear_and_append_before_departure(){
+        let rows=rows();
+        let mut saved=Saved::default();
+        saved.merge(&rows[..1],false,None,str::to_owned);
+        let tail=Flight{count:1,clearing:false}.tail(&rows,Some((2,42))).unwrap();
+        assert_eq!(tail.clear,Some((1,42)));
+        tail.apply(&mut saved,false);
+        assert_eq!(saved.started,42);
+        assert_eq!(saved.recent.len(),3);
+        assert_eq!(saved.groups[0].0[0].1,[4096,1024,1]);
+        saved.merge(&rows,false,None,str::to_owned);
+        assert_eq!(saved.groups[0].0[0].1,[4096,1024,1]);
+    }
+    #[test]
+    fn never_replay_an_inflight_clear_over_another_tab(){
+        let rows=rows();
+        let mut saved=Saved::default();
+        saved.merge(&rows[..1],false,Some(9),str::to_owned);
+        saved.merge(&rows[1..2],false,None,str::to_owned);
+        let flight=Flight{count:1,clearing:true};
+        let tail=flight.tail(&rows,Some((1,9))).unwrap();
+        assert!(tail.clear.is_none());
+        tail.apply(&mut saved,false);
+        assert_eq!(saved.groups[0].0[0].1,[8192,2048,2]);
+        assert!(flight.tail(&rows[..1],Some((1,9))).is_none());
+        let queued=Flight{count:3,clearing:false}.tail(&rows,Some((3,10))).unwrap();
+        queued.apply(&mut saved,false);
+        assert_eq!(saved.started,10);
+        assert!(saved.groups[0].0.is_empty());
+    }
+}
+
 #[cfg(target_arch="wasm32")]
-pub(super) enum Job{Open,Save(Vec<Delta>,bool,Option<i64>),Expire(i64,i64,Vec<String>)}
+pub(super) enum Job{Open,Save(Batch,bool),Expire(i64,i64,Vec<String>)}
+#[cfg(target_arch="wasm32")]
+pub(super) struct Connection{
+    db:J, events:Events, closed:std::rc::Rc<std::cell::Cell<bool>>,
+}
+#[cfg(target_arch="wasm32")]
+impl Connection{
+    pub async fn connect()->R<Self>{
+        let db=open("nodekeep-rust-b/connection-history-v1",true,&["byBackend"]).await?;
+        let mut conn=Self{db,events:Events::default(),closed:Default::default()};
+        for event in ["onversionchange","onclose"]{
+            let closed=conn.closed.clone();
+            let db=conn.db.clone();
+            conn.events.on(&conn.db,event,move||{
+                if !closed.replace(true){close(&db)}
+            })?;
+        }
+        Ok(conn)
+    }
+    pub fn closed(&self)->bool{self.closed.get()}
+}
+#[cfg(target_arch="wasm32")]
+impl Drop for Connection{
+    fn drop(&mut self){if !self.closed.replace(true){close(&self.db)}}
+}
 #[cfg(target_arch="wasm32")]
 fn decode(value:&J)->R<Saved>{
     use wasm_bindgen::JsCast;
@@ -128,16 +230,11 @@ fn decode(value:&J)->R<Saved>{
 #[cfg(target_arch="wasm32")]
 fn encode(value:&Saved)->R<String>{serde_json::to_string(value).map_err(|_|J::NULL)}
 #[cfg(target_arch="wasm32")]
-pub(super) fn transact(id:String,job:Job)->impl Future<Output=R>{
+pub(super) fn transact(conn:&Connection,id:String,job:Job)->impl Future<Output=R>+use<>{
     use std::{cell::RefCell,rc::Rc};
-    // IDB opens are FIFO for a database, and readwrite transactions on
-    // byBackend serialize even across different connections.
-    let opening=open("nodekeep-rust-b/connection-history-v1",true,&["byBackend"]);
-    async move{
-        let db=opening.await?;
-        let result=Rc::new(RefCell::new(J::UNDEFINED));
-        let out=result.clone();
-        let done=transaction(&db,"byBackend",true,move|tx,store|{
+    let result=Rc::new(RefCell::new(J::UNDEFINED));
+    let out=result.clone();
+    let done=begin(&conn.db,"byBackend",true,move|tx,store|{
             let key=J::from_str(&id);
             if let Job::Expire(before,now,ids)=job{
                 tx.then(call(&store,"openCursor",&[])?,move|cursor|{
@@ -148,7 +245,7 @@ pub(super) fn transact(id:String,job:Job)->impl Future<Output=R>{
             }else{
                 tx.then(call(&store,"get",std::slice::from_ref(&key))?,move|raw|{
                     let mut value=if raw.is_undefined(){Saved{started:js_sys::Date::now() as i64,..Default::default()}}else{decode(&raw)?};
-                    if let Job::Save(rows,ready,clear)=&job{value.merge(rows,*ready,*clear,crate::suffix::domain)}
+                    if let Job::Save(batch,ready)=&job{batch.apply(&mut value,*ready)}
                     let text=encode(&value)?;
                     if raw.is_undefined()||matches!(job,Job::Save(..)){
                         call(&store,if raw.is_undefined(){"add"}else{"put"},&[js_sys::JSON::parse(&text)?,key.clone()])?;
@@ -157,8 +254,9 @@ pub(super) fn transact(id:String,job:Job)->impl Future<Output=R>{
                 })?;
             }
             Ok(J::UNDEFINED)
-        }).await;
-        close(&db);done?;
+    });
+    async move{
+        done?.await?;
         Ok(result.take())
     }
 }

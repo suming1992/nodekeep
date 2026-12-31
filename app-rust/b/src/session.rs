@@ -45,6 +45,8 @@ impl Data {
                     let mut history=self.history.borrow_mut();
                     for row in closed { history.append(&row); }
                     history.data.trim(crate::suffix::ready());
+                    drop(history);
+                    crate::history::closed_batch(&self.history);
                 }
             }
             Stream::Groups => self.proxies.groups(decode::<wire::Groups>(bytes)?.groups, crate::browser::monotonic_ms()),
@@ -177,7 +179,7 @@ impl Session {
     }
 
     fn reset_backend(&mut self) {
-        crate::history::flush(&self.data.history,true);
+        crate::history::finish(&self.data.history);
         let mut logs = std::mem::take(&mut self.data.logs);
         // Types belong to the active backend. A same-profile retry only calls stop().
         logs.selected.clear();

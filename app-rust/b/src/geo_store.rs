@@ -1,6 +1,6 @@
 // One connection per document. Never retain a borrow of the page across I/O.
 use crate::idb::*;
-use crate::geo_rules::{self,Decision};
+use crate::geo_rules::{self,Decision,generation};
 use js_sys::{Array,Function,Promise,Reflect,Uint8Array};
 use std::{cell::{Cell,RefCell},rc::Rc,collections::{HashMap,HashSet}};
 use wasm_bindgen::prelude::*;
@@ -13,11 +13,6 @@ thread_local!{
 }
 fn text(v:J)->R<String>{v.as_string().ok_or(J::NULL)}
 fn id(v:&J)->R<String>{text(get(v,"id")?)}
-fn generation(s:&str)->bool{
-    let mut it=s.split('-');
-    it.next().is_some_and(|n|n.parse::<u64>().is_ok())&&
-        (0..4).all(|_|it.next().is_some_and(|n|n.parse::<u32>().is_ok()))&&it.next().is_none()
-}
 fn size(file:&J)->R<u32>{
     if !generation(&id(file)?){return Err(J::NULL)}
     geo_rules::usable_size(get(file,"size")?.as_f64()).ok_or(J::NULL)
@@ -136,14 +131,14 @@ pub async fn cached(url:&str)->R{
 }
 
 pub struct Stage{
-    db:J, pub file:J, name:String, signal:J, _writer:Lease,
+    db:J, pub file:J, name:String, signal:J, expected:J, _writer:Lease,
 }
 impl Stage{
     pub async fn cancel(self){let _=discard(&self.db,&self.name).await;}
     pub async fn publish(&self,url:&str)->R{
         let db=&self.db;
         let file=self.file.clone();
-        let prior=get(&file,"prior")?;
+        let prior=self.expected.clone();
         let key=J::from_str(url);
         let signal=self.signal.clone();
         // Compare and swap within one transaction. A winning writer may
@@ -318,7 +313,8 @@ pub async fn download(url:&str,abort:J,progress:Option<Progress>)->R<Stage>{
     let slot=if city{None}else{notice()};
     let db=database().await?;
     let previous=current(&db,url).await?;
-    let prior=previous_id(&previous)?;
+    let expected=previous_id(&previous)?;
+    let prior=geo_rules::legal_prior(expected.as_string()).map(J::from).unwrap_or(J::UNDEFINED);
     let random=js_sys::Uint32Array::new_with_length(4);
     call(&get(&global(),"crypto")?,"getRandomValues",&[random.clone().into()])?;
     let name=format!("{}-{}-{}-{}-{}",js_sys::Date::now(),random.get_index(0),random.get_index(1),random.get_index(2),random.get_index(3));
@@ -362,7 +358,7 @@ pub async fn download(url:&str,abort:J,progress:Option<Progress>)->R<Stage>{
     }.await;
     timer.clear();
     match result{
-        Ok(file)=>Ok(Stage{db,file,name,signal,_writer:guard}),
+        Ok(file)=>Ok(Stage{db,file,name,signal,expected,_writer:guard}),
         Err(e)=>{
             let _=call(&abort,"abort",&[]);
             let _=discard(&db,&name).await;

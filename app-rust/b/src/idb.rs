@@ -12,9 +12,10 @@ pub fn call(o:&J,k:&str,args:&[J])->R{
     get(o,k)?.dyn_into::<Function>().map_err(|_|J::NULL)?.apply(o,&args.iter().collect::<Array>())
 }
 pub fn close(db:&J){let _=call(db,"close",&[]);}
+#[derive(Default)]
 pub struct Events(Vec<(J,&'static str,Closure<dyn FnMut()>)>);
 impl Events{
-    fn on(&mut self,o:&J,k:&'static str,f:impl FnMut()+'static)->R<()>{
+    pub fn on(&mut self,o:&J,k:&'static str,f:impl FnMut()+'static)->R<()>{
         let cb=Closure::wrap(Box::new(f) as Box<dyn FnMut()>);
         set(o,k,cb.as_ref())?;
         self.0.push((o.clone(),k,cb));Ok(())
@@ -31,7 +32,7 @@ pub fn deferred()->(Promise,Function,Function){
 pub fn send(f:&Function,v:J){let _=f.call1(&J::NULL,&v);}
 fn error(o:&J)->J{get(o,"error").unwrap_or_default()}
 
-// Issue open before returning the future, including on pagehide.
+// Issue open before returning the future.
 pub fn open(name:&'static str,version:bool,stores:&'static [&'static str])->impl Future<Output=R>{
     let mut events=Events(vec![]);
     let setup=(||->R<Promise>{
@@ -64,6 +65,12 @@ impl Tx{
     }
 }
 pub async fn transaction(db:&J,name:&str,write:bool,action:impl FnOnce(&mut Tx,J)->R)->R{
+    begin(db,name,write,action)?.await
+}
+// Start the transaction AND enqueue its first request in the caller's stack.
+// Only the completion path may be deferred to another task.
+pub fn begin<F:FnOnce(&mut Tx,J)->R>(db:&J,name:&str,write:bool,action:F)
+    ->R<impl Future<Output=R>+use<F>>{
     let tx=call(db,"transaction",&[name.into(),J::from_str(if write{"readwrite"}else{"readonly"})])?;
     let mut scope=Tx{tx:tx.clone(),events:Events(vec![])};
     let(p,ok,no)=deferred();
@@ -72,9 +79,13 @@ pub async fn transaction(db:&J,name:&str,write:bool,action:impl FnOnce(&mut Tx,J
     scope.events.on(&tx,"oncomplete",move||send(&ok,J::UNDEFINED))?;
     let req=call(&tx,"objectStore",&[name.into()]).and_then(|store|action(&mut scope,store));
     if req.is_err(){let _=call(&tx,"abort",&[]);}
-    let done=JsFuture::from(p).await;
-    let req=req?;done?;
-    if req.is_undefined(){Ok(req)}else{get(&req,"result")}
+    let completion=JsFuture::from(p);
+    Ok(async move{
+        let done=completion.await;
+        drop(scope);
+        let req=req?;done?;
+        if req.is_undefined(){Ok(req)}else{get(&req,"result")}
+    })
 }
 pub async fn run(o:&J,k:&str,args:&[J])->R{
     JsFuture::from(Promise::resolve(&call(o,k,args)?)).await

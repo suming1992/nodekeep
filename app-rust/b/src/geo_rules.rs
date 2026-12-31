@@ -1,5 +1,33 @@
 pub const STORAGE_MESSAGE:&str="无法将城市数据库保存到浏览器存储";
 
+// Date.now() followed by four Uint32 values, all in canonical decimal.
+pub fn generation(s:&str)->bool{
+    let mut parts=s.split('-');
+    let mut number=|max:u64|parts.next().is_some_and(|p|{
+        !p.is_empty()&&(p=="0"||!p.starts_with('0'))&&p.bytes().all(|b|b.is_ascii_digit())
+            &&p.parse::<u64>().is_ok_and(|n|n<=max)
+    });
+    number(8_640_000_000_000_000)&&(0..4).all(|_|number(u32::MAX as u64))&&parts.next().is_none()
+}
+
+pub fn legal_prior(id:Option<String>)->Option<String>{id.filter(|s|generation(s))}
+
+#[test]
+fn prior_is_filtered_only_for_storage(){
+    let number=serde_json::json!(123);
+    let valid=serde_json::json!("1798678585536-0-1-2-4294967295");
+    let clean=|id:&serde_json::Value|legal_prior(id.as_str().map(str::to_owned));
+    assert_eq!(clean(&number),None);
+    assert_eq!(clean(&valid).as_deref(),valid.as_str());
+    for bad in ["123","+1-2-3-4-5","1-02-3-4-5","1-2-3-4-4294967296","1-2-3-4-5-6"]{
+        assert!(!generation(bad));
+    }
+    assert_eq!(decide(&number,&number,&valid),Decision::Publish);
+    assert_eq!(decide(&serde_json::json!(456),&number,&valid),Decision::Lost);
+    assert_eq!(decide(&serde_json::json!("123"),&number,&valid),Decision::Lost);
+    assert_eq!(decide(&serde_json::json!("1-2-3-4-5"),&number,&valid),Decision::Lost);
+}
+
 pub fn download_kind<'a>(quota:bool,message:&'a str,phase:&'a str)->&'a str{
     match message{
         _ if quota=>"storage",
