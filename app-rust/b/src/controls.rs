@@ -127,7 +127,7 @@ impl Floating {
         }
         let size = self.panel.get_bounding_client_rect();
         let (w,h) = (size.width(),size.height());
-        let up = if self.tip { above >= h+4. || above > below } else { below < h && above > below };
+        let up = if self.tip { crate::tip_rule::tip_above(rect.top(), rect.bottom(), top, bottom, h) } else { below < h && above > below };
         let mut x = rect.left();
         let mut y = if up { rect.top()-h-4. } else { rect.bottom()+4. };
         if self.tip {
@@ -212,6 +212,7 @@ pub struct Controls {
     menu: Option<Menu>,
     tip: Option<Floating>,
     drag: Option<(f64,f64,f64,bool)>,
+    touch: f64,
 }
 
 pub fn enhance(doc: &Document, select: &HtmlSelectElement, name: &str) -> Result {
@@ -388,6 +389,7 @@ impl Controls {
 
     pub fn event(&mut self, target: &Element, event: &Event) -> Result<Action> {
         let kind = event.type_();
+        if crate::tip_rule::touch_updates(&kind) { self.touch = Date::now(); }
         let option = target.closest("[data-option]")?;
         if let Some(row) = option {
             if kind == "mousedown" { event.prevent_default(); return Ok(Action::Handled); }
@@ -403,7 +405,8 @@ impl Controls {
         if kind == "focusin" && target.id() != "ui-tip" && !target.has_attribute("data-tip") {
             self.tip = None;
         }
-        if (kind == "mouseover" || kind == "focusin" && target.matches(":focus-visible")?
+        if (kind == "mouseover" && crate::tip_rule::hover_shows_tip(&kind, Date::now(), self.touch)
+            || kind == "focusin" && target.matches(":focus-visible")?
             || target.id()=="ov-help" && matches!(kind.as_str(),"click"|"focusin"))
             && target.has_attribute("data-tip") && self.tip.as_ref().is_none_or(|t| !t.anchor.is_same_node(Some(target))) {
             self.tip = None;

@@ -360,7 +360,6 @@ body:has(#connections) #ui-messages > .failure[data-key=geo] {
 }
 .ui-tip[tabindex] {
   overflow: auto;
-  pointer-events: auto;
 }
 .ui-tip[tabindex]::after {
   content: none;
