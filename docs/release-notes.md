@@ -1,9 +1,11 @@
-**NodeKeep v4.0.2** supports only the native sing-box 1.14+ gRPC-Web API. If you use Mihomo, the Clash API, or DAE, stay on [v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5).
+**NodeKeep v4.0.3** supports only the native sing-box 1.14+ gRPC-Web API. If you use Mihomo, the Clash API, or DAE, stay on [v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5).
 
 ## Changes
 
-- Clicking **Submit** immediately after editing the backend address now works on the first click.
-- Rust now handles the display of traffic charts, flow diagrams, themes and wallpapers. The appearance and controls are unchanged. Tooltips may shift by less than one pixel.
+- Upload now comes before download in the sidebar, connection table, connection details, sort menu, optional columns, connection statistics and policy groups. Default layouts update automatically. Custom layouts keep their order.
+- Recently closed connections stay in history when you refresh, close the tab or quit the browser normally. A crash or power loss can interrupt saving.
+- The globe, storage, downloads and some startup code now run in Rust. You use them the same way as before.
+- The compressed first download is about 44 KB larger than in v4.0.2. The dashboard may take a little longer to open on slow connections.
 
 ## Upgrading
 
