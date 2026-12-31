@@ -17,7 +17,7 @@ async fn run(v:&J,k:&str,args:&[J])->Result<J>{
 }
 fn global()->J{js_sys::global().into()}
 fn bridge()->J{get(&global(),"nkEarth")}
-fn key()->J{get(&bridge(),"cityKey")}
+use crate::geo_store::{self,CITY};
 fn query(el:&Element,k:&str)->Option<Element>{el.query_selector(k).ok().flatten()}
 fn hidden(el:&Element,b:bool){let _=el.toggle_attribute_with_force("hidden",b);}
 fn free(v:&J){if v.is_truthy(){let _=call(v,"free",&[]);}}
@@ -241,17 +241,15 @@ impl Card{
         })
     }
     async fn cached(self:&Rc<Self>)->Result{
-        let file=run(&global(),"nkGeoSource",&[key(),false.into()]).await?;
+        let file=geo_store::cached(CITY).await?;
         if !self.live()||self.state.borrow().failed{return Ok(())}
         if !file.is_truthy(){self.consent(false);return Ok(())}
         self.show(&format!("<i class=ui-spin></i>{}",self.t("Loading the cached city database…","正在加载缓存的城市数据库…")));
-        let reader=run(&bridge(),"cityReader",std::slice::from_ref(&file)).await?;
+        let reader=geo_store::city_reader(file.clone(),false).await?;
         self.replace(reader);
         if !self.live(){return Ok(())}
         let prior=get(&file,"prior");
-        if prior.is_truthy(){spawn_local(async move{
-            if let Ok(db)=run(&bridge(),"database",&[]).await{let _=call(&bridge(),"retireCity",&[db,prior]);}
-        })}
+        if let Some(name)=prior.as_string(){geo_store::retire(name)}
         if get(&file,"updated").as_f64().is_some_and(|v|js_sys::Date::now()-v>=2592000000.){
             self.flag("db",self.t("City database update (61.7 MB)","城市库有更新（61.7 MB）"),"update")
         }
@@ -290,7 +288,7 @@ impl Card{
         self.progress(0);
         let c=self.clone();
         spawn_local(async move{
-            let mut staged=J::NULL;
+            let mut staged=None;
             let mut reader=J::NULL;
             let mut kind="network";
             let active=||if get(&get(&abort,"signal"),"aborted").is_truthy(){Err(J::NULL)}else{Ok(())};
@@ -303,21 +301,20 @@ impl Card{
                 }
                 active()?;
                 let weak=Rc::downgrade(&c);
-                let progress=Closure::<dyn FnMut(u32)>::new(move|n|if let Some(c)=weak.upgrade(){c.progress(n)});
-                let opts:J=js_sys::Object::new().into();
-                set(&opts,"abort",abort.clone());set(&opts,"progress",progress.into_js_value());
-                staged=run(&bridge(),"download",&[key(),opts]).await?;
+                let progress=Box::new(move|n|if let Some(c)=weak.upgrade(){c.progress(n)});
+                let download=geo_store::download(CITY,abort.clone(),Some(progress)).await?;
+                let stage=staged.insert(download);
                 active()?;
-                kind="invalid";reader=run(&bridge(),"cityReader",&[staged.clone(),true.into()]).await?;
+                kind="invalid";reader=geo_store::city_reader(stage.file.clone(),true).await?;
                 active()?;
                 kind="storage";
-                let other=run(&global(),"nkGeoCommit",&[key(),staged.clone(),true.into()]).await?;
-                staged=J::NULL;
-                if other.is_truthy(){free(&reader);reader=J::NULL;reader=run(&bridge(),"cityReader",&[other]).await?}
+                let other=stage.publish(CITY).await?;
+                staged=None;
+                if other.is_truthy(){free(&reader);reader=J::NULL;reader=geo_store::city_reader(other,false).await?}
                 Ok(())
             }.await;
             if let Err(err)=result{
-                if staged.is_truthy(){let _=run(&global(),"nkGeoCommit",&[key(),staged,false.into()]).await;}
+                if let Some(stage)=staged{stage.cancel().await}
                 free(&reader);
                 if c.live(){
                     if c.state.borrow().cancelled{c.consent(false)}

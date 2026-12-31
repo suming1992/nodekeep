@@ -77,3 +77,5 @@ mod earth_status;
 mod idb;
 #[cfg(target_arch="wasm32")]
 mod pictures;
+#[cfg(target_arch="wasm32")]
+mod geo_store;

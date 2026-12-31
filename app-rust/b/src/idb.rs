@@ -23,12 +23,12 @@ impl Events{
 impl Drop for Events{
     fn drop(&mut self){for(o,k,_)in &self.0{let _=set(o,k,&J::NULL);}}
 }
-fn deferred()->(Promise,Function,Function){
+pub fn deferred()->(Promise,Function,Function){
     let mut pair=None;
     let p=Promise::new(&mut |ok,no|pair=Some((ok,no)));
     let (ok,no)=pair.unwrap();(p,ok,no)
 }
-fn send(f:&Function,v:J){let _=f.call1(&J::NULL,&v);}
+pub fn send(f:&Function,v:J){let _=f.call1(&J::NULL,&v);}
 fn error(o:&J)->J{get(o,"error").unwrap_or_default()}
 
 // Issue open before returning the future, including on pagehide.
@@ -75,4 +75,12 @@ pub async fn transaction(db:&J,name:&str,write:bool,action:impl FnOnce(&mut Tx,J
     let done=JsFuture::from(p).await;
     let req=req?;done?;
     if req.is_undefined(){Ok(req)}else{get(&req,"result")}
+}
+pub async fn run(o:&J,k:&str,args:&[J])->R{
+    JsFuture::from(Promise::resolve(&call(o,k,args)?)).await
+}
+pub fn object(fields:&[(&str,J)])->R{
+    let o:J=js_sys::Object::new().into();
+    for(k,v)in fields{set(&o,k,v)?}
+    Ok(o)
 }

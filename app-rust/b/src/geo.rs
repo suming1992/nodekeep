@@ -6,15 +6,8 @@ use serde_json::{Value as V,json};
 use crate::{settings::Language,proxies::setting,browser::monotonic_ms};
 type Result<T>=std::result::Result<T,JsValue>;
 const CHUNK:usize=256*1024;
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(catch,js_name=nkGeoSource)]
-    async fn source(url:&str,fresh:bool)->Result<JsValue>;
-    #[wasm_bindgen(catch,js_name=nkGeoCommit)]
-    async fn commit(url:&str,file:&JsValue,valid:bool)->Result<JsValue>;
-    #[wasm_bindgen(catch,js_name=nkGeoRead)]
-    async fn chunk(id:&str,n:usize)->Result<JsValue>;
-}
+use crate::geo_store::{self,chunk};
+pub async fn validate(file:&JsValue)->Result<()>{Reader::open(file).await.map(|_|())}
 struct Reader{
     kind:String,id:String,size:usize,count:usize,width:usize,ip:u64,base:usize,
     blocks:RefCell<VecDeque<(usize,Rc<Vec<u8>>)>>,
@@ -31,7 +24,9 @@ impl Reader{
             let bytes=if let Some(v)=cached{v}else{
                 let val=chunk(&self.id,index).await?;
                 if !val.is_instance_of::<js_sys::Uint8Array>(){return Err(JsValue::UNDEFINED)}
-                let bytes=Rc::new(js_sys::Uint8Array::new(&val).to_vec());
+                let block=val.unchecked_into::<js_sys::Uint8Array>();
+                if block.length() as usize!=CHUNK.min(self.size-index*CHUNK){return Err(JsValue::NULL)}
+                let bytes=Rc::new(block.to_vec());
                 let mut cache=self.blocks.borrow_mut();
                 if cache.len()>=8{cache.pop_front();}
                 cache.push_back((index,bytes.clone()));bytes
@@ -107,18 +102,15 @@ impl Reader{
         Ok(reader)
     }
     async fn load(url:&str)->Result<Self>{
-        let file=source(url,false).await?;
+        let file=geo_store::cached(url).await?;
         let mut old=None;
         if !file.is_null()&&let Ok(reader)=Self::open(&file).await{
             if js_sys::Date::now()-js_sys::Reflect::get(&file,&"updated".into())?.as_f64().unwrap_or_default()<=2592000000.{return Ok(reader)}
             old=Some(reader)
         }
         let latest=async{
-            let file=source(url,true).await?;
-            let result=Self::open(&file).await;
-            let winner=commit(url,&file,result.is_ok()).await?;
-            if winner.is_object(){return Self::open(&winner).await}
-            result
+            let file=geo_store::refresh(url).await?;
+            Self::open(&file).await
         }.await;
         latest.or_else(|e|old.ok_or(e))
     }
@@ -287,15 +279,18 @@ impl Drop for Geo{
 #[wasm_bindgen]
 pub struct Cities {
     db:Reader,
+    lease:Option<geo_store::Lease>,
     cache:RefCell<BTreeMap<IpAddr,V>>,
     lang:RefCell<String>,
     stopped:std::cell::Cell<bool>,
 }
-#[wasm_bindgen]
-pub async fn open_city(file:JsValue)->Result<Cities>{
+impl Drop for Cities{
+    fn drop(&mut self){drop(self.lease.take());geo_store::retire(self.db.id.clone())}
+}
+pub async fn open_city(file:JsValue,lease:geo_store::Lease)->Result<Cities>{
     let db=Reader::open(&file).await?;
     if !db.kind.to_ascii_lowercase().contains("city"){return Err(JsValue::NULL)}
-    Ok(Cities{db,cache:Default::default(),lang:Default::default(),stopped:Default::default()})
+    Ok(Cities{db,lease:Some(lease),cache:Default::default(),lang:Default::default(),stopped:Default::default()})
 }
 impl Cities{
     async fn get(&self,ip:&str)->Result<V>{

@@ -1,4 +1,4 @@
-let assetDigest,openCity
+let assetDigest
 // Optional files never enter the installer. Even uncontrolled first visits verify bytes.
 const optionalFiles = '@OPTIONAL@'
 const optionalRoot = new URL('./lazy/',import.meta.url)
@@ -56,183 +56,6 @@ window.nkAsset = file => {
   assetsPending.set(file,task)
   return task.promise
 }
-
-let opening
-const chunkSize = 256 * 1024
-function database() {
-  return opening ??= new Promise((resolve, reject) => {
-    const r = indexedDB.open('nodekeep-rust-b/geoip', 1)
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore('files')
-      r.result.createObjectStore('chunks')
-    }
-    r.onerror = () => reject(r.error)
-    r.onsuccess = () => {
-      r.result.onversionchange = () => { r.result.close(); opening = null }
-      sweep(r.result).then(()=>resolve(r.result),()=>resolve(r.result))
-    }
-  }).catch(e => { opening = null; throw e })
-}
-function transaction(db, name, action, mode = 'readonly') {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(name, mode)
-    const request = action(tx.objectStore(name))
-    tx.oncomplete = () => resolve(request?.result)
-    tx.onabort = () => reject(tx.error)
-  })
-}
-const discard = (db, id) => transaction(db, 'chunks', store =>
-  store.delete(IDBKeyRange.bound([id,0],[id,Number.MAX_SAFE_INTEGER])), 'readwrite')
-// Collect only abandoned generations. A second tab may still be staging a
-// database, so use the writer's lock or, without Web Locks, a long grace period.
-const downloads = new Map()
-const keyRange = id => IDBKeyRange.bound([id,0],[id,Number.MAX_SAFE_INTEGER])
-async function sweep(db) {
-  const ids=new Set((await transaction(db,'chunks',s=>s.getAllKeys())).map(k=>k[0]))
-  for(const id of ids) {
-    const clean=async()=>{
-      const files=await transaction(db,'files',s=>s.getAll())
-      if(!files.some(f=>f.id===id||f.prior===id)) await discard(db,id)
-    }
-    if(navigator.locks) await navigator.locks.request('geo:'+id,{ifAvailable:true},lock=>lock&&navigator.locks.request('city-reader:'+id,{ifAvailable:true},reader=>reader&&clean()))
-    else if(Date.now()-Number(id.split('-')[0])>86400000) await clean()
-  }
-}
-window.nkGeoSource = async (url, refresh) => {
-  if(!refresh){
-    const db=await database()
-    const file=await transaction(db,'files',store=>store.get(url))
-    if(!file)return null
-    const count=await transaction(db,'chunks',store=>store.count(keyRange(file.id)))
-    return count===Math.ceil(file.size/chunkSize)?file:null
-  }
-  if(!downloads.has(url)){
-    const task=download(url).catch(e=>{downloads.delete(url);throw e})
-    downloads.set(url,task)
-  }
-  return downloads.get(url)
-}
-// Share progress only within the current notice. Late chunks cannot write
-// into a replacement notice after navigation, a URL change or a failure.
-const geoProgress = new WeakMap()
-function downloadProgress() {
-  const label=document.querySelector('#ui-messages .info[data-key="geo"] span')
-  if (!label) return ()=>{}
-  if (!geoProgress.has(label)) geoProgress.set(label,{title:label.textContent,files:[],percent:-1})
-  const state=geoProgress.get(label)
-  const file={size:0,total:0}
-  state.files.push(file)
-  return (size,total)=>{
-    if (!label.isConnected) return
-    file.size=size
-    file.total=total
-    const known=state.files.every(f=>f.total>0 && f.size<=f.total)
-    const sum=k=>state.files.reduce((n,f)=>n+f[k],0)
-    const percent=known?Math.floor(100*sum('size')/sum('total')):-1
-    if (percent===state.percent) return
-    state.percent=percent
-    label.textContent=state.title+(percent<0?'':' '+percent+'%')
-  }
-}
-const releases=new Map()
-async function download(url,city) {
-  const report=city?()=>{}:downloadProgress()
-  const db = await database()
-  const previous = await transaction(db,'files',store => store.get(url))
-  const id = Date.now()+'-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-  const abort = city?.abort || new AbortController()
-  let timer
-  function deadline(){clearTimeout(timer);timer=setTimeout(()=>abort.abort('network'),city?30000:120000)}
-  deadline()
-  try {
-    if(navigator.locks) await new Promise((ok,no)=>{
-      navigator.locks.request('geo:'+id,()=>new Promise(done=>{releases.set(id,done);ok()})).catch(no)
-    })
-    const r = await fetch(city?url.slice(6):url,{credentials:'omit',referrerPolicy:'no-referrer',signal:abort.signal})
-    if (!r.ok || !r.body) throw Error()
-    const total=r.headers.get("Content-Encoding") ? 0 : Number(r.headers.get("Content-Length"))
-    let incoming=r.body,broken=false
-    if(city){
-      let received=0
-      const source=r.body.getReader()
-      incoming=new ReadableStream({
-        async pull(controller){
-          try{
-            const {value,done}=await source.read()
-            if(done){clearTimeout(timer);controller.close();return}
-            if(value.byteLength){received+=value.byteLength;deadline();city.progress(received)}
-            controller.enqueue(value)
-          }catch(e){broken=true;controller.error(e)}
-        },cancel(e){return source.cancel(e)}
-      }).pipeThrough(new DecompressionStream('gzip'))
-    }
-    const stream = incoming.getReader()
-    let size = 0, index = 0, used = 0, bytes = new Uint8Array(chunkSize), batch = []
-    const flush = async () => {
-      await transaction(db,'chunks',store => {
-        for (const block of batch) store.put(block,[id,index++])
-      },'readwrite')
-      batch = []
-    }
-    for (;;) {
-      const {value,done} = await stream.read().catch(e=>{if(city&&!broken&&!abort.signal.aborted)throw Error('decompress');throw e})
-      if(city)abort.signal.throwIfAborted()
-      if (done) break
-      size += value.length
-      report(size,total)
-      if (size > 512*1024*1024) throw Error()
-      for (let pos=0;pos<value.length;) {
-        const count=Math.min(chunkSize-used,value.length-pos)
-        bytes.set(value.subarray(pos,pos+count),used)
-        used+=count
-        pos+=count
-        if (used===chunkSize) {
-          batch.push(bytes)
-          bytes=new Uint8Array(chunkSize)
-          used=0
-          if (batch.length===8) await flush()
-        }
-      }
-    }
-    if (used) batch.push(bytes.slice(0,used))
-    if (batch.length) await flush()
-    return {id,size,updated:Date.now(),prior:previous?.id}
-  } catch (e) {
-    abort.abort()
-    releases.get(id)?.(); releases.delete(id)
-    await discard(db,id)
-    throw e
-  } finally { clearTimeout(timer) }
-}
-window.nkGeoCommit = async (url,file,valid) => {
-  try { return await publish(url,file,valid) }
-  finally {
-    releases.get(file.id)?.()
-    releases.delete(file.id)
-    if(await downloads.get(url)?.catch(()=>null)===file)downloads.delete(url)
-  }
-}
-async function publish(url,file,valid) {
-  const db=await database()
-  if (!valid) return discard(db,file.id)
-  let old
-  await transaction(db,'files',store => {
-    const req=store.get(url)
-    req.onsuccess=()=>{
-      old=req.result
-      if (old?.id===file.prior) store.put(file,url)
-    }
-  },'readwrite')
-  if (old?.id===file.id) return
-  if (old?.id!==file.prior) {
-    await discard(db,file.id)
-    return old
-  }
-  if(url===cityKey){
-    if(old)retireCity(db,old.id)
-  }else if (old?.prior) await discard(db,old.prior)
-}
-window.nkGeoRead = async (id,n) => transaction(await database(),'chunks',store=>store.get([id,n]))
 
 // Remove login material before loading any dashboard modules. Never persist it.
 const query = new URLSearchParams(location.search)
@@ -345,37 +168,6 @@ function reportFailure(filename, error) {
 window.addEventListener('error', (event) => reportFailure(event.filename, event.error))
 window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
-// Per-card lifetime. The optional renderer, coast and images come only from
-// this immutable release. The city stream is opened only by a button click.
-const cityKey='earth:https://cdn.jsdelivr.net/npm/dbip-city-lite/dbip-city-lite.mmdb.gz'
-// Shared leases outlive asynchronous lookups, even after the card has closed.
-// A staged reader uses a separate lock from the exclusive download writer.
-function retireCity(db,id){
-  if(!navigator.locks)return
-  navigator.locks.request('city-reader:'+id,{ifAvailable:true},async lock=>{
-    if(!lock)return
-    const current=await transaction(db,'files',s=>s.get(cityKey))
-    if(current&&current.id!==id)await discard(db,id)
-  }).catch(()=>{})
-}
-async function cityReader(file,staged=false){
-  if(!navigator.locks)return openCity(file)
-  let unlock
-  await new Promise((ok,no)=>{
-    navigator.locks.request('city-reader:'+file.id,{mode:'shared'},()=>new Promise(done=>{unlock=done;ok()})).catch(no)
-  })
-  try{
-    if(!staged){
-      const latest=await transaction(await database(),'files',s=>s.get(cityKey))
-      if(latest&&latest.id!==file.id){unlock();return cityReader(latest)}
-    }
-    const reader=await openCity(file)
-    return {
-      locate:rows=>reader.locate(rows),stop:()=>reader.stop(),
-      free(){try{reader.free()}finally{unlock();database().then(db=>retireCity(db,file.id)).catch(()=>{})}}
-    }
-  }catch(e){unlock();throw e}
-}
 const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
 // One shared WASM instance per document. Each mount owns its renderer state.
 let globeModule,earthModule
@@ -388,11 +180,11 @@ function loadGlobe(){
   earthModule??=nkAsset('earth.wasm').then(bytes=>WebAssembly.compile(bytes)).catch(e=>{earthModule=null;throw e})
   return Promise.all([globeModule,earthModule])
 }
-window.nkEarth={loadGlobe,cityReader,cityKey,download,database,retireCity,assetsPending,skyFiles}
+window.nkEarth={loadGlobe,assetsPending,skyFiles}
 
 try {
-  const { default: init, connect_setup, asset_digest, open_city } = await import('./dashboard.js')
-  assetDigest=asset_digest;openCity=open_city
+  const { default: init, connect_setup, asset_digest } = await import('./dashboard.js')
+  assetDigest=asset_digest
   if (login) app.dataset.login = ''
   await init()
   if (login) {
