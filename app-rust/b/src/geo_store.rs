@@ -1,5 +1,6 @@
 // One connection per document. Never retain a borrow of the page across I/O.
 use crate::idb::*;
+use crate::geo_rules::{self,Decision};
 use js_sys::{Array,Function,Promise,Reflect,Uint8Array};
 use std::{cell::{Cell,RefCell},rc::Rc,collections::{HashMap,HashSet}};
 use wasm_bindgen::prelude::*;
@@ -18,12 +19,12 @@ fn generation(s:&str)->bool{
         (0..4).all(|_|it.next().is_some_and(|n|n.parse::<u32>().is_ok()))&&it.next().is_none()
 }
 fn size(file:&J)->R<u32>{
-    let n=get(file,"size")?.as_f64().ok_or(J::NULL)?;
-    let prior=get(file,"prior")?;
-    if !(1.0..=536870912.).contains(&n)||n.fract()!=0.||!generation(&id(file)?)||
-        !get(file,"updated")?.as_f64().is_some_and(|v|v.is_finite()&&v>=0.&&v.fract()==0.)||
-        (!prior.is_undefined()&&!generation(&text(prior)?)){return Err(J::NULL)}
-    Ok(n as u32)
+    if !generation(&id(file)?){return Err(J::NULL)}
+    geo_rules::usable_size(get(file,"size")?.as_f64()).ok_or(J::NULL)
+}
+// A refresh compares only old?.id, even if the record cannot be opened.
+fn previous_id(file:&J)->R{
+    if file.is_object(){get(file,"id")}else{Ok(J::UNDEFINED)}
 }
 async fn database()->R{
     let p=OPEN.with_borrow_mut(|slot|slot.get_or_insert_with(||future_to_promise(async{
@@ -43,9 +44,7 @@ async fn query(db:&J,name:&str,method:&str,args:&[J])->R{
     transaction(db,name,method=="delete",|_,s|call(&s,method,args)).await
 }
 async fn current(db:&J,url:&str)->R{
-    let v=query(db,"files","get",&[url.into()]).await?;
-    if !v.is_undefined(){size(&v)?;}
-    Ok(v)
+    query(db,"files","get",&[url.into()]).await
 }
 fn pair(id:&str,n:f64)->J{Array::of2(&id.into(),&n.into()).into()}
 fn range(id:&str)->R{
@@ -101,8 +100,8 @@ async fn sweep(db:&J)->R<()>{
         let Ok(_reader)=acquire(format!("city-reader:{name}"),false,true).await else{continue};
         let mut used=false;
         for f in query(db,"files","getAll",&[]).await?.dyn_into::<Array>()?.iter(){
-            size(&f)?;
-            used|=id(&f)?==name||get(&f,"prior")?.as_string().as_ref()==Some(&name);
+            if f.is_null()||f.is_undefined(){return Err(J::NULL)}
+            used|=previous_id(&f)?==name||(f.is_object()&&get(&f,"prior")?==name);
         }
         if !used{discard(db,&name).await?;}
     }
@@ -131,9 +130,9 @@ pub async fn city_reader(mut file:J,staged:bool)->R{
 pub async fn cached(url:&str)->R{
     let db=database().await?;
     let f=current(&db,url).await?;
-    if f.is_undefined(){return Ok(J::NULL)}
+    let Ok(bytes)=size(&f) else{return Ok(J::NULL)};
     let n=query(&db,"chunks","count",&[range(&id(&f)?)?]).await?;
-    if n.as_f64()==Some(size(&f)?.div_ceil(BLOCK)as f64){Ok(f)}else{Ok(J::NULL)}
+    if n.as_f64()==Some(bytes.div_ceil(BLOCK)as f64){Ok(f)}else{Ok(J::NULL)}
 }
 
 pub struct Stage{
@@ -149,28 +148,37 @@ impl Stage{
         let signal=self.signal.clone();
         // Compare and swap within one transaction. A winning writer may
         // already have displaced our prior while we were checking the MMDB.
+        let new=J::from_str(&self.name);
+        let decision=Rc::new(Cell::new(Decision::Lost));
+        let outcome=decision.clone();
         let old=transaction(db,"files",true,|tx,s|{
             let req=call(&s,"get",std::slice::from_ref(&key))?;
             tx.then(req.clone(),move|old|{
-                let previous=if old.is_undefined(){J::UNDEFINED}else{size(&old)?;get(&old,"id")?};
+                let action=geo_rules::decide(&previous_id(&old)?,&prior,&new);
                 active(&signal)?;
-                if previous==prior{call(&s,"put",&[file.clone(),key.clone()])?;}
+                if action==Decision::Publish{call(&s,"put",&[file.clone(),key.clone()])?;}
+                outcome.set(action);
                 Ok(())
             })?;
             Ok(req)
         }).await?;
-        if !old.is_undefined(){
-            let name=id(&old)?;
-            if name==self.name{return Ok(J::UNDEFINED)}
-            if get(&self.file,"prior")?.as_string()!=Some(name.clone()){
-                discard(db,&self.name).await?;return Ok(old)
+        match decision.replace(Decision::Lost){
+            Decision::AlreadyPublished=>return Ok(J::UNDEFINED),
+            Decision::Lost=>{
+                size(&old)?;
+                discard(db,&self.name).await?;
+                return Ok(old)
             }
-            if url==CITY{retire(name)}
-            else if let Some(stale)=get(&old,"prior")?.as_string(){
-                // A cleanup failure must never delete the published generation.
-                if stale!=name&&stale!=self.name{let _=discard(db,&stale).await;}
-            }
-        }else if !get(&self.file,"prior")?.is_undefined(){return Err(J::NULL)}
+            Decision::Publish=>()
+        }
+        // Never turn a successful commit into failure on malformed old metadata.
+        let name=id(&old).ok();
+        if url==CITY{
+            if let Some(name)=name.filter(|s|generation(s)){retire(name)}
+        }else if let Some(stale)=get(&old,"prior").ok().and_then(|v|v.as_string())
+            &&generation(&stale)&&name.as_ref()!=Some(&stale)&&stale!=self.name{
+            let _=discard(db,&stale).await;
+        }
         Ok(J::UNDEFINED)
     }
 }
@@ -267,15 +275,19 @@ async fn flush(db:&J,name:&str,batch:&mut Vec<Uint8Array>,sizes:&mut Vec<u32>)->
             call(&s,"put",&[block.into(),key])?;
         }
         Ok(J::UNDEFINED)
-    }).await?;Ok(())
+    }).await.map_err(|e|{
+        if get(&e,"name").is_ok_and(|name|name=="QuotaExceededError"){e}
+        else{J::from_str("storage")}
+    })?;Ok(())
 }
 async fn blocks(db:&J,name:&str,reader:J,signal:&J,slot:Option<(J,usize)>,total:f64,city:bool)->R<u32>{
     let mut batch=Vec::new();let mut sizes=Vec::new();
     let(mut used,mut size)=(0u32,0u32);
     let mut block=Uint8Array::new_with_length(BLOCK);
     loop{
-        let next=run(&reader,"read",&[]).await.map_err(|e|if city&&e!="network"{"decompress".into()}else{e})?;
+        let next=run(&reader,"read",&[]).await;
         active(signal)?;
+        let next=next.map_err(|e|if city&&e!="network"{"decompress".into()}else{e})?;
         if get(&next,"done")?.is_truthy(){break}
         let bytes=get(&next,"value")?.dyn_into::<Uint8Array>()?;
         size=size.checked_add(bytes.length()).filter(|n|*n<=512*1024*1024).ok_or(J::NULL)?;
@@ -306,7 +318,7 @@ pub async fn download(url:&str,abort:J,progress:Option<Progress>)->R<Stage>{
     let slot=if city{None}else{notice()};
     let db=database().await?;
     let previous=current(&db,url).await?;
-    let prior=if previous.is_undefined(){J::UNDEFINED}else{get(&previous,"id")?};
+    let prior=previous_id(&previous)?;
     let random=js_sys::Uint32Array::new_with_length(4);
     call(&get(&global(),"crypto")?,"getRandomValues",&[random.clone().into()])?;
     let name=format!("{}-{}-{}-{}-{}",js_sys::Date::now(),random.get_index(0),random.get_index(1),random.get_index(2),random.get_index(3));
@@ -339,9 +351,13 @@ pub async fn download(url:&str,abort:J,progress:Option<Progress>)->R<Stage>{
             reader
         }else{source};
         let result=blocks(&db,&name,reader.clone(),&signal,slot,total,city).await;
-        if result.is_err(){let _=run(&reader,"cancel",&[]).await;}
-        active(&signal)?;
-        let n=result?;
+        let n=match geo_rules::finish(result,active(&signal)){
+            Ok(n)=>n,
+            Err(cause)=>{
+                let _=run(&reader,"cancel",&[]).await;
+                return Err(cause)
+            }
+        };
         object(&[("id",name.clone().into()),("size",n.into()),("updated",js_sys::Date::now().into()),("prior",prior)])
     }.await;
     timer.clear();

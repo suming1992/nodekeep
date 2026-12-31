@@ -79,5 +79,7 @@ mod idb;
 mod pictures;
 #[cfg(target_arch="wasm32")]
 mod geo_store;
+#[cfg(any(test,target_arch="wasm32"))]
+mod geo_rules;
 #[cfg(target_arch="wasm32")]
 mod assets;

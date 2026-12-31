@@ -77,8 +77,43 @@ fn ordered_merge(){
     assert!(serde_json::from_str::<Saved>("{}").is_err());
 }
 
+fn expired(started:f64,before:i64)->bool{started<=before as f64}
+
+#[test]
+fn missing_start_does_not_block_other_backends(){
+    let rows=[None,Some(12.),Some(10.),Some(9.)];
+    let due:Vec<_>=rows.into_iter().enumerate()
+        .filter_map(|(i,t)|expired(t.unwrap_or(f64::NAN),10).then_some(i)).collect();
+    assert_eq!(due,[2,3]);
+}
+
 #[cfg(target_arch="wasm32")]
 use crate::idb::*;
+
+// Expiry only consults started. Do not deserialize unrelated groups or
+// truncate the old recent list when resetting a registered backend.
+#[cfg(target_arch="wasm32")]
+fn expire(cursor:&J,id:&str,before:i64,now:i64,ids:&[String])->R<()>{
+    let key=get(cursor,"key")?;
+    if key==id{return Ok(())}
+    let raw=get(cursor,"value")?;
+    if raw.is_null()||raw.is_undefined(){return Err(J::NULL)}
+    if !raw.is_object(){return Ok(())}
+    let started=call(&global(),"Number",&[get(&raw,"started")?])?;
+    if !expired(started.as_f64().ok_or(J::NULL)?,before){return Ok(())}
+    if ids.iter().any(|k|key==k.as_str()){
+        let rev=get(&raw,"revision")?;
+        if rev.is_object()||rev.is_bigint(){return Err(J::NULL)}
+        let recent=get(&raw,"recent")?;
+        let groups=js_sys::Array::new();
+        for _ in 0..5{groups.push(&js_sys::Object::new());}
+        let reset=object(&[("started",(now as f64).into()),("revision",rev+J::from(1)),
+            ("recent",if recent.is_undefined(){js_sys::Array::new().into()}else{recent}),
+            ("groups",groups.into())])?;
+        call(cursor,"update",&[reset])?;
+    }else{call(cursor,"delete",&[])?;}
+    Ok(())
+}
 #[cfg(target_arch="wasm32")]
 pub(super) enum Job{Open,Save(Vec<Delta>,bool,Option<i64>),Expire(i64,i64,Vec<String>)}
 #[cfg(target_arch="wasm32")]
@@ -107,14 +142,7 @@ pub(super) fn transact(id:String,job:Job)->impl Future<Output=R>{
             if let Job::Expire(before,now,ids)=job{
                 tx.then(call(&store,"openCursor",&[])?,move|cursor|{
                     if cursor.is_null(){return Ok(())}
-                    let k=get(&cursor,"key")?.as_string().ok_or(J::NULL)?;
-                    let mut value=decode(&get(&cursor,"value")?)?;
-                    if k!=id&&value.started<=before{
-                        if ids.contains(&k){
-                            value.merge(&[],false,Some(now),crate::suffix::domain);
-                            call(&cursor,"update",&[js_sys::JSON::parse(&encode(&value)?)?])?;
-                        }else{call(&cursor,"delete",&[])?;}
-                    }
+                    expire(&cursor,&id,before,now,&ids)?;
                     call(&cursor,"continue",&[])?;Ok(())
                 })?;
             }else{

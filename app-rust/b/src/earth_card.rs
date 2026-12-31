@@ -315,11 +315,8 @@ impl Card{
                     if c.state.borrow().cancelled{c.consent(false)}
                     else{
                         let msg=message(&err);
-                        c.download_error(match msg.as_str(){
-                            "space"|"network"|"invalid"|"decompress"|"storage"|"unsupported"|"unknown"=>&msg,
-                            _ if get(&err,"name")=="QuotaExceededError"=>"storage",
-                            _=>kind
-                        })
+                        let quota=get(&err,"name")=="QuotaExceededError";
+                        c.download_error(crate::geo_rules::download_kind(quota,&msg,kind))
                     }
                 }
             }else{c.replace(reader)}
@@ -327,14 +324,18 @@ impl Card{
         })
     }
     fn download_error(&self,kind:&str){
-        if self.state.borrow().db.is_truthy(){self.flag("db",self.t("Couldn't update city database","城市库更新失败"),"download");return}
+        let storage=self.t("The city database could not be saved in browser storage.",crate::geo_rules::STORAGE_MESSAGE);
+        if self.state.borrow().db.is_truthy(){
+            self.flag("db",if kind=="storage"{storage}else{self.t("Couldn't update city database","城市库更新失败")},"download");
+            return
+        }
         self.label(true);hidden(&self.retry,false);
         self.error("download",match kind{
             "space"=>self.t("There is not enough browser storage for the city database.","浏览器可用存储空间不足，无法保存城市数据库。"),
             "network"=>self.t("The city database could not be downloaded.","城市数据库下载失败。"),
             "invalid"=>self.t("The downloaded city database is invalid.","下载的城市数据库无效。"),
             "decompress"=>self.t("The city database could not be decompressed.","城市数据库解压失败。"),
-            "storage"=>self.t("The city database could not be saved in browser storage.","无法将城市数据库保存到浏览器存储。"),
+            "storage"=>storage,
             "unsupported"=>self.t("This browser cannot decompress the city database.","当前浏览器无法解压城市数据库。"),
             _=>self.t("The city database could not be loaded.","无法加载城市数据库。")
         })
