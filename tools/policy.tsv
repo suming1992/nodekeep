@@ -11,10 +11,10 @@
 CHANGELOG.md	cdc015efe64e324fa68b4adc28448a5e8702336f	保留 说明文档
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
 README.md	d893ebd4069a065c055b6966ae14d165bcf32242	保留 说明文档
-THIRD_PARTY_NOTICES.md	727e51f1582fa5995ba625c49360aaf4c09319a9	保留 说明文档
+THIRD_PARTY_NOTICES.md	dca2abac3e17d3268e737c0a1ce71bad06d7d63b	保留 说明文档
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.lock	8a10020cfa1a77ce7938dd4df967a8af14cba189	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	875560b017ff508260217d390ebbf2770f352312	207 保留地球 cdylib，新增 offline cdylib，不改依赖
+app-rust/b/Cargo.lock	345eed0721d92cb507aaf774a3f96849a7b609d2	保留 原有配置、协议或静态资源
+app-rust/b/Cargo.toml	a972cc242c66c646cf08fa333549b715fc44c55e	207 保留地球 cdylib，新增 offline cdylib，不改依赖
 app-rust/b/README.md	8965fa1b1d33560c9fca1b8aad3b601dab5dcabd	保留 说明文档
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
@@ -26,7 +26,7 @@ app-rust/b/src/custom_theme.json	032ed5b1d0bd57449ce687644085e12803be01a3	保留
 app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原有配置、协议或静态资源
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
-app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
+app-rust/b/web/THIRD_PARTY_NOTICES.md	4507ed89b009ded995e5877767b74434b5c87b63	保留 说明文档
 app-rust/b/web/boot.js	dab60abaf8999afeb421e50ec34efe9b810ec2db	207 安装态、刷新和注册已迁 Rust，保留清单、早锁、清密、加载和恢复
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源

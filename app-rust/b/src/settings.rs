@@ -5,23 +5,7 @@ use web_sys::{Storage, Url, Window};
 
 pub const KEY: &str = "nodekeep-rust-b/preferences-v1";
 
-
-#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-pub enum Language {
-    #[default]
-    English,
-    Chinese,
-}
-
-impl Language {
-    pub fn text(self, english: &'static str, chinese: &'static str) -> &'static str {
-        match self { Self::English => english, Self::Chinese => chinese }
-    }
-
-    pub fn code(self) -> &'static str { self.text("en-US", "zh-CN") }
-
-
-}
+pub use crate::markup::Language;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Theme {

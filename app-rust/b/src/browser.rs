@@ -58,6 +58,14 @@ impl Drop for Page {
     }
 }
 
+struct MountedPage(HtmlElement);
+
+impl Drop for MountedPage {
+    fn drop(&mut self) {
+        self.0.set_inner_html("");
+    }
+}
+
 #[derive(Clone, Copy)]
 enum FeedbackLifetime {
     Persistent,
@@ -253,7 +261,8 @@ impl App {
         let release = self.document.document_element().and_then(|root| root.get_attribute("data-release"))
             .ok_or("Missing release fingerprint")?;
         let logo = format!("./assets/{release}/icons/icon.svg");
-        let handle = leptos::mount::mount_to(self.root.clone(), move || view::page(route, &prefs, logo));
+        let mounted = MountedPage(self.root.clone());
+        self.root.set_inner_html(&view::page(route, &prefs, logo));
         self.navigation(route)?;
         if route==Route::Settings{self.render_settings()?}
         self.phase = None;
@@ -271,7 +280,7 @@ impl App {
         let connections = if route == Route::Connections {
             Some(crate::connection_page::Page::mount(&self.document, self.session.clone(), self.prefs.language, self.storage.clone())?)
         } else { None };
-        self.page = Some(Page { proxies, connections, logs, _release: Box::new(move || drop(handle)) });
+        self.page = Some(Page { proxies, connections, logs, _release: Box::new(move || drop(mounted)) });
         self.refresh()
     }
 
@@ -513,7 +522,7 @@ pub fn start() -> Result<(), JsValue> {
     let doc = window.document().ok_or("Missing document")?;
     let resumed=crate::transfer::resumed(&window);
     let host = element(&doc, "app")?.dyn_into::<HtmlElement>()?;
-    leptos::mount::mount_to(host.clone(), view::shell).forget();
+    host.set_inner_html(&view::shell());
     let messages=doc.create_element("div")?;
     messages.set_id("ui-messages");
     messages.set_attribute("popover","manual")?;

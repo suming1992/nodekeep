@@ -30,8 +30,11 @@ mod log_settings;
 mod log_page;
 #[cfg(target_arch = "wasm32")]
 mod controls;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
+#[cfg_attr(test, allow(dead_code))]
 mod icons;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod markup;
 #[cfg(target_arch = "wasm32")]
 mod session;
 #[cfg(target_arch = "wasm32")]
