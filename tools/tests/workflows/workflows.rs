@@ -242,7 +242,7 @@ fn verify_contract(text: &str) -> Option<()> {
     let steps = job["steps"].as_vec()?;
     if keys(&v)? != ["name","on","permissions","jobs"]
         || keys(job)? != ["runs-on","timeout-minutes","steps"]
-        || steps.len() != 8 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
+        || steps.len() != 9 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
         || keys(&steps[1])? != ["run"] || steps[1]["run"].as_str()? != "rustc -V" {
         return None;
     }
@@ -259,8 +259,10 @@ fn verify_contract(text: &str) -> Option<()> {
     for (step, cmd) in steps[2..6].iter().zip(commands) {
         if step["run"].as_str()? != cmd { return None; }
     }
-    if steps[6]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n"
-        || steps[7]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n" {
+    if steps[6]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"
+        || steps[7]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n"
+        || steps[8]["name"].as_str()? != "Test dashboard and globe units offline"
+        || steps[8]["run"].as_str()? != "set -euo pipefail\n(cd app-rust/b && cargo test --offline --locked --lib)\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n" {
         return None;
     }
     Some(())
@@ -271,7 +273,10 @@ fn r234_verify_runs_both_suites() {
     assert!(verify_contract(VERIFY).is_some());
     for from in ["test --offline --locked --manifest-path tools/Cargo.toml",
         "test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml",
-        "set -euo pipefail", "nodekeep-policy\"", "fetch-depth: 0"] {
+        "set -euo pipefail", "nodekeep-policy\"", "fetch-depth: 0",
+        "fetch --locked --manifest-path app-rust/b/Cargo.toml",
+        "(cd app-rust/b && cargo test --offline --locked --lib)",
+        "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe"] {
         let bad = VERIFY.replacen(from,"true",1);
         assert_ne!(bad,VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
