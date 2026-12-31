@@ -1,6 +1,6 @@
 # Third-party notices
 
-[NodeKeep v4.0.3](https://github.com/suming1992/nodekeep)
+[NodeKeep v4.0.4](https://github.com/suming1992/nodekeep)
 
 NodeKeep is distributed under the MIT License, see `LICENSE` in the package root. It continues
 [zashboard](https://github.com/Zephyruso/zashboard), Copyright 2024 Zephyruso.
