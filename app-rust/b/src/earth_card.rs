@@ -134,12 +134,7 @@ impl Card{
         let _=call(&abort,"abort",&["cancel".into()]);
     }
     fn abort_assets(&self,all:bool){
-        let pending=get(&bridge(),"assetsPending");
-        let files=Array::from(&get(&bridge(),"skyFiles"));
-        if all{files.push(&"land.webp".into());}
-        for file in files.iter(){
-            if let Ok(task)=call(&pending,"get",&[file]){let _=call(&get(&task,"controller"),"abort",&[]);}
-        }
+        crate::assets::stop_images(all)
     }
     fn close(&self){
         if self.closed.replace(true){return}
@@ -379,9 +374,9 @@ impl Card{
             let result:Result=async{
                 let data=if sky{
                     let tasks=Array::new();
-                    for file in Array::from(&get(&bridge(),"skyFiles")).iter(){tasks.push(&call(&global(),"nkAsset",&[file])?);}
+                    for file in crate::assets::SKY{tasks.push(&crate::assets::request(file));}
                     JsFuture::from(Promise::all(&tasks)).await?
-                }else{run(&global(),"nkAsset",&["land.webp".into()]).await?};
+                }else{crate::assets::asset("land.webp").await?};
                 if !c.live()||c.renderer()!=renderer||sky&&c.state.borrow().sky_id!=id{return Ok(())}
                 run(&renderer,name,&[data]).await?;
                 Ok(())

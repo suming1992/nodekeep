@@ -27,7 +27,7 @@ app-rust/b/src/sing-box.svg	1fbb11cf33e5b9c82370da433d9c579033e12694	保留 原�
 app-rust/b/src/suffix_cases.in	b95c33e1caed14131a84a147d46d2c93f97472a2	保留 原有配置、协议或静态资源
 app-rust/b/version	cc868b62c3017a26932af7e1f2647407332c9b4b	保留 原有配置、协议或静态资源
 app-rust/b/web/THIRD_PARTY_NOTICES.md	eeca9ef3bdf4951000bbe43320a6765b9b98e620	保留 说明文档
-app-rust/b/web/boot.js	6e0dd65b42c7cf380412a165d57f01a03b529d7b	202 归属和城市库分块下载、发布和读锁迁入 Rust
+app-rust/b/web/boot.js	9c4d6cc90dc83502a0592d68b49ec3ded3fd947d	202 按需文件下载、取消和命中复验迁入 Rust
 app-rust/b/web/icons/apple-touch-icon.png	68974ef82db8a46b76fa15a1aca9340b4c11b233	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon-dark.svg	a893a110b5aaeb8a38f0cf2f1c345069686e46c0	保留 原有配置、协议或静态资源
 app-rust/b/web/icons/favicon.ico	03429b61419000325dc411174a90e2737c42e9f9	保留 原有配置、协议或静态资源

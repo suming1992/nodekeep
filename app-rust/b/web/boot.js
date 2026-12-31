@@ -1,10 +1,8 @@
-let assetDigest
 // Optional files never enter the installer. Even uncontrolled first visits verify bytes.
 const optionalFiles = '@OPTIONAL@'
 const optionalRoot = new URL('./lazy/',import.meta.url)
 const optionalPrefix = 'nodekeep-lazy:'+encodeURIComponent(new URL('../../../',optionalRoot).href)+':'
 const optionalName = optionalPrefix + document.documentElement.dataset.release
-const assetsPending = new Map()
 let unlockAssets
 function pinAssets() {
   if (!navigator.locks) return
@@ -12,50 +10,7 @@ function pinAssets() {
 }
 pinAssets()
 addEventListener('pageshow',e=>{if(e.persisted)pinAssets()})
-addEventListener('pagehide',()=>{unlockAssets?.(); window.nkAbortAssets(true)})
-const globeProgram = file => file==='globe.js'||file==='earth.wasm'
-window.nkAbortAssets = (all=false) => {
-  for(const [file,task] of assetsPending){
-    if(!all&&globeProgram(file))continue
-    task.controller.abort()
-    assetsPending.delete(file)
-  }
-}
-window.nkAsset = file => {
-  if(!Object.hasOwn(optionalFiles,file)) return Promise.reject(Error('Unknown asset'))
-  if(assetsPending.has(file)) return assetsPending.get(file).promise
-  const controller=new AbortController(),signal=controller.signal
-  const task={controller}
-  const url=new URL(file,optionalRoot).href
-  const [length,hash]=optionalFiles[file]
-  async function verified(response) {
-    if(!response?.ok) throw Error('Missing asset')
-    const bytes=await response.arrayBuffer()
-    if(length!==bytes.byteLength)throw Error("Invalid asset length")
-    const digest=crypto.subtle?await crypto.subtle.digest('SHA-256',bytes):assetDigest(new Uint8Array(bytes))
-    if(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')!==hash) throw Error('Invalid asset')
-    signal.throwIfAborted()
-    return bytes
-  }
-  task.promise=(async()=>{
-    let cache
-    try {
-      cache=await caches.open(optionalName)
-      const hit=await cache.match(url)
-      if(hit) {
-        try{return await verified(hit)}
-        catch{signal.throwIfAborted();await cache.delete(url)}
-      }
-    } catch {signal.throwIfAborted()}
-    const response=await fetch(url,{signal,credentials:'omit',redirect:'error',cache:'no-store'})
-    const bytes=await verified(response)
-    if(cache) await cache.put(url,new Response(bytes)).catch(()=>{})
-    signal.throwIfAborted()
-    return bytes
-  })().finally(()=>{if(assetsPending.get(file)===task)assetsPending.delete(file)})
-  assetsPending.set(file,task)
-  return task.promise
-}
+addEventListener('pagehide',()=>{unlockAssets?.(); window.nkAbortAssets?.(true)})
 
 // Remove login material before loading any dashboard modules. Never persist it.
 const query = new URLSearchParams(location.search)
@@ -168,7 +123,6 @@ function reportFailure(filename, error) {
 window.addEventListener('error', (event) => reportFailure(event.filename, event.error))
 window.addEventListener('unhandledrejection', (event) => reportFailure(null, event.reason))
 
-const skyFiles=['earth-surface.webp','earth-day.webp','earth-night.webp','background.jpg']
 // One shared WASM instance per document. Each mount owns its renderer state.
 let globeModule,earthModule
 async function importGlobe(js){
@@ -180,11 +134,10 @@ function loadGlobe(){
   earthModule??=nkAsset('earth.wasm').then(bytes=>WebAssembly.compile(bytes)).catch(e=>{earthModule=null;throw e})
   return Promise.all([globeModule,earthModule])
 }
-window.nkEarth={loadGlobe,assetsPending,skyFiles}
+window.nkEarth={loadGlobe,optionalFiles,optionalRoot,optionalName}
 
 try {
-  const { default: init, connect_setup, asset_digest } = await import('./dashboard.js')
-  assetDigest=asset_digest
+  const { default: init, connect_setup } = await import('./dashboard.js')
   if (login) app.dataset.login = ''
   await init()
   if (login) {

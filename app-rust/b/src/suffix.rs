@@ -29,13 +29,7 @@ pub fn domain(raw:&str)->String{
 }
 
 #[cfg(target_arch="wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen::prelude::wasm_bindgen(catch,js_name=nkAsset)]
-    pub async fn asset(name:&str)->Result<wasm_bindgen::JsValue,wasm_bindgen::JsValue>;
-    #[wasm_bindgen::prelude::wasm_bindgen(js_name=nkAbortAssets)]
-    pub fn abort();
-}
+pub use crate::assets::{asset,abort};
 #[test]
 fn reference_cases(){
     assert!(install(include_str!("../web/lazy/public-suffix.txt")));
@@ -44,11 +38,4 @@ fn reference_cases(){
         assert_eq!(domain(input),expected);
         assert_eq!(domain(expected),expected);
     }
-}
-
-#[cfg(target_arch="wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn asset_digest(bytes:&[u8])->Vec<u8>{
-    use sha2::{Digest,Sha256};
-    Sha256::digest(bytes).to_vec()
 }

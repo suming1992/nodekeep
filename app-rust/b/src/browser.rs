@@ -515,6 +515,7 @@ fn guarded(app: &Rc<RefCell<App>>, f: impl FnOnce(&mut App) -> Result<(), JsValu
 
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
+    crate::assets::install()?;
     std::panic::set_hook(Box::new(|_| runtime_failure()));
     let window = web_sys::window().ok_or("Missing window")?;
     let doc = window.document().ok_or("Missing document")?;
