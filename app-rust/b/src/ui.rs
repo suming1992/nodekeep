@@ -48,6 +48,13 @@ fn children(parent:&Element, stage:&Node)->Result {
 pub fn notice(id:&str,text:&str,kind:&str){
     render_notice(id,text,kind,None)
 }
+pub fn save_failed(language: Option<crate::settings::Language>){
+    let chinese = language.map_or_else(
+        || web_sys::window().and_then(|w|w.document()).and_then(|d|d.document_element())
+            .and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh")),
+        |l|l==crate::settings::Language::Chinese);
+    notice(crate::save_notice::ID, crate::save_notice::message(chinese), "failure");
+}
 pub struct Switched<'a>{pub title:&'a str,pub name:&'a str,pub address:Option<&'a str>,pub latency:Option<String>,pub version:Option<String>}
 pub fn switch_notice(s:&Switched,status:&str,kind:&str){
     render_notice("switch",status,kind,Some(s))
@@ -58,7 +65,7 @@ fn render_notice(id:&str,text:&str,kind:&str,switch:Option<&Switched>){
     let mut current=host.first_element_child();
     while let Some(el)=current {
         if el.get_attribute("data-key").as_deref()==Some(id){
-            if switch.is_none() && !text.is_empty() && el.class_name()==kind && kind=="info" {
+            if switch.is_none() && !text.is_empty() && el.class_name()==kind {
                 if let Ok(Some(label))=el.query_selector("span"){label.set_text_content(Some(text));}
                 return
             }

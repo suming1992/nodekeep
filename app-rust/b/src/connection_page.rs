@@ -191,7 +191,11 @@ impl Page {
     fn find(&self, sel: &str) -> Result<Element> {self.root.query_selector(sel)?.ok_or(JsValue::NULL)}
 
     fn save(&self, s: &State) {
-        if let Some(store) = &self.storage && let Ok(json) = serde_json::to_string(&s.cfg) {let _ = crate::migration::write(store,KEY, &json);}
+        let saved = match (&self.storage, serde_json::to_string(&s.cfg)) {
+            (Some(store), Ok(json)) => crate::migration::write(store, KEY, &json).is_ok(),
+            _ => false,
+        };
+        if !saved { crate::ui::save_failed(Some(self.lang)); }
     }
 
     pub(crate) fn cancel_press(&self) {
