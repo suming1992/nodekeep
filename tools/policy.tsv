@@ -46,25 +46,11 @@ app-rust/b/web/lazy/land.webp	8f173309ca46e93e9e84af226c8d69c7add652ef	保留 �
 app-rust/b/web/lazy/public-suffix.txt	47b382e03ba6e20a6f3f40706301ac45d5282c53	保留 原有配置、协议或静态资源
 app-rust/b/web/manifest.webmanifest	286d1c87717694581d1b55c6517d6d02174e987b	保留 原有配置、协议或静态资源
 app-rust/b/web/sw.js	b693bc987296aa734acfc7b73d593cd475cb7882	207 离线规则迁入 Rust，保留同步装载、事件与故障出口
-docs/migration-plan.md	e60d9d1c0155ced1094eb5ff7966ad9b089bdc12	保留 说明文档
 docs/offline-switch.md	c86f27b171f97a48d07d8fe469606a10a078ca45	保留 说明文档
 docs/offline-switch.zh-CN.md	3df96fa0ed6507196589371a9feff22b3d15b6a9	保留 说明文档
 docs/release-notes.md	88f59c1b3ea7a46bdd7a31ad5c589d10d6e5d1e5	保留 说明文档
 docs/release-process.md	0e1f9684c822cd7c0e64b42c66afbce65b80640e	保留 说明文档
 public/THIRD_PARTY_NOTICES.md	b39fa222b29e7abb2be001f4467194a4d1f5c6a2	保留 说明文档
-public/apple-touch-icon.png	1686aab84b9a9a7ae7c2e13462d3054ed3c22d86	保留 原有配置、协议或静态资源
-public/favicon-dark.svg	dfc5f2639c1f1ad54d9ce9c68a72932cebbbb909	保留 原有配置、协议或静态资源
-public/favicon.ico	eecfa4b7e9c1b174626b85f5ba7b435a7707dfcd	保留 原有配置、协议或静态资源
-public/favicon.svg	5625d2f3b0e5a8d8bb5085798a2c022b38e344bd	保留 原有配置、协议或静态资源
-public/icon.svg	dfc5f2639c1f1ad54d9ce9c68a72932cebbbb909	保留 原有配置、协议或静态资源
-public/pwa-192x192.png	f61c1862d81f6a53ba80ce86ca4fe6032d0a4f3b	保留 原有配置、协议或静态资源
-public/pwa-512x512.png	0ee53a76f50eb6c6abea7016345716054e4ee4ec	保留 原有配置、协议或静态资源
-public/pwa-maskable-192x192.png	1fa1fca444827ae95248a89db61e06d153b3c231	保留 原有配置、协议或静态资源
-public/pwa-maskable-512x512.png	8e26eefc2056cc7e92806fdfe29abea71ad76189	保留 原有配置、协议或静态资源
 readme/mobile.png	683790480e1d7888eeff35491a5fa2232bbb9d92	保留 原有配置、协议或静态资源
 readme/pc.png	8a6f93ead2e7dcf27b43f6b8214c6eeb8452d793	保留 原有配置、协议或静态资源
-rust/.gitignore	b83d22266ac8aa2f8df2edef68082c789727841d	保留 原有配置、协议或静态资源
-rust/Cargo.lock	4228ed54490a39f4596019cb353bd102afdda345	保留 原有配置、协议或静态资源
-rust/Cargo.toml	cf08d480ad10cb5e9e969d58139692c9d05b0053	保留 原有配置、协议或静态资源
-rust/LOG-CORE-CONTRACT.md	10396ca0c73fb727412eed40a3650efc49926b70	保留 说明文档
 vendor/sing-box/daemon/started_service.proto	ed5f9f012cd454ea5be6d2df0c6541fe4fc3f985	保留 原有配置、协议或静态资源
