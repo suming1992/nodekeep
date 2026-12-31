@@ -15,9 +15,9 @@ state are session-only.
 
 ## Display
 
-[charts.rs](src/charts.rs) keeps its own immutable metric snapshots and graph rows. Canvas callbacks never borrow the dashboard session. [curves.rs](src/curves.rs) caches paths between samples. [flow.rs](src/flow.rs) holds new rows during hover. [display_math.rs](src/display_math.rs) contains the curve and flow calculations, wallpaper brightness, size validation, endpoint defaults and visible-time clock. [deadline.rs](src/deadline.rs) pauses checks while hidden. [paint.rs](src/paint.rs) renders themes and decodes wallpaper. Existing picture transactions remain in the boot module.
+[charts.rs](src/charts.rs) keeps its own immutable metric snapshots and graph rows. Canvas callbacks never borrow the dashboard session. [curves.rs](src/curves.rs) caches paths between samples. [flow.rs](src/flow.rs) holds new rows during hover. [display_math.rs](src/display_math.rs) contains the curve and flow calculations, wallpaper brightness, size validation, endpoint defaults and visible-time clock. [deadline.rs](src/deadline.rs) pauses checks while hidden. [paint.rs](src/paint.rs) renders themes and decodes wallpaper. Picture storage transactions live in [pictures.rs](src/pictures.rs).
 
-The boot module strips login material before starting WebAssembly and displays recovery instructions if loading fails. The Rust application refreshes installed copies and registers the offline worker. Keep these paths working when WebAssembly fails. No new browser permissions are required.
+The boot module strips login material before starting WebAssembly and displays recovery instructions if loading fails. The Rust application refreshes installed copies and registers the offline worker. Keep login stripping and recovery instructions working when WebAssembly fails. No new browser permissions are required.
 
 From the repository root, run each command separately with the cached toolchain below.
 

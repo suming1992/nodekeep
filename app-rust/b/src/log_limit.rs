@@ -3,6 +3,8 @@
 pub const DEFAULT: f64 = 1000.;
 pub const MIN: f64 = 0.;
 pub const MAX: f64 = 9999.;
+pub const ZERO_EN: &str = "Log retention is 0, so no logs are shown. Change it in Log settings.";
+pub const ZERO_ZH: &str = "日志保留条数为 0，不会显示日志。可在日志设置中修改。";
 
 pub fn effective(limit: Option<f64>) -> f64 {
     limit.filter(|n| n.is_finite()).unwrap_or(DEFAULT)
@@ -27,10 +29,36 @@ pub fn keep_count(limit: Option<f64>, total: usize) -> usize {
     if n < 0. { total.saturating_sub((-n) as usize) } else { n as usize }
 }
 
+pub fn is_zero(limit: Option<f64>) -> bool {
+    effective(limit) == 0.
+}
+
+pub fn empty_message(limit: Option<f64>, chinese: bool) -> &'static str {
+    if is_zero(limit) {
+        if chinese { ZERO_ZH } else { ZERO_EN }
+    } else if chinese { "暂无数据" } else { "No data" }
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Commit {
     Saved(f64),
     Unchanged,
     Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finish {
+    Enter,
+    Focusout { focused: bool },
+    Close,
+}
+
+// Window focus loss emits focusout too, but it must leave the draft alone.
+pub fn finish(editor: &mut Editor, reason: Finish) -> Option<Commit> {
+    match reason {
+        Finish::Focusout { focused: false } => None,
+        Finish::Enter | Finish::Focusout { focused: true } | Finish::Close => Some(editor.commit()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,5 +185,43 @@ mod tests {
         assert_eq!(keep_count(Some(-50.), 20), 0);
         assert_eq!(keep_count(None, 1500), 1000);
         assert_eq!(keep_count(Some(1.9), 10), 1);
+    }
+
+    #[test]
+    fn closing_settings_commits_valid_and_restores_invalid() {
+        let mut editor = Editor::new(Some(1000.));
+        editor.edit("2000");
+        assert_eq!(finish(&mut editor, Finish::Close), Some(Commit::Saved(2000.)));
+        assert_eq!(editor.stored(), Some(2000.));
+        assert_eq!(editor.text(), "2000");
+        editor.edit("bad");
+        assert_eq!(finish(&mut editor, Finish::Close), Some(Commit::Invalid));
+        assert_eq!(editor.stored(), Some(2000.));
+        assert_eq!(editor.text(), "2000");
+    }
+
+    #[test]
+    fn window_focus_loss_does_not_commit() {
+        let mut editor = Editor::new(Some(1000.));
+        editor.edit("2");
+        assert_eq!(finish(&mut editor, Finish::Focusout { focused: false }), None);
+        assert_eq!(editor.stored(), Some(1000.));
+        assert_eq!(editor.text(), "2");
+        assert_eq!(finish(&mut editor, Finish::Focusout { focused: true }), Some(Commit::Saved(2.)));
+        assert_eq!(editor.stored(), Some(2.));
+        editor.edit("50");
+        assert_eq!(finish(&mut editor, Finish::Enter), Some(Commit::Saved(50.)));
+        assert_eq!(editor.stored(), Some(50.));
+    }
+
+    #[test]
+    fn zero_retention_message_only_for_zero() {
+        assert_eq!(empty_message(Some(0.), true), "日志保留条数为 0，不会显示日志。可在日志设置中修改。");
+        assert_eq!(empty_message(Some(0.), false), "Log retention is 0, so no logs are shown. Change it in Log settings.");
+        assert_eq!(empty_message(None, true), "暂无数据");
+        assert_eq!(empty_message(Some(1000.), false), "No data");
+        assert_eq!(empty_message(Some(-5.), false), "No data");
+        assert!(is_zero(Some(0.)));
+        assert!(!is_zero(Some(1.)));
     }
 }

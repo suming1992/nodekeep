@@ -141,7 +141,7 @@ impl LogPage {
                     <span role="columnheader"><button data-sort="type">{level}{up}{down}</button></span><span role="columnheader" id="log-content-header">{content}</span>
                 </div>
                 <div id="log-rows"></div><div id="log-empty">
-                    {stack}<span>{empty}</span>
+                    {stack}<span id="log-empty-text">{empty}</span>
                 </div>
             </div>
             <dialog class="ui-dialog" id="log-dialog" aria-labelledby="log-dialog-title">
@@ -198,6 +198,7 @@ impl LogPage {
                 if let Some(page) = weak.upgrade() {
                     if name=="close" {
                         page.controls.borrow_mut().dialog_closed(&page.get("log-dialog"));
+                        let _ = page.commit_limit(crate::log_limit::Finish::Close);
                     }
                     else { let _ = page.controls.borrow().reposition(); }
                 }
@@ -386,10 +387,16 @@ impl LogPage {
             self.limit.borrow_mut().edit(&self.input("log-limit").value());
             return Ok(());
         }
-        if kind == "keydown" && id == "log-limit" {
-            let key = event.unchecked_ref::<web_sys::KeyboardEvent>();
-            if key.key() != "Enter" || key.is_composing() || key.key_code() == 229 { return Ok(()); }
-            event.prevent_default();
+        if id == "log-limit" && (kind == "focusout" || kind == "keydown") {
+            let reason = if kind == "keydown" {
+                let key = event.unchecked_ref::<web_sys::KeyboardEvent>();
+                if key.key() != "Enter" || key.is_composing() || key.key_code() == 229 { return Ok(()); }
+                event.prevent_default();
+                crate::log_limit::Finish::Enter
+            } else {
+                crate::log_limit::Finish::Focusout { focused: self.doc.has_focus()? }
+            };
+            return self.commit_limit(reason);
         }
         let Ok(mut session) = self.session.try_borrow_mut() else { return Ok(()); };
         let logs = &mut session.data.logs;
@@ -421,19 +428,6 @@ impl LogPage {
             ("input","log-rule") => {
                 logs.cfg.hide = Some(self.input("log-rule").value());
                 save = true;
-            }
-            ("focusout" | "keydown","log-limit") => {
-                let result = self.limit.borrow_mut().commit();
-                let text = self.limit.borrow().text().to_owned();
-                self.input("log-limit").set_value(&text);
-                match result {
-                    crate::log_limit::Commit::Saved(value) => {
-                        logs.cfg.limit = Some(value);
-                        save = true;
-                        reset = false;
-                    }
-                    crate::log_limit::Commit::Invalid | crate::log_limit::Commit::Unchanged => return Ok(()),
-                }
             }
             ("change","log-style") => {
                 logs.cfg.style = Some(self.select("log-style").value());
@@ -468,6 +462,27 @@ impl LogPage {
             self.rows.set_text_content(None);
         }
         self.refresh()
+    }
+
+    fn commit_limit(&self, reason: crate::log_limit::Finish) -> Result {
+        let Ok(mut session) = self.session.try_borrow_mut() else { return Ok(()); };
+        let outcome = {
+            let mut editor = self.limit.borrow_mut();
+            crate::log_limit::finish(&mut editor, reason)
+        };
+        let text = self.limit.borrow().text().to_owned();
+        self.input("log-limit").set_value(&text);
+        if let Some(crate::log_limit::Commit::Saved(value)) = outcome {
+            let logs = &mut session.data.logs;
+            logs.cfg.limit = Some(value);
+            if logs.cfg.save(self.storage.as_ref()).is_err() {
+                self.get("log-notice").set_text_content(Some(self.lang.text("Settings could not be saved","设置保存失败")));
+            }
+            logs.revision += 1;
+            drop(session);
+            return self.refresh();
+        }
+        Ok(())
     }
 
     fn commit_history(&self) {
@@ -510,6 +525,9 @@ impl LogPage {
     pub fn refresh(&self) -> Result {
         let session = self.session.borrow();
         let logs = &session.data.logs;
+        let empty = crate::log_limit::empty_message(logs.cfg.limit, self.lang == Language::Chinese);
+        let empty_label = self.get("log-empty-text");
+        if empty_label.text_content().as_deref() != Some(empty) { empty_label.set_text_content(Some(empty)); }
         self.select("log-level").set_disabled(session.phase == Phase::Connecting);
         controls::sync(&self.select("log-level"))?;
         if self.list.borrow().revision == Some(logs.revision) { return Ok(()); }
