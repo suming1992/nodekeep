@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.5](https://github.com/suming1992/nodekeep/releases/tag/v4.0.5)
+
+- The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why.
+- If saving settings on the Connections, Proxies or Overview page fails, the dashboard now shows **Settings could not be saved**.
+- On wide-screen touchscreens, the **Quick filter**, **Collapse all groups**/**Expand all groups** and **Hide log** buttons now respond on the first touch.
+- The compressed first download is about 28 KB smaller than in v4.0.4.
+- If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
+
 ## [4.0.4](https://github.com/suming1992/nodekeep/releases/tag/v4.0.4)
 
 - The offline script now runs its caching logic in Rust. You use the dashboard the same way as before. This change affects HTTPS, localhost and installed apps. Plain HTTP on a LAN does not enable offline caching and is unaffected.

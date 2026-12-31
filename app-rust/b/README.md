@@ -1,7 +1,8 @@
 # NodeKeep Rust application
 
-The application shell uses Leptos 0.8.23 in CSR mode. It serves five
-main pages and `#/setup`. The overview mounts the Rust Canvas traffic chart.
+The application shell builds its page markup with plain Rust code and mounts
+it directly into the DOM without a UI framework. It serves five main pages and
+`#/setup`. The overview mounts the Rust Canvas traffic chart.
 The app owns its sing-box streams and keeps their data while views are mounted
 and released. Connections use a virtual table or card list with up to 500
 closed entries alongside the active rows. Search, source selection and the
