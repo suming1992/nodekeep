@@ -57,20 +57,16 @@ impl Record {
 
 }
 
+#[derive(Clone,Serialize)]
+struct Delta(String,[String;5],u64,u64);
+#[path="history_store.rs"] mod store;
 #[cfg(target_arch="wasm32")]
 mod database {
     use super::*;
-    use wasm_bindgen::prelude::*;
     use std::cell::RefCell;
     use std::rc::Rc;
     use wasm_bindgen_futures::spawn_local;
-    #[wasm_bindgen]
-    extern "C" {
-        #[wasm_bindgen(catch,js_name=nkHistory)]
-        async fn transact(id:&str,mode:&str,body:&str)->Result<JsValue,JsValue>;
-    }
-    #[derive(Clone,Serialize)]
-    struct Delta(String,[String;5],u64,u64);
+    use super::store::{Job,transact};
     impl Delta{
         fn apply(&self,r:&mut Record){
             if r.recent.contains(&self.0){return}
@@ -123,7 +119,7 @@ mod database {
         let h=h.clone();
         let id=id.to_owned();
         spawn_local(async move{
-            let result=transact(&id,"open","").await;
+            let result=transact(id,Job::Open).await;
             let mut x=h.borrow_mut();
             x.reading=false;
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
@@ -143,13 +139,15 @@ mod database {
         if x.writing||!x.dirty||(!force&&x.due>js_sys::Date::now()){return}
         let clear=x.clear_to;
         let count=clear.map_or(x.pending.len(),|c|c.0);
-        let Ok(body)=serde_json::to_string(&(&x.pending[..count],crate::suffix::ready(),clear.map(|v|v.1)))else{return};
+        let job=Job::Save(x.pending[..count].to_vec(),crate::suffix::ready(),clear.map(|v|v.1));
         let id=x.id.clone();
         let serial=x.serial;
         x.writing=true;
+        drop(x);
+        let saving=transact(id,job);
         let h=h.clone();
         spawn_local(async move{
-            let result=transact(&id,if clear.is_some(){"clear"}else{"save"},&body).await;
+            let result=saving.await;
             let mut x=h.borrow_mut();
             x.writing=false;
             let Some(saved)=result.ok().and_then(|v|v.as_string()).and_then(|s|serde_json::from_str::<Record>(&s).ok())else{
@@ -198,8 +196,7 @@ mod database {
         if !h.borrow().loaded{return}
         if h.borrow().data.started<=before{clear(h,None)}
         let id=h.borrow().id.clone();
-        let body=serde_json::json!([before,now,ids]).to_string();
-        spawn_local(async move{let _=transact(&id,"expire",&body).await;});
+        spawn_local(async move{let _=transact(id,Job::Expire(before,now,ids)).await;});
     }
 }
 #[cfg(target_arch="wasm32")]
@@ -219,7 +216,3 @@ fn five_groups_and_trim(){
     assert_eq!(record.groups[1].len(),1500);
     assert_eq!(record.groups[4]["group"][2],2001);
 }
-
-#[cfg(target_arch="wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen]
-pub fn history_domain(host:&str)->String{crate::suffix::domain(host)}

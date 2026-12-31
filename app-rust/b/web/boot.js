@@ -1,80 +1,4 @@
-// Browser stream / IndexedDB adapter. The WASM reader validates a staged
-// generation before it becomes visible to subsequent page loads.
-// The database is separate from settings and from the beta history store.
-// Merge closed connections atomically across tabs. Keep IDs across clears.
-let historyDomain,assetDigest,openCity
-let historyQueue = Promise.resolve()
-window.nkHistory = (id, mode, body) => {
-  const job = historyQueue.then(() => new Promise((resolve, reject) => {
-    const req = indexedDB.open('nodekeep-rust-b/connection-history-v1', 1)
-    req.onupgradeneeded = () => req.result.createObjectStore('byBackend')
-    req.onerror = () => reject(req.error)
-    req.onsuccess = () => {
-      const db = req.result
-      const tx = db.transaction('byBackend', 'readwrite')
-      const store = tx.objectStore('byBackend')
-      let result = ''
-      tx.oncomplete = () => { db.close(); resolve(result) }
-      tx.onabort = () => { db.close(); reject(tx.error || Error('History changed in another tab')) }
-      const empty = (started, revision = 0, recent = []) => ({started, revision, recent, groups:[{}, {}, {}, {}, {}]})
-      if (mode === 'expire') {
-        const [before, now, ids] = JSON.parse(body)
-        const cursor = store.openCursor()
-        cursor.onsuccess = () => {
-          const c = cursor.result
-          if (!c) return
-          if (c.key !== id && c.value.started <= before) {
-            if (ids.includes(c.key)) c.update(empty(now, c.value.revision + 1, c.value.recent))
-            else c.delete()
-          }
-          c.continue()
-        }
-        return
-      }
-      const get = store.get(id)
-      get.onsuccess = () => {
-        if (mode === 'open') {
-          const value = get.result ?? empty(Date.now())
-          if (!get.result) store.add(value, id)
-          result = JSON.stringify(value)
-        } else {
-          const [rows,ready,started] = JSON.parse(body)
-          const value = get.result ?? empty(Date.now())
-          const recent = new Set(value.recent)
-          function add(group,key,d,u,n){
-            if(!Object.hasOwn(group,key))Object.defineProperty(group,key,{value:[0,0,0],enumerable:true,configurable:true,writable:true})
-            const v=group[key];v[0]+=d;v[1]+=u;v[2]+=n
-          }
-          if(mode==='clear'){
-            value.groups=empty(started).groups
-            value.started=started
-          }else if(ready){
-            const hosts=value.groups[1]
-            value.groups[1]={}
-            for(const [host,totals] of Object.entries(hosts))add(value.groups[1],historyDomain(host),...totals)
-          }
-          for(const [key,names,d,u] of rows){
-            if(recent.has(key))continue
-            recent.add(key)
-            if(mode!=='clear')names.forEach((name,i)=>add(value.groups[i],ready&&i===1?historyDomain(name):name,d,u,1))
-          }
-          value.recent=Array.from(recent).slice(-4000)
-          value.groups.forEach((g,i)=>{
-            const factor=i===1&&!ready?3:1
-            const entries=Object.entries(g)
-            if(entries.length>2000*factor)value.groups[i]=Object.fromEntries(entries.sort((a,b)=>b[1][0]-a[1][0]).slice(0,1500*factor))
-          })
-          value.revision++
-          result=JSON.stringify(value)
-          store.put(value, id)
-        }
-      }
-    }
-  }))
-  historyQueue = job.catch(() => {})
-  return job
-}
-
+let assetDigest,openCity
 // Optional files never enter the installer. Even uncontrolled first visits verify bytes.
 const optionalFiles = '@OPTIONAL@'
 const optionalRoot = new URL('./lazy/',import.meta.url)
@@ -489,8 +413,8 @@ function loadGlobe(){
 window.nkEarth={loadGlobe,cityReader,cityKey,download,database,retireCity,assetsPending,skyFiles}
 
 try {
-  const { default: init, connect_setup, history_domain, asset_digest, open_city } = await import('./dashboard.js')
-  historyDomain=history_domain;assetDigest=asset_digest;openCity=open_city
+  const { default: init, connect_setup, asset_digest, open_city } = await import('./dashboard.js')
+  assetDigest=asset_digest;openCity=open_city
   if (login) app.dataset.login = ''
   await init()
   if (login) {

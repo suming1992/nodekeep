@@ -72,3 +72,6 @@ mod charts;
 
 #[cfg(any(test, target_arch="wasm32"))]
 mod earth_status;
+
+#[cfg(target_arch="wasm32")]
+mod idb;
