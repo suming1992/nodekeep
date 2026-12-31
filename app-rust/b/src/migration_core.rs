@@ -250,15 +250,59 @@ pub fn project_core(
     Ok(())
 }
 
-pub fn legacy_alias(k: &str, old: &dyn Fn(&str) -> Result<Option<String>, ()>) -> Result<Option<String>, ()> {
-    Ok(match k {
-        "show-selected-for-now-node" => old("config/show-seleted-for-now-node")?,
-        "connection-table-size" => old("config/connecticon-table-size")?,
-        "connection-display-style" => old("config/use-connection-card")?.or(old("config/use-connecticon-card")?).and_then(|v| Some(if v.parse::<bool>().ok()? { "card" } else { "table" }.into())),
-        "earth-ip-info-api" => old("config/earth-origin-source")?.and_then(|v| match v.as_str() { "china" => Some("ipip.net".into()), "global" => Some("ip.sb".into()), _ => None }),
-        "ip-check-secondary-api" => old("config/geoip-info-api")?.filter(|v| matches!(v.as_str(), "ip.sb" | "ipwho.is" | "ipapi.is")),
-        _ => None,
-    })
+// Old setting names shared by upgrade (legacy aliases) and import (renaming
+// file keys). Each caller keeps its own error handling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameKind {
+    Copy,
+    BoolStyle,
+    EarthSource,
+    SecondaryApi,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RenameRule {
+    pub to: &'static str,
+    pub from: &'static [&'static str],
+    pub kind: RenameKind,
+    // Import keeps geoip-info-api itself and may also copy it to the secondary
+    // API slot; every other old name is consumed by the rename.
+    pub keep_source: bool,
+}
+
+pub const RENAMES: &[RenameRule] = &[
+    RenameRule { to: "connection-display-style", from: &["use-connection-card", "use-connecticon-card"], kind: RenameKind::BoolStyle, keep_source: false },
+    RenameRule { to: "connection-table-size", from: &["connecticon-table-size"], kind: RenameKind::Copy, keep_source: false },
+    RenameRule { to: "show-selected-for-now-node", from: &["show-seleted-for-now-node"], kind: RenameKind::Copy, keep_source: false },
+    RenameRule { to: "earth-ip-info-api", from: &["earth-origin-source"], kind: RenameKind::EarthSource, keep_source: false },
+    RenameRule { to: "ip-check-secondary-api", from: &["geoip-info-api"], kind: RenameKind::SecondaryApi, keep_source: true },
+];
+
+pub fn rename_value(rule: &RenameRule, value: &str) -> Option<String> {
+    match rule.kind {
+        RenameKind::Copy => Some(value.to_owned()),
+        RenameKind::BoolStyle => match value {
+            "true" => Some("card".into()),
+            "false" => Some("table".into()),
+            _ => None,
+        },
+        RenameKind::EarthSource => match value {
+            "china" => Some("ipip.net".into()),
+            "global" => Some("ip.sb".into()),
+            _ => None,
+        },
+        RenameKind::SecondaryApi => matches!(value, "ip.sb" | "ipwho.is" | "ipapi.is").then(|| value.to_owned()),
+    }
+}
+
+pub fn alias_value(target: &str, old: &dyn Fn(&str) -> Result<Option<String>, ()>) -> Result<Option<String>, ()> {
+    let Some(rule) = RENAMES.iter().find(|rule| rule.to == target) else { return Ok(None) };
+    let mut picked = None;
+    for source in rule.from {
+        let value = old(&format!("config/{source}"))?;
+        if picked.is_none() { picked = value; }
+    }
+    Ok(picked.and_then(|value| rename_value(rule, &value)))
 }
 
 pub struct InheritHooks<'a> {
@@ -285,7 +329,7 @@ pub fn inherit_core(h: &InheritHooks) -> Result<Map, ()> {
     crate::traffic_order::once(&mut m, C);
     for k in keys() {
         let mut val = read(&slot(k))?.or(old(&format!("config/{k}"))?);
-        if val.is_none() { val = legacy_alias(k, &old)?; }
+        if val.is_none() { val = alias_value(k, &old)?; }
         if let Some(mut v) = val {
             if matches!(k, "automatic-disconnection" | "disconnect-on-rule-disable") && v.parse::<bool>().is_err() { skip() }
             if matches!(k, "automatic-disconnection" | "disconnect-on-rule-disable") && v != "true" { v = "false".into() }

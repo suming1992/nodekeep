@@ -116,24 +116,28 @@ pub fn prepare_import(
     let current=export(m,p_key).map_err(|_|ImportError::Silent)?;
     let mut delta=Map::new();
     let mut skipped=0usize;
-    for (old,new) in [
-        ("use-connection-card","connection-display-style"),("use-connecticon-card","connection-display-style"),
-        ("connecticon-table-size","connection-table-size"),("show-seleted-for-now-node","show-selected-for-now-node"),
-        ("earth-origin-source","earth-ip-info-api")
-    ]{
-        if let Some(v)=data.remove(&format!("config/{old}")){
-            let key=format!("config/{new}");
+    for rule in migration::RENAMES.iter().filter(|rule| !rule.keep_source) {
+        for old in rule.from {
+            let Some(v)=data.remove(&format!("config/{old}")) else{continue};
+            let key=format!("config/{}",rule.to);
             if data.contains_key(&key){continue}
-            let value=match new{
-                "connection-display-style"=>match v.as_str(){"true"=>"card","false"=>"table",_=>return Err(ImportError::Key(new.into()))},
-                "earth-ip-info-api"=>match v.as_str(){"china"=>"ipip.net","global"=>"ip.sb",_=>{skipped+=1;continue}},
-                _=>&v
+            let Some(value)=migration::rename_value(rule,&v) else{
+                match rule.kind{
+                    migration::RenameKind::EarthSource=>{skipped+=1;continue}
+                    _=>return Err(ImportError::Key(rule.to.into())),
+                }
             };
-            data.insert(key,value.into());
+            data.insert(key,value);
         }
     }
-    if !current.contains_key("ip-check-secondary-api")&&let Some(v)=data.get("config/geoip-info-api").cloned().filter(|v|matches!(v.as_str(),"ip.sb"|"ipwho.is"|"ipapi.is")){
-        data.entry("config/ip-check-secondary-api".into()).or_insert(v);
+    for rule in migration::RENAMES.iter().filter(|rule| rule.keep_source) {
+        if current.contains_key(rule.to){continue}
+        for old in rule.from {
+            let Some(v)=data.get(&format!("config/{old}")).cloned() else{continue};
+            if migration::rename_value(rule,&v).is_some(){
+                data.entry(format!("config/{}",rule.to)).or_insert(v);
+            }
+        }
     }
     for (key,v) in data{
         let raw=key.strip_prefix("config/").ok_or(ImportError::Silent)?;
