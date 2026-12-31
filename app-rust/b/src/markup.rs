@@ -1,5 +1,5 @@
-// Static HTML for the page shell and route pages. The structure and attribute
-// order match the DOM previously built by Leptos's CSR renderer.
+// Static HTML for the page shell and route pages. Except for placeholder comments,
+// the structure and attribute order match the DOM previously built by Leptos's CSR renderer.
 use crate::icons;
 use serde::{Deserialize, Serialize};
 
@@ -133,12 +133,12 @@ mod tests {
     const EXPECTED_SETUP_ZH: &str = r###"<h1><img class="brand-icon" src="./assets/ca984b1ea38f78b4e121/icons/icon.svg" alt="" width="40" height="40">连接设置</h1><div class="be-card" id="be-start" data-control-host=""><header><img src="./assets/ca984b1ea38f78b4e121/icons/icon.svg" alt="" width="40" height="40"><div>NodeKeep<small>sing-box Dashboard</small></div><button id="setup-config" data-open-dialog="st-config">面板配置</button></header><div id="be-setup"></div></div><div id="settings" data-setup="" data-control-host=""></div>"###;
 
     #[test]
-    fn shell_matches_baseline_structure() {
+    fn shell_matches_baseline_structure_except_placeholder_comments() {
         assert_eq!(shell(), EXPECTED_SHELL);
     }
 
     #[test]
-    fn pages_match_baseline_structure() {
+    fn pages_match_baseline_structure_except_placeholder_comments() {
         assert_eq!(page(Route::Proxies, Language::English, LOGO), EXPECTED_PROXIES_EN);
         assert_eq!(page(Route::Overview, Language::English, LOGO), EXPECTED_OVERVIEW_EN);
         assert_eq!(page(Route::Connections, Language::English, LOGO), EXPECTED_CONNECTIONS_EN);

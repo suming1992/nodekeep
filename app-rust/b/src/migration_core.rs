@@ -1365,6 +1365,9 @@ mod tests {
         let upgraded = out.unwrap();
         assert_eq!(skip, 0);
         assert!(!unsafe_);
+        assert_eq!(obj(&upgraded, C_KEY)["hidden"], json!(false), "search-hidden-columns maps to hidden");
+        assert_eq!(obj(&upgraded, C_KEY)["full"], json!(true), "show-full-proxy-chain maps to full");
+        assert_eq!(upgraded.get("nodekeep-rust-b/config/split-overview-page").map(String::as_str), Some("false"), "split-overview-page stays in config");
         for (name, value) in ALL_SETTINGS {
             assert_eq!(upgraded.get(&slot(name)).map(String::as_str), Some(value), "slot {name}");
         }
