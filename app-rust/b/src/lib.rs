@@ -73,6 +73,12 @@ mod proxy_page;
 mod color_icon;
 #[cfg(target_arch="wasm32")]
 mod ui;
+#[cfg(test)]
+mod settings_fixtures;
+#[cfg(any(test,target_arch="wasm32"))]
+mod migration_core;
+#[cfg(any(test,target_arch="wasm32"))]
+mod transfer_core;
 #[cfg(target_arch="wasm32")]
 mod migration;
 #[cfg(target_arch="wasm32")]
