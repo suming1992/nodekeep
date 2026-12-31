@@ -191,11 +191,13 @@ impl Page {
     fn find(&self, sel: &str) -> Result<Element> {self.root.query_selector(sel)?.ok_or(JsValue::NULL)}
 
     fn save(&self, s: &State) {
-        let saved = match (&self.storage, serde_json::to_string(&s.cfg)) {
-            (Some(store), Ok(json)) => crate::migration::write(store, KEY, &json).is_ok(),
-            _ => false,
-        };
-        if !saved { crate::ui::save_failed(Some(self.lang)); }
+        crate::save_notice::save_or_notify(
+            || match (&self.storage, serde_json::to_string(&s.cfg)) {
+                (Some(store), Ok(json)) => crate::migration::write(store, KEY, &json),
+                _ => Err(()),
+            },
+            || crate::ui::save_failed(),
+        );
     }
 
     pub(crate) fn cancel_press(&self) {

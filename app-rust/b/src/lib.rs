@@ -21,6 +21,8 @@ mod sorting;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod log_limit;
 #[cfg(any(test, target_arch = "wasm32"))]
+mod notice_rule;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod save_notice;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod log_settings;

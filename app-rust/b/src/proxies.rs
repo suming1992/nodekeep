@@ -495,11 +495,13 @@ thread_local! {
 
 #[cfg(target_arch="wasm32")]
 pub fn set_automatic(enabled:bool){
-    let saved=web_sys::window().and_then(|w|w.local_storage().ok().flatten())
-        .is_some_and(|s|crate::migration::write(&s,"nodekeep-rust-b/proxies-v1/automatic-disconnection",
-            if enabled{"true"}else{"false"}).is_ok());
     // Keep failed writes across page changes, including the connection detail tab.
-    UNSAVED_AUTO.with(|v|v.set((!saved).then_some(enabled)));
+    let pending=crate::save_notice::automatic_after_save(enabled,||
+        web_sys::window().and_then(|w|w.local_storage().ok().flatten()).ok_or(()).and_then(|s|
+            crate::migration::write(&s,"nodekeep-rust-b/proxies-v1/automatic-disconnection",
+                if enabled{"true"}else{"false"})),
+        || crate::ui::save_failed());
+    UNSAVED_AUTO.with(|v|v.set(pending));
 }
 
 #[cfg(target_arch="wasm32")]

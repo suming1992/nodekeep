@@ -396,9 +396,9 @@ impl App {
         set_text(&self.document, "feedback", self.prefs.language.text(english, chinese));
     }
 
-    fn storage_warning(&self,write_failed:bool)->Result<(),JsValue>{
+    fn storage_warning(&self)->Result<(),JsValue>{
         let warn=element(&self.document,"storage-warning")?;
-        warn.toggle_attribute_with_force("hidden",!(crate::migration::unsafe_storage()||write_failed))?;
+        warn.toggle_attribute_with_force("hidden",!crate::migration::unsafe_storage())?;
         Ok(())
     }
     fn action(&mut self, action: &str) -> Result<(), JsValue> {
@@ -408,7 +408,7 @@ impl App {
             "recover-storage"=>{
                 if self.storage.as_ref().is_some_and(|s|crate::migration::recover(s).is_ok()){
                     let old=self.prefs.clone();
-                    self.storage_warning(false)?;self.reload_preferences(false)?;
+                    self.storage_warning()?;self.reload_preferences(false)?;
                     let lang=self.prefs.language;
                     let mut message=lang.text("Settings restored. Missing values use defaults. “Disconnect on selection” is off. Turn it back on if you need it.","已恢复设置，缺的用默认值。“切换节点时自动断开连接”已关闭，需要时请重新打开。").to_owned();
                     let mut names=Vec::new();
@@ -581,7 +581,7 @@ pub fn start() -> Result<(), JsValue> {
                 let Some(storage)=&a.storage else{return Ok(())};
                 let changed=crate::migration::reload(storage);
                 let has=|k:&str|changed.iter().any(|v|v==k);
-                a.storage_warning(false)?;
+                a.storage_warning()?;
                 if has(crate::migration::L){a.reload_logs();}
                 if has(&crate::migration::slot("custom-css"))||has(&crate::migration::slot("css-enabled")){crate::transfer::apply(&a.window,storage)?}
                 if changed.iter().any(|k|k.ends_with("-theme")||k.ends_with("-themes")||k.ends_with("/font")||k.ends_with("/emoji")||k.ends_with("-image")||k.ends_with("-intensity")||k.ends_with("-transparent")){a.appearance()?}
@@ -655,7 +655,7 @@ pub fn start() -> Result<(), JsValue> {
         app.timer = Some((timer, tick));
         let backend = app.prefs.active_backend().cloned();
         app.remember_passwords(&app.prefs);
-        app.storage_warning(false)?;
+        app.storage_warning()?;
         app.reload_logs();
         app.install(&host)?;
         app.install_settings(&host)?;

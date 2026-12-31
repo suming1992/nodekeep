@@ -48,11 +48,9 @@ fn children(parent:&Element, stage:&Node)->Result {
 pub fn notice(id:&str,text:&str,kind:&str){
     render_notice(id,text,kind,None)
 }
-pub fn save_failed(language: Option<crate::settings::Language>){
-    let chinese = language.map_or_else(
-        || web_sys::window().and_then(|w|w.document()).and_then(|d|d.document_element())
-            .and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh")),
-        |l|l==crate::settings::Language::Chinese);
+pub fn save_failed(){
+    let chinese = web_sys::window().and_then(|w|w.document()).and_then(|d|d.document_element())
+        .and_then(|e|e.get_attribute("lang")).is_some_and(|v|v.starts_with("zh"));
     notice(crate::save_notice::ID, crate::save_notice::message(chinese), "failure");
 }
 pub struct Switched<'a>{pub title:&'a str,pub name:&'a str,pub address:Option<&'a str>,pub latency:Option<String>,pub version:Option<String>}
@@ -66,8 +64,17 @@ fn render_notice(id:&str,text:&str,kind:&str,switch:Option<&Switched>){
     while let Some(el)=current {
         if el.get_attribute("data-key").as_deref()==Some(id){
             if switch.is_none() && !text.is_empty() && el.class_name()==kind {
-                if let Ok(Some(label))=el.query_selector("span"){label.set_text_content(Some(text));}
-                return
+                let existing = if kind=="info" || kind=="failure" {
+                    el.query_selector("span").ok().flatten().and_then(|label|label.text_content())
+                } else { None };
+                match crate::notice_rule::action(kind,text,existing.as_deref()) {
+                    crate::notice_rule::NoticeAction::UpdateText => {
+                        if let Ok(Some(label))=el.query_selector("span"){label.set_text_content(Some(text));}
+                        return
+                    }
+                    crate::notice_rule::NoticeAction::Keep => return,
+                    crate::notice_rule::NoticeAction::Replace => {}
+                }
             }
             el.remove();break
         }

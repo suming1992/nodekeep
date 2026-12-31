@@ -179,9 +179,11 @@ fn save_rows(rows:&[(usize,bool)])->String{
 }
 impl App{
     fn save_ov(&self,k:&str,v:&str)->Result{
-        let failed=self.storage.as_ref().is_none_or(|s|crate::migration::write(s,&crate::migration::slot(k),v).is_err());
-        if failed{crate::ui::save_failed(Some(self.prefs.language));}
-        let _=self.storage_warning(failed);
+        crate::save_notice::save_or_notify(
+            || self.storage.as_ref().ok_or(())
+                .and_then(|s|crate::migration::write(s,&crate::migration::slot(k),v)),
+            || crate::ui::save_failed(),
+        );
         Ok(())
     }
     fn refresh_network(&mut self)->Result{
