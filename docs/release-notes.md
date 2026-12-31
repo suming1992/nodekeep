@@ -7,6 +7,8 @@
 - The globe, storage, downloads and some startup code now run in Rust. You use them the same way as before.
 - The compressed first download is about 44 KB larger than in v4.0.2. The dashboard may take a little longer to open on slow connections.
 
+We have not tested v4.0.3 on a real iPhone, on Windows or Android, or in Safari or Firefox.
+
 ## Upgrading
 
-After upgrading, you may need to refresh the dashboard once or twice.
+After upgrading from any version, including v4.0.0, v4.0.1 and v4.0.2, you may need to refresh the dashboard once or twice.
