@@ -16,9 +16,9 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 
 The offline script now runs its caching logic in Rust. You use the dashboard the same way as before. This change affects HTTPS, localhost and installed apps. Plain HTTP on a LAN does not enable offline caching and is unaffected.
 
-The browser downloads the script in the background. With gzip, it grew from about 6 KB in v4.0.3 to 39 KB in v4.0.4.
+The browser downloads the script in the background. With gzip, it grew from about 6 KB in v4.0.3 to about 39 KB in v4.0.4. The browser checks for a new script when you open the dashboard. If your server does not support cache validation, it may download the script again each time.
 
-After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2 and v4.0.3, you may need to refresh the dashboard once or twice. If it will not open offline, reconnect and refresh once while online.
+After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2 and v4.0.3, you may need to refresh the dashboard once or twice. If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
 
 ## Quick start
 
@@ -35,16 +35,16 @@ To let sing-box download and serve NodeKeep, skip to [Option B](#option-b-let-si
 - Direct assets (Latest): [nodekeep-dist.zip](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip) | [nodekeep-dist.zip.sha256](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip.sha256) | [dist-build-info.txt](https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt)
 - Legacy multi-core release (**v3.32.5**, for Mihomo / Clash API / DAE): [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5) | [Pinned `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)
 - All releases: <https://github.com/suming1992/nodekeep/releases>
-- The v4.0.4 ZIP stores 242 files without compression. The archive is 10,354,465 bytes and the extracted files total 10,303,601 bytes.
+- The v4.0.4 ZIP stores 242 files without compression. The archive is about 10.4 MB and the extracted files total about 10.3 MB.
 
 ### First visit
 
-| v4.0.4 files | With gzip (bytes) | Uncompressed (bytes) |
-| --- | ---: | ---: |
-| App code | 657,560 | 1,917,931 |
-| App code and eight stylesheets | 708,465 | 2,124,811 |
-| Background service worker script | 39,122 | 135,206 |
-| Background offline cache (22 files) | 1,235,229 | 2,680,271 |
+| v4.0.4 files | With gzip | Uncompressed |
+|---|---:|---:|
+| App code | about 658 KB | about 1.9 MB |
+| App code and eight stylesheets | about 708 KB | about 2.1 MB |
+| Background service worker script | about 39 KB | about 135 KB |
+| Background offline cache (22 files) | about 1.2 MB | about 2.7 MB |
 
 App code includes `boot.js`, `dashboard.js` and `dashboard_bg.wasm`. The second row includes the first. Where offline caching is enabled, the browser downloads one service worker script and fetches the app code and styles again along with the entry page, icons and manifest. Those 22 files form the offline cache.
 

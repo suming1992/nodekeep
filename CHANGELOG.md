@@ -3,7 +3,8 @@
 ## [4.0.4](https://github.com/suming1992/nodekeep/releases/tag/v4.0.4)
 
 - The offline script now runs its caching logic in Rust. You use the dashboard the same way as before. This change affects HTTPS, localhost and installed apps. Plain HTTP on a LAN does not enable offline caching and is unaffected.
-- The browser downloads the script in the background. With gzip, it grew from about 6 KB in v4.0.3 to 39 KB in v4.0.4.
+- The browser downloads the script in the background. With gzip, it grew from about 6 KB in v4.0.3 to about 39 KB in v4.0.4. The browser checks for a new script when you open the dashboard. If your server does not support cache validation, it may download the script again each time.
+- If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
 
 ## [4.0.3](https://github.com/suming1992/nodekeep/releases/tag/v4.0.3)
 
