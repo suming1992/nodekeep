@@ -1,19 +1,4 @@
-//! Pure rules for tooltip hover timing and placement.
-
-// Touch has no hover. Browsers fire a synthetic mouseover around press time,
-// which must not open a tooltip that could cover the pressed control.
-pub const TOUCH_SUPPRESS_MS: f64 = 500.;
-
-pub fn touch_updates(kind: &str) -> bool {
-    matches!(kind, "touchstart" | "touchend" | "touchcancel")
-}
-
-pub fn hover_shows_tip(kind: &str, now: f64, last_touch: f64) -> bool {
-    if kind != "mouseover" {
-        return true;
-    }
-    !(last_touch > 0. && now >= last_touch && now - last_touch < TOUCH_SUPPRESS_MS)
-}
+//! Pure rule for tooltip placement.
 
 // Pick above only when it fits or is roomier. Always evaluate against the
 // final top/bottom bounds; a squeezed ancestor can make both gaps negative.
@@ -26,22 +11,6 @@ pub fn tip_above(anchor_top: f64, anchor_bottom: f64, top: f64, bottom: f64, hei
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn synthetic_hover_after_touch_does_not_open_tip() {
-        assert!(touch_updates("touchstart"));
-        assert!(touch_updates("touchend"));
-        assert!(touch_updates("touchcancel"));
-        assert!(!touch_updates("mouseover"));
-        assert!(!touch_updates("focusin"));
-        assert!(hover_shows_tip("mouseover", 1000., 0.));
-        assert!(hover_shows_tip("mouseover", 1000., 100.));
-        assert!(!hover_shows_tip("mouseover", 1000., 999.));
-        assert!(!hover_shows_tip("mouseover", 1000., 1000.));
-        assert!(hover_shows_tip("mouseover", 1500., 1000.));
-        assert!(hover_shows_tip("focusin", 1000., 1000.));
-        assert!(hover_shows_tip("click", 1000., 1000.));
-    }
 
     #[test]
     fn tooltip_side_uses_final_bounds() {
@@ -73,8 +42,7 @@ mod tests {
         assert!(!scrollable[0].contains("pointer-events"));
         assert!(scrollable[0].contains("overflow: auto"));
         let controls = include_str!("controls.rs");
-        assert!(controls.contains("tip_rule::hover_shows_tip"));
         assert!(controls.contains("tip_rule::tip_above"));
-        assert!(controls.contains("tip_rule::touch_updates"));
+        assert!(controls.contains("kind == \"mouseover\""));
     }
 }
