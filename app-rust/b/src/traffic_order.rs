@@ -1,5 +1,6 @@
 // Keep the marker inside settings-v2 so a failed write cannot split it from the layout.
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)] use serde_json::json;
 use std::collections::BTreeMap;
 
 pub const MARK:&str="nodekeep-rust-b/traffic-order-v1";
@@ -7,17 +8,15 @@ pub const TABLE:[&str;10]=["close","host","type","rule","chains","ul","dl","uplo
 pub const CARD:[&str;3]=["host time","type upload download","chains dl close"];
 
 fn reorder(value:&mut Value,table:bool,external:bool)->bool{
-    let (down,up,d,u,time)=if external{("dlSpeed","ulSpeed","dl","ul","connectTime")}else{("dl","ul","download","upload","time")};
-    if table{
-        if *value!=json!(["close","host","type","rule","chains",down,up,d,u,time]){return false}
-        let fields=value.as_array_mut().unwrap();
-        fields.swap(5,6);
-        fields.swap(7,8);
-    }else{
-        if *value!=json!([["host",time],["type",d,u],["chains",down,"close"]]){return false}
-        value[1].as_array_mut().unwrap().swap(1,2);
-    }
-    true
+    let (old,new)=match(table,external){
+        (true,false)=>(r#"["close","host","type","rule","chains","dl","ul","download","upload","time"]"#,r#"["close","host","type","rule","chains","ul","dl","upload","download","time"]"#),
+        (true,true)=>(r#"["close","host","type","rule","chains","dlSpeed","ulSpeed","dl","ul","connectTime"]"#,r#"["close","host","type","rule","chains","ulSpeed","dlSpeed","ul","dl","connectTime"]"#),
+        (false,false)=>(r#"[["host","time"],["type","download","upload"],["chains","dl","close"]]"#,r#"[["host","time"],["type","upload","download"],["chains","dl","close"]]"#),
+        (false,true)=>(r#"[["host","connectTime"],["type","dl","ul"],["chains","dlSpeed","close"]]"#,r#"[["host","connectTime"],["type","ul","dl"],["chains","dlSpeed","close"]]"#),
+    };
+    if value.to_string()!=old{return false}
+    let Ok(next)=serde_json::from_str(new)else{return false};
+    *value=next;true
 }
 
 pub fn once(map:&mut BTreeMap<String,String>,key:&str)->bool{
