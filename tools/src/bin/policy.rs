@@ -142,10 +142,6 @@ fn content(path: &str, bytes: &[u8]) -> bool {
         "document.queryselector(", "window.location", "-run:", "eval(", "require(", "alert(", "expression(", "function(){",
         "importos", "print(", "exportdefault", "addeventlistener("]
         .iter().any(|s| compact.contains(s)) { return false; }
-    if name == "Cargo.toml" || name == "Cargo.lock" {
-        return text.contains('[') && text.contains('=') && !compact.contains("proc-macro=true")
-            && !compact.contains("build=\"");
-    }
     match ext {
         "txt" => !["const ", "var ", "let ", "function ", "import ", "export ",
             "echo ", "exec ", "python ", "node ", "sh ", "curl "].iter().any(|p| text.starts_with(p)),
@@ -177,7 +173,7 @@ fn pinned(pins: &[(&str, &str)], path: &str, blob: &str) -> Result<bool, String>
         return Ok(false);
     };
     if expected != blob {
-        return Err("固定文件内容改变，请恢复原件或先申请独审更新固定摘要".into());
+        return Err(format!("固定文件内容改变，请恢复原件，或将 {POLICY} 中 PINS 的摘要改为 {blob} 并提交独审"));
     }
     Ok(true)
 }
@@ -190,6 +186,10 @@ fn check_file_with(path: &str, blob: &str, base: Option<&str>, record: Option<&s
     if pinned(pins, path, blob)? {
         if path.starts_with(".github/workflows/") { registered(blob, record)?; }
         return Ok(());
+    }
+    // A manifest in any parent directory can replace the pinned lock file.
+    if matches!(path.rsplit('/').next(), Some("Cargo.toml" | "Cargo.lock")) {
+        return Err(format!("依赖清单或锁文件没有固定，请将路径和 {blob} 写入 {POLICY} 的 PINS 并提交独审"));
     }
     if path == INVENTORY { return Ok(()); }
     if legacy(path) {
@@ -220,7 +220,7 @@ fn check_file_with(path: &str, blob: &str, base: Option<&str>, record: Option<&s
         return Err("图片或字体结构不符，请恢复合法资源并移除附加数据".into());
     }
     if matches!(ext, "md"|"txt"|"css"|"frag"|"vert"|"glsl")
-        || matches!(name, "version"|"repository"|"Cargo.toml"|"Cargo.lock"|".gitignore"|".editorconfig") {
+        || matches!(name, "version"|"repository"|".gitignore"|".editorconfig") {
         return Err("文本格式或内容检查失败，请核对编码、文件类型及脚本片段".into());
     }
     if base.is_some() { return registered(blob, record); }
@@ -580,47 +580,43 @@ mod tests {
     #[test]
     fn dependency_files_are_pinned() {
         let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
-        for (path, expected) in [
-            ("app-rust/b/Cargo.toml", "a972cc242c66c646cf08fa333549b715fc44c55e"),
-            ("app-rust/b/Cargo.lock", "345eed0721d92cb507aaf774a3f96849a7b609d2"),
-        ] {
+        let files = git(&["-C", root, "ls-files", "-z"]).unwrap();
+        let names = ["Cargo.toml", "Cargo.lock"];
+        let mut count = 0;
+        for path in files.split_terminator('\0').filter(|p| names.contains(&p.rsplit('/').next().unwrap())) {
             let hash = git(&["-C", root, "hash-object", "--no-filters", path]).unwrap();
-            assert_eq!(hash.trim(), expected, "{path}");
-            assert_eq!(PINS.iter().find(|(name, _)| *name == path).map(|p| p.1),
-                Some(expected), "{path}");
             assert!(check_file(path, hash.trim(), None, None).is_ok(), "{path}");
-            assert!(check_file(path, "changed", Some(expected), Some("changed")).is_err(), "{path}");
+            count += 1;
+        }
+        assert!(count >= 8);
+        // A parent workspace would bypass the pinned lock, so new files need pins too.
+        for path in ["Cargo.toml", "Cargo.lock", "app-rust/Cargo.toml", "app-rust/Cargo.lock", "rust/Cargo.toml"] {
+            assert!(check_file(path, "new", None, None).is_err(), "{path}");
+            assert!(check_file(path, "same", Some("same"), Some("same")).is_err(), "{path}");
+            assert!(check_file_with(path, "new", None, None, &[(path, "new")]).is_ok(), "{path}");
         }
     }
 
     #[test]
-    fn dependency_edits_require_pin_and_updated_pin_passes() {
+    fn dependency_edits_require_updated_pin() {
         let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
-        let panel = fs::read_to_string(std::path::Path::new(root).join("app-rust/b/Cargo.toml")).unwrap();
-        let lock = fs::read_to_string(std::path::Path::new(root).join("app-rust/b/Cargo.lock")).unwrap();
-        let changed = [
-            ("panel dependency version", "app-rust/b/Cargo.toml",
-                panel.replacen("memchr = \"=2.8.4\"", "memchr = \"=2.8.5\"", 1)),
-            ("new panel dependency", "app-rust/b/Cargo.toml",
-                panel.replacen("[dependencies]\n", "[dependencies]\nanyhow = \"=1.0.105\"\n", 1)),
-            ("lock package version", "app-rust/b/Cargo.lock",
-                lock.replacen("version = \"1.0.105\"", "version = \"1.0.106\"", 1)),
-            ("lock checksum", "app-rust/b/Cargo.lock",
-                lock.replacen("2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
-                    "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd903", 1)),
-        ];
-        for (label, path, text) in changed {
-            let original = if path.ends_with("Cargo.toml") { &panel } else { &lock };
-            assert_ne!(&text, original, "{label}");
-            assert!(content(path, text.as_bytes()), "{label}");
-            let new_blob = blob_hash(text.as_bytes()).unwrap();
-            assert_eq!(new_blob.len(), 40, "{label}");
-            assert!(check_file(path, &new_blob, Some("old"), Some(&new_blob)).is_err(), "{label}");
+        // Edit by shape, not by version, so a real dependency update does not break this test.
+        for (path, from, to) in [
+            ("app-rust/b/Cargo.toml", "\"=", "\"=9"),
+            ("app-rust/b/Cargo.toml", "[dependencies]\n", "[dependencies]\nextra = \"=1.0.0\"\n"),
+            ("app-rust/b/Cargo.lock", "version = \"", "version = \"9"),
+            ("app-rust/b/Cargo.lock", "checksum = \"", "checksum = \"0"),
+        ] {
+            let text = fs::read_to_string(std::path::Path::new(root).join(path)).unwrap();
+            let edited = text.replacen(from, to, 1);
+            assert_ne!(text, edited, "{path} {from}");
+            let blob = blob_hash(edited.as_bytes()).unwrap();
+            let error = check_file(path, &blob, Some("old"), Some(&blob)).unwrap_err();
+            assert!(error.contains(&blob) && error.contains(POLICY), "{error}");
             let updated: Vec<_> = PINS.iter().map(|&(name, hash)| {
-                (name, if name == path { new_blob.as_str() } else { hash })
+                (name, if name == path { blob.as_str() } else { hash })
             }).collect();
-            assert!(check_file_with(path, &new_blob, Some("old"), Some(&new_blob), &updated).is_ok(),
-                "{label}");
+            assert!(check_file_with(path, &blob, Some("old"), Some(&blob), &updated).is_ok(), "{path}");
         }
     }
 }
