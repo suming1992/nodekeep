@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  policy:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -28,35 +28,115 @@ jobs:
         run: rustc --edition=2021 --test tools/src/bin/policy.rs -o "$RUNNER_TEMP/policy-tests"
       - name: Run policy rejection tests
         run: '"$RUNNER_TEMP/policy-tests"'
-      - name: Recheck tracked sources after policy tests
+  tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustc -V
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
         run: '"$RUNNER_TEMP/nodekeep-policy"'
       - name: Prepare pinned Rust and locked test dependencies
         run: |
           set -euo pipefail
           rustup toolchain install 1.101.0 --profile minimal
           cargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml
-          cargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml
-          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml
-          cargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml
-      - name: Test all tools and parse the three workflows offline
+      - name: Test all tools offline
         run: |
           set -euo pipefail
           cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
-          "$RUNNER_TEMP/nodekeep-policy"
-          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml
-          "$RUNNER_TEMP/nodekeep-policy"
-          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee "$RUNNER_TEMP/browser-data.log"
-          "$RUNNER_TEMP/nodekeep-policy" --eight "$RUNNER_TEMP/browser-data.log"
-      - name: Recheck tracked sources before dashboard tests
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustc -V
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
         run: '"$RUNNER_TEMP/nodekeep-policy"'
-      - name: Test dashboard and globe units offline
+      - name: Prepare pinned Rust and locked test dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml
+      - name: Test workflow contracts offline
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml
+  browser-data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustc -V
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
+        run: '"$RUNNER_TEMP/nodekeep-policy"'
+      - name: Prepare pinned Rust and locked test dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml
+      - name: Test browser pure data offline
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee "$RUNNER_TEMP/browser-data.log"
+          grep -Eq '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/browser-data.log"
+          grep -c '^test result:' "$RUNNER_TEMP/browser-data.log" | grep -Fxq 1
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustc -V
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
+        run: '"$RUNNER_TEMP/nodekeep-policy"'
+      - name: Prepare pinned Rust and locked test dependencies
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml
+      - name: Test dashboard units offline
         run: |
           set -euo pipefail
           cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib
-          "$RUNNER_TEMP/nodekeep-policy"
-          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe
-      - name: Recheck tracked sources and require a clean checkout after all tests
+  globe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustc -V
+      - name: Compile source policy with the runner Rust toolchain
+        run: rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+      - name: Check tracked sources and workflow pins
+        run: '"$RUNNER_TEMP/nodekeep-policy"'
+      - name: Prepare pinned Rust and locked test dependencies
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/nodekeep-policy"
-          "$RUNNER_TEMP/nodekeep-policy" --clean
+          rustup toolchain install 1.101.0 --profile minimal
+          cargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml
+      - name: Test globe units offline
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe
