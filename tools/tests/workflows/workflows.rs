@@ -211,7 +211,8 @@ fn verify_contract(text: &str) -> Option<()> {
     let v = parse(text)?;
     let jobs = &v["jobs"];
     let names = ["policy","tools","workflows","browser-data","panel","globe","panel-wasm"];
-    if keys(&v)? != ["name","on","permissions","jobs"] || keys(jobs)? != names {
+    let triggers = parse("pull_request:\npush:\n  branches: [main]\nworkflow_dispatch:\nworkflow_call:\n")?;
+    if keys(&v)? != ["name","on","permissions","jobs"] || v["on"] != triggers || keys(jobs)? != names {
         return None;
     }
     for name in names {
@@ -344,6 +345,31 @@ fn r234_verify_runs_both_suites() {
     let bad = VERIFY.replacen(panel_test, &format!("{panel_test}{extra_step}"), 1);
     assert_ne!(bad, VERIFY);
     assert!(verify_contract(&bad).is_none(), "extra checker step after panel test");
+}
+
+#[test]
+fn verify_trigger_contract() {
+    assert!(verify_contract(VERIFY).is_some());
+    assert!(VERIFY.contains("  push:\n    branches: [main]\n"));
+    let check = |label: &str, from: &str, to: &str| {
+        let bad = VERIFY.replacen(from, to, 1);
+        assert_ne!(bad, VERIFY, "{label}");
+        assert!(verify_contract(&bad).is_none(), "{label}");
+        println!("rejected: {label}");
+    };
+    check("rename push branch", "    branches: [main]\n", "    branches: [master]\n");
+    check("add push paths-ignore all", "    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['**']\n");
+    check("add push paths all", "    branches: [main]\n", "    branches: [main]\n    paths: ['**']\n");
+    check("add push branch", "    branches: [main]\n", "    branches: [main, dev]\n");
+    check("add push branches-ignore all", "    branches: [main]\n", "    branches: [main]\n    branches-ignore: ['**']\n");
+    check("remove push branches filter", "  push:\n    branches: [main]\n", "  push:\n");
+    check("remove push event", "  push:\n    branches: [main]\n", "");
+    check("push branches scalar", "    branches: [main]\n", "    branches: main\n");
+    check("add pull_request paths-ignore", "  pull_request:\n", "  pull_request:\n    paths-ignore: ['**']\n");
+    check("add pull_request types", "  pull_request:\n", "  pull_request:\n    types: [opened]\n");
+    check("add schedule event", "  workflow_call:\n", "  workflow_call:\n  schedule:\n    - cron: '0 0 * * *'\n");
+    check("remove workflow_call event", "  workflow_call:\n", "");
+    check("add workflow_dispatch inputs", "  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      x:\n        description: x\n");
 }
 
 #[test]

@@ -49,6 +49,8 @@ mod transport;
 mod view;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod wire;
+#[cfg(test)]
+mod wire_tests;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod metrics;
 #[cfg(any(test, target_arch = "wasm32"))]
