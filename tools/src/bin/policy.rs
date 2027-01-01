@@ -21,7 +21,7 @@ const PINS: &[(&str, &str)] = &[
     ("tools/tests/browser/Cargo.lock", "28ac6e5abfb2d58297fdb00dec69441d16e074df"),
     (PROCESS, PROCESS_BLOB),
     (GET, GET_BLOB),
-    (VERIFY, "3951bc2d57f4bf0d2b1299528cedc32d26d2adbc"),
+    (VERIFY, "09646444dd37a8a8fa1f7ac28d7e4ec2c952a354"),
     (".github/workflows/release.yml", "16bf763115f61e0558f43787845f4d3ebe895ac9"),
     ("tools/tests/workflows/Cargo.toml", "3454af57b436584fdbbd70c43edb02d971c58834"),
     ("tools/tests/workflows/Cargo.lock", "1eb1f51e01a2301c9453a8636453d879b07b6fdc"),
@@ -297,10 +297,19 @@ fn eight(log: &str) -> Result<(), String> {
     Err("expected exactly eight passing data tests".into())
 }
 
+fn clean() -> Result<(), String> {
+    let status = git(&["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"])?;
+    if !status.is_empty() {
+        return Err(format!("测试后检出目录不干净，请恢复改动过的文件并删除多出的文件：\n{}", status.trim_end()));
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => check(),
+        [mode] if mode == "--clean" => clean(),
         [mode] if mode == "--target" => {
             package_files(|p| fs::read_to_string(p))?;
             let var = |k: &str| std::env::var(k).map_err(|_| format!("missing {k}"));

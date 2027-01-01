@@ -242,13 +242,22 @@ fn verify_contract(text: &str) -> Option<()> {
     let steps = job["steps"].as_vec()?;
     if keys(&v)? != ["name","on","permissions","jobs"]
         || keys(job)? != ["runs-on","timeout-minutes","steps"]
-        || steps.len() != 9 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
+        || steps.len() != 12 || steps[0] != parse("uses: actions/checkout@v6\nwith:\n  fetch-depth: 0\n  persist-credentials: false")?
         || keys(&steps[1])? != ["run"] || steps[1]["run"].as_str()? != "rustc -V" {
         return None;
     }
     for step in &steps[2..] {
         if keys(step)? != ["name","run"] { return None; }
         step["run"].as_str()?;
+    }
+    let names = [
+        "Compile source policy with the runner Rust toolchain",
+        "Check tracked sources and workflow pins",
+        "Compile policy tests",
+        "Run policy rejection tests",
+    ];
+    for (step, name) in steps[2..6].iter().zip(names) {
+        if step["name"].as_str()? != name { return None; }
     }
     let commands = [
         r#"rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy""#,
@@ -259,10 +268,18 @@ fn verify_contract(text: &str) -> Option<()> {
     for (step, cmd) in steps[2..6].iter().zip(commands) {
         if step["run"].as_str()? != cmd { return None; }
     }
-    if steps[6]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"
-        || steps[7]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n"
-        || steps[8]["name"].as_str()? != "Test dashboard and globe units offline"
-        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n" {
+    if steps[6]["name"].as_str()? != "Recheck tracked sources after policy tests"
+        || steps[6]["run"].as_str()? != "\"$RUNNER_TEMP/nodekeep-policy\""
+        || steps[7]["name"].as_str()? != "Prepare pinned Rust and locked test dependencies"
+        || steps[7]["run"].as_str()? != "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/workflows/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"
+        || steps[8]["name"].as_str()? != "Test all tools and parse the three workflows offline"
+        || steps[8]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\n\"$RUNNER_TEMP/nodekeep-policy\"\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\n\"$RUNNER_TEMP/nodekeep-policy\"\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n"
+        || steps[9]["name"].as_str()? != "Recheck tracked sources before dashboard tests"
+        || steps[9]["run"].as_str()? != "\"$RUNNER_TEMP/nodekeep-policy\""
+        || steps[10]["name"].as_str()? != "Test dashboard and globe units offline"
+        || steps[10]["run"].as_str()? != "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib\n\"$RUNNER_TEMP/nodekeep-policy\"\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n"
+        || steps[11]["name"].as_str()? != "Recheck tracked sources and require a clean checkout after all tests"
+        || steps[11]["run"].as_str()? != "set -euo pipefail\n\"$RUNNER_TEMP/nodekeep-policy\"\n\"$RUNNER_TEMP/nodekeep-policy\" --clean\n" {
         return None;
     }
     Some(())
@@ -275,6 +292,10 @@ fn r234_verify_runs_both_suites() {
         "test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml",
         "set -euo pipefail", "nodekeep-policy\"", "fetch-depth: 0",
         "fetch --locked --manifest-path app-rust/b/Cargo.toml",
+        "Recheck tracked sources after policy tests",
+        "Recheck tracked sources before dashboard tests",
+        "Recheck tracked sources and require a clean checkout after all tests",
+        "nodekeep-policy\" --clean",
         "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib",
         "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe"] {
         let bad = VERIFY.replacen(from,"true",1);
