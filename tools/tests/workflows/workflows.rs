@@ -123,7 +123,7 @@ fn r234_reject_ambiguous_yaml() {
 #[test]
 fn r234_verify_and_dashboard() {
     let verify = parse(VERIFY).unwrap();
-    assert_eq!(keys(&verify["jobs"]).unwrap(), ["policy","tools","workflows","browser-data","panel","globe"]);
+    assert_eq!(keys(&verify["jobs"]).unwrap(), ["policy","tools","workflows","browser-data","panel","globe","panel-wasm"]);
     assert_eq!(keys(&verify["on"]).unwrap(), ["pull_request","push","workflow_dispatch","workflow_call"]);
     assert_eq!(verify["permissions"], parse("contents: read").unwrap());
     assert_eq!(dashboard_contract(DASHBOARD), Some(()));
@@ -210,7 +210,7 @@ fn r234_preflight_has_one_read_only_execution() {
 fn verify_contract(text: &str) -> Option<()> {
     let v = parse(text)?;
     let jobs = &v["jobs"];
-    let names = ["policy","tools","workflows","browser-data","panel","globe"];
+    let names = ["policy","tools","workflows","browser-data","panel","globe","panel-wasm"];
     if keys(&v)? != ["name","on","permissions","jobs"] || keys(jobs)? != names {
         return None;
     }
@@ -245,6 +245,9 @@ fn verify_contract(text: &str) -> Option<()> {
                 if !browser_eight { return None; }
             }
             if run.contains("cargo +1.101.0 test") && i != 5 { return None; }
+            if run.contains("cargo +1.101.0 build") && i != 5 { return None; }
+            if run.contains("rustup ") && i != 4 { return None; }
+            if run.contains("cargo +1.101.0 fetch") && i != 4 { return None; }
             if run.contains("--test tools/src/bin/policy.rs") && i != 4 { return None; }
             if run.contains("--test tools/src/bin/policy.rs") && name != "policy" { return None; }
             if run.contains("cargo +1.101.0 test") && name == "policy" { return None; }
@@ -274,6 +277,10 @@ fn verify_contract(text: &str) -> Option<()> {
             "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"),
         ("globe", 5, "Test globe units offline",
             "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n"),
+        ("panel-wasm", 4, "Prepare pinned Rust and locked test dependencies",
+            "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"),
+        ("panel-wasm", 5, "Compile dashboard wasm targets offline",
+            "set -euo pipefail\ncargo +1.101.0 build --offline --locked --release --target wasm32-unknown-unknown --manifest-path app-rust/b/Cargo.toml --lib --example globe --example offline\n"),
     ];
     for (name, index, title, run) in expected {
         let step = &jobs[name]["steps"][index];
@@ -292,13 +299,16 @@ fn r234_verify_runs_both_suites() {
         "Compile policy tests", "Check tracked sources and workflow pins",
         "Prepare pinned Rust and locked test dependencies",
         "Test browser pure data offline", "Test dashboard units offline", "Test globe units offline",
+        "Compile dashboard wasm targets offline",
         "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib",
-        "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe"] {
+        "cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe",
+        "rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown",
+        "cargo +1.101.0 build --offline --locked --release --target wasm32-unknown-unknown --manifest-path app-rust/b/Cargo.toml --lib --example globe --example offline"] {
         let bad = VERIFY.replacen(from,"true",1);
         assert_ne!(bad,VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
     }
-    for from in ["  policy:\n", "  globe:\n", "  panel:\n"] {
+    for from in ["  policy:\n", "  globe:\n", "  panel:\n", "  panel-wasm:\n"] {
         let bad = VERIFY.replacen(from, "  other:\n", 1);
         assert_ne!(bad, VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
@@ -353,6 +363,56 @@ fn browser_data_contract() {
         assert!(verify_contract(&changed).is_none(), "{label}");
         println!("rejected: {label}");
     }
+}
+
+#[test]
+fn panel_wasm_contract() {
+    assert!(verify_contract(VERIFY).is_some());
+    let start = VERIFY.find("  panel-wasm:\n").unwrap();
+    let (head, job) = VERIFY.split_at(start);
+    let check = |label: &str, bad: String| {
+        assert_ne!(bad, VERIFY, "{label}");
+        assert!(verify_contract(&bad).is_none(), "{label}");
+        println!("rejected: {label}");
+    };
+    check("delete panel-wasm job", head.to_owned());
+    let change = |from: &str, to: &str| {
+        let edited = job.replacen(from, to, 1);
+        assert_ne!(edited, job, "{from}");
+        format!("{head}{edited}")
+    };
+    let build = "cargo +1.101.0 build --offline --locked --release --target wasm32-unknown-unknown --manifest-path app-rust/b/Cargo.toml --lib --example globe --example offline";
+    assert!(job.contains(build));
+    check("change command", change("cargo +1.101.0 build", "cargo +1.101.0 check"));
+    check("remove --locked", change("build --offline --locked --release", "build --offline --release"));
+    check("remove --offline", change("build --offline --locked --release", "build --locked --release"));
+    check("remove lib", change(" --lib --example globe", " --example globe"));
+    check("remove globe", change(" --example globe --example offline", " --example offline"));
+    check("remove offline", change(" --example globe --example offline", " --example globe"));
+    check("job if false", change("  panel-wasm:\n", "  panel-wasm:\n    if: false\n"));
+    check("step if false", change("      - name: Compile dashboard wasm targets offline\n",
+        "      - name: Compile dashboard wasm targets offline\n        if: false\n"));
+    check("step continue-on-error", change("      - name: Compile dashboard wasm targets offline\n",
+        "      - name: Compile dashboard wasm targets offline\n        continue-on-error: true\n"));
+    check("job continue-on-error", change("    timeout-minutes: 25\n",
+        "    timeout-minutes: 25\n    continue-on-error: true\n"));
+    check("command or true", change(" --example offline\n", " --example offline || true\n"));
+    let prepare = "          set -euo pipefail\n          rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown\n          cargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n";
+    let build_line = "          cargo +1.101.0 build --offline --locked --release --target wasm32-unknown-unknown --manifest-path app-rust/b/Cargo.toml --lib --example globe --example offline\n";
+    let moved = job.replacen(prepare, "          set -euo pipefail\n", 1);
+    assert_ne!(moved, job, "move prepare out");
+    let moved = moved.replacen(build_line, &format!("{build_line}          rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown\n          cargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"), 1);
+    assert_ne!(moved, job, "move downloads in");
+    check("move downloads to last step", format!("{head}{moved}"));
+    check("remove target download", change(
+        "rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown",
+        "rustup toolchain install 1.101.0 --profile minimal"));
+    check("add cache step", change("      - name: Prepare pinned Rust and locked test dependencies\n",
+        "      - uses: actions/cache@v4\n      - name: Prepare pinned Rust and locked test dependencies\n"));
+    check("extra env", change("      - name: Compile dashboard wasm targets offline\n",
+        "      - name: Compile dashboard wasm targets offline\n        env:\n          EXTRA: '1'\n"));
+    check("extra step", change("      - name: Compile dashboard wasm targets offline\n",
+        "      - run: true\n      - name: Compile dashboard wasm targets offline\n"));
 }
 
 const DASHBOARD_EXPECTED: &str = r#"name: Build stable Rust dashboard

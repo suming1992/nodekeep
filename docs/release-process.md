@@ -7,7 +7,7 @@
 1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改Cargo 包版本或固定的 beta.14 字体来源。
 2. 文档需同步。用 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- notices > THIRD_PARTY_NOTICES.md` 刷新根声明，更新 README 英文版的版本说明、Latest release 链接和 docs/release-notes.md 正文。保留 v3.32.5 固定下载地址，提醒 Mihomo、Clash API 和 DAE 用户留在旧版。复核 sing-box 兼容性、迁移与退回、测试范围、大小和校验步骤。历史测量写明原版本。
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
-4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行，在 6 个任务（policy、tools、workflows、browser-data、panel、globe，各自在独立机器上运行）里执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试、浏览器库的八项纯数据测试（用 `--eight` 核对通过数，不启动浏览器）、面板测试和地球测试。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
+4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行，在 7 个任务（policy、tools、workflows、browser-data、panel、globe、panel-wasm，各自在独立机器上运行）里执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试、浏览器库的八项纯数据测试（用 `--eight` 核对通过数，不启动浏览器）、面板测试、地球测试和浏览器版的离线编译检查。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
 
 ## 修改面板样式
 
@@ -39,7 +39,7 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 1. 整次运行成功以后才能下载和锁定制品。应当看到：运行和唯一的 package 任务都显示成功、整次运行已完成；即使刚上传完就能在页面上看到制品，也要等到整次运行成功后再下载、记入锁定记录。
 2. 测试没通过时不要点重跑，另开一次新的构建。应当看到：失败的运行里即使已有上传的制品也不下载、不锁定；在 main 上重新手动触发后，运行页面出现一个新的运行编号（和失败的运行不同），尝试号是 1，这次运行只有一份制品且名称以 -1 结尾，记录新的运行编号、尝试号和制品编号。
 3. 锁定前核对上传步骤记录和制品记录里的制品信息。在哪里看：上传字节数、外层摘要、制品编号和最终大小看运行页面 `package` 任务的上传步骤日志；上传步骤的开始和结束时间看该上传步骤的步骤记录（或运行步骤记录里该步骤的 Started 和 Completed 时间）；制品编号、外层摘要、大小和创建时间看运行摘要 Artifacts 区域里的该制品记录（或只读查询 GitHub 的 `actions/artifacts/<制品编号>` 记录里的 `digest`、`size_in_bytes`、`created_at`）。应当看到：制品记录里的制品编号、外层摘要和大小，与上传步骤日志里打印的制品编号、外层摘要和最终大小逐项一致；制品记录里的创建时间落在上传步骤的开始和结束时间之间（含两端），例如上次正式构建上传步骤是 08:15:30 到 08:15:33，制品创建于 08:15:33，能对上。只以上传步骤的日志和制品记录为准，测试步骤里打印的文字不能当作依据；不要拿整个任务的起止或结束后五分钟宽限来核对这一条，那只是发版检查里更宽的时间窗口。
-4. 锁定前人工确认同一提交的 Verify NodeKeep 全部成功，并查看正式构建日志里的测试数目。应当看到：同一提交的 Verify NodeKeep 运行 6 个任务全部成功，其中 panel、tools 两个任务都通过并记下各自的通过数；正式构建最后一步 `Test offline after upload` 的日志里，面板和工具两组测试的通过数分别与 Verify NodeKeep 的 panel、tools 任务相同，两组都是 0 失败。
+4. 锁定前人工确认同一提交的 Verify NodeKeep 全部成功，并查看正式构建日志里的测试数目。应当看到：同一提交的 Verify NodeKeep 运行 7 个任务全部成功，其中 panel、tools 两个任务都通过并记下各自的通过数；正式构建最后一步 `Test offline after upload` 的日志里，面板和工具两组测试的通过数分别与 Verify NodeKeep 的 panel、tools 任务相同，两组都是 0 失败。
 
 质量审查官在公开前按该 ID 重新独立下载归档，核对外层摘要与大小，先验归档再读取内容。外层只允许根目录三份常规文件。对每一份的原始字节分别算 SHA-256，记录在独审报告。
 
