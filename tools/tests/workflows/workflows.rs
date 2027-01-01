@@ -265,8 +265,14 @@ fn verify_contract(text: &str) -> Option<()> {
         for (i, step) in steps.iter().enumerate().skip(1) {
             if i != 1 && keys(step)? != ["name","run"] { return None; }
             let run = step["run"].as_str()?;
-            // The checker must run before any test code and never be reused after it.
-            if i >= 4 && run.contains("nodekeep-policy") { return None; }
+            // The checker must run before any test code. The only post-test use allowed
+            // is browser-data's final --eight log check on that job's own log.
+            if i >= 4 && run.contains("nodekeep-policy") {
+                let browser_eight = name == "browser-data" && i == 5
+                    && run.matches("nodekeep-policy").count() == 1
+                    && run.lines().last() == Some("\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"");
+                if !browser_eight { return None; }
+            }
             if run.contains("cargo +1.101.0 test") && i != 5 { return None; }
             if run.contains("--test tools/src/bin/policy.rs") && i != 4 { return None; }
             if run.contains("--test tools/src/bin/policy.rs") && name != "policy" { return None; }
@@ -288,7 +294,7 @@ fn verify_contract(text: &str) -> Option<()> {
         ("browser-data", 4, "Prepare pinned Rust and locked test dependencies",
             "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n"),
         ("browser-data", 5, "Test browser pure data offline",
-            "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\ngrep -Eq '^test result: ok\\. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\ngrep -c '^test result:' \"$RUNNER_TEMP/browser-data.log\" | grep -Fxq 1\n"),
+            "set -euo pipefail\ncargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n"),
         ("panel", 4, "Prepare pinned Rust and locked test dependencies",
             "set -euo pipefail\nrustup toolchain install 1.101.0 --profile minimal\ncargo +1.101.0 fetch --locked --manifest-path app-rust/b/Cargo.toml\n"),
         ("panel", 5, "Test dashboard units offline",
@@ -333,12 +339,10 @@ fn browser_data_contract() {
     for (label, old, new) in [
         ("remove fetch", "          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n", ""),
         ("remove test", "          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n", ""),
-        ("remove result check", "          grep -Eq '^test result: ok\\. 8 passed; 0 failed; 0 ignored;' \"$RUNNER_TEMP/browser-data.log\"\n", ""),
-        ("remove unique check", "          grep -c '^test result:' \"$RUNNER_TEMP/browser-data.log\" | grep -Fxq 1\n", ""),
-        ("wrong count", "8 passed", "7 passed"),
+        ("remove count", "          \"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n", ""),
+        ("wrong count", "--eight", "--seven"),
         ("ignored", "--exact", "--ignored --exact"),
         ("missing name", " mock::golden_frames", ""),
-        ("loose line", "grep -c '^test result:'", "grep -c 'test result:'"),
     ] {
         let changed = VERIFY.replacen(old, new, 1);
         assert_ne!(changed, VERIFY, "{label}");

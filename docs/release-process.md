@@ -28,7 +28,7 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 本机包的 distributable=false，仅供验证。历史 Vue 构建和测试见 [a10d6f5e](https://github.com/suming1992/nodekeep/tree/a10d6f5e3af456ac2321056fed8ca3863d852722)。vue-legacy 分支保留在该提交，只用于修严重问题。
 
-源码检查器 tools/src/bin/policy.rs 默认核对固定仓库名、无换行的三段十进制版本、三项 MIT 文字、两份声明和发布说明。verify 用测试日志中唯一的 `test result:` 行核对八项通过数。正式流程先无令牌编译检查器，以 --target 核对仓库和 HEAD，仅字体下载步骤显式传入 GH_TOKEN。准备工具时用 --rustc 核对版本，打包时在解包前核字体摘要。流程变动后旧锁失效，须在新 main 提交重跑验证、手动正式构建并重新预检锁定。
+源码检查器 tools/src/bin/policy.rs 默认核对固定仓库名、无换行的三段十进制版本、三项 MIT 文字、两份声明和发布说明。verify 用同一程序的 --eight 核对测试日志。正式流程先无令牌编译检查器，以 --target 核对仓库和 HEAD，仅字体下载步骤显式传入 GH_TOKEN。准备工具时用 --rustc 核对版本，打包时在解包前核字体摘要。流程变动后旧锁失效，须在新 main 提交重跑验证、手动正式构建并重新预检锁定。
 
 ## 官方构建和独立核对
 

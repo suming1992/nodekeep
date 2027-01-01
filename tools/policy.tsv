@@ -6,7 +6,7 @@
 .github/ISSUE_TEMPLATE/config.yml	3ba13e0cec6cbbfd462e9ebf529dd2093148cd69	保留 原有配置、协议或静态资源
 .github/workflows/dashboard-local.yml	a7676e2886c675da88b29d5b3683280432489de2	2/4 已有自动化整件锁定
 .github/workflows/release.yml	16bf763115f61e0558f43787845f4d3ebe895ac9	4 Rust 只读预检与离线流程测试
-.github/workflows/verify.yml	6f84f1fb2cf3d0b421c2e20a54c41edb960a90ec	6 Rust 只读预检、流程、八项纯数据及面板和地球测试，按任务隔离
+.github/workflows/verify.yml	1d87b9f8f81d1742db861c48563269d1452bdb73	6 Rust 只读预检、流程、八项纯数据及面板和地球测试，按任务隔离
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
