@@ -145,6 +145,25 @@ fn auto_state() -> mock::State {
     state
 }
 
+fn paused_state() -> mock::State {
+    let mut state = proxy_state();
+    state.connections = vec![
+        connection(
+            "pause-proxy-old", "old-proxy.example.test", "rule-old-proxy",
+            "10.0.0.5:41000", "10.0.0.1:443", 1000, 2000, &["Proxy", "Node-A"],
+        ),
+        connection(
+            "pause-other-old", "old-other.example.test", "rule-old-other",
+            "10.0.0.6:42000", "10.0.0.2:443", 1000, 2000, &["Auto", "Node-A"],
+        ),
+        connection(
+            "pause-to-close", "to-close.example.test", "rule-close",
+            "10.0.0.7:43000", "10.0.0.3:443", 1000, 2000, &["Proxy", "Node-B"],
+        ),
+    ];
+    state
+}
+
 fn hide_state() -> mock::State {
     let mut state = proxy_state();
     for item in &mut state.outbounds.items {
@@ -921,6 +940,91 @@ fn proxy_layout_search_mobile_and_options() -> Result<()> {
             documents: 2,
             disconnects: ExpectedDisconnects::Calls { calls: vec![], browser: false },
         })
+    }));
+
+    run("paused_connections_auto_disconnect", paused_state(), None, NO_EXTRA, Box::new(|b, p, mock, _origin| {
+        click_clear(b, p, "a[href='#/connections']", None, false)?;
+        wait_selector(b, p, "#cn-list #cn-body")?;
+        wait_text(b, p, "#ov-v0", "3")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-proxy-old']")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-other-old']")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-to-close']")?;
+        wait_text(b, p, "[data-op=active] span", "3")?;
+        click_clear(b, p, "[data-op=pause]", None, false)?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
+        wait_text(b, p, "[data-op=active] span", "3")?;
+
+        push_connection(mock, connection(
+            "pause-proxy-new", "new-proxy.example.test", "rule-new-proxy",
+            "10.0.0.8:44000", "10.0.0.4:443", 1000, 2000, &["Proxy", "Node-B"],
+        ))?;
+        push_connection(mock, connection(
+            "pause-auto-new", "new-auto.example.test", "rule-new-auto",
+            "10.0.0.9:45000", "10.0.0.5:443", 1000, 2000, &["Auto", "Node-B"],
+        ))?;
+        wait_text(b, p, "#ov-v0", "5")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-proxy-new']")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-auto-new']")?;
+        wait_text(b, p, "[data-op=active] span", "3")?;
+
+        {
+            let mut state = mock.state.lock().map_err(|_| state_poisoned())?;
+            check(state.disconnect("pause-to-close"), "mock disconnect pause-to-close returned false")?;
+        }
+        wait_text(b, p, "#ov-v0", "4")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-to-close']")?;
+        wait_text(b, p, "[data-op=active] span", "3")?;
+
+        click_clear(b, p, "a[href='#/proxies']", None, false)?;
+        wait_selector(b, p, &card("Proxy"))?;
+        expand_group(b, p, "Proxy")?;
+        wait_attr(b, p, &node("Proxy", "Node-A"), "aria-checked", "true")?;
+        click_clear(b, p, &node_name("Proxy", "Node-B"), None, false)?;
+        wait_mock(mock, "paused switch and two matching disconnects", |rows| {
+            let selects: Vec<_> = rows.iter().filter(|r| r.method == "SelectOutbound").collect();
+            let closes: Vec<_> = rows.iter().filter(|r| r.method == "CloseConnection").collect();
+            rows.len() == 3
+                && selects.len() == 1
+                && selects[0].key == "Proxy→Node-B"
+                && selects[0].authorized
+                && selects[0].status == Some(0)
+                && closes.len() == 2
+                && closes.iter().all(|r| r.authorized && r.status == Some(0))
+                && sorted(closes.iter().map(|r| r.key.clone()).collect())
+                    == vec!["pause-proxy-new", "pause-proxy-old"]
+        })?;
+        wait_text(b, p, "#ov-v0", "2")?;
+        wait_attr(b, p, &node("Proxy", "Node-B"), "aria-checked", "true")?;
+        wait_attr(b, p, &node("Proxy", "Node-A"), "aria-checked", "false")?;
+        wait_text_contains(b, p, &group_now("Proxy"), "Node-B")?;
+        wait_absent(b, p, "#px-list .px-card[data-group='Proxy'].busy")?;
+        check(
+            sorted(active_ids(mock)?) == vec!["pause-auto-new", "pause-other-old"],
+            format!("wrong active connections after paused switch: {:?}", active_ids(mock)?),
+        )?;
+        check(
+            sorted(closed_ids(mock)?) == vec!["pause-proxy-new", "pause-proxy-old", "pause-to-close"],
+            format!("wrong closed connections after paused switch: {:?}", closed_ids(mock)?),
+        )?;
+
+        click_clear(b, p, "a[href='#/connections']", None, false)?;
+        wait_selector(b, p, "#cn-list #cn-body")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
+        wait_text(b, p, "[data-op=active] span", "3")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-proxy-old']")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-other-old']")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-to-close']")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-proxy-new']")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-auto-new']")?;
+        Ok(expect_calls(
+            &["SelectOutbound", "CloseConnection"],
+            vec![
+                ExpectedCall::Select { group: "Proxy", outbound: "Node-B", status: 0 },
+                ExpectedCall::Close { id: "pause-proxy-old", status: 0 },
+                ExpectedCall::Close { id: "pause-proxy-new", status: 0 },
+            ],
+            true,
+        ))
     }));
 
     let close_result = b.close();

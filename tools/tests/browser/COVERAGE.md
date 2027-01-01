@@ -145,15 +145,26 @@ request multisets, and restored delays after failed all-tests.
 expand/collapse and stored collapse state across reload, case-insensitive group
 search, node search mode, empty state and clear, mobile panel selection and
 Escape close, latency sorting with reorder after pushed delays and speed tests,
-and the hide-unavailable toggle. All three proxy tests start Chrome once each
-(three launches for a full run) and run on restricted loopback HTTP pages with
-fixed preload, continuous status frames, reduced motion and fresh pages/mocks
-per scenario; switch/disconnect/mobile scenarios
-check both browser request events and the mock request list, and successful
-request lists are rechecked in full before each scenario ends. A single launch
-longer than about 20 seconds may log blocked GoogleUpdater launch attempts from
-the test Chrome; blocked attempts are known, while an updater process that
-actually starts remains an anomaly to report.
+the hide-unavailable toggle, and paused connection-page automatic disconnect:
+with the connections page paused, two new connections arrive (one matching
+`Proxy`, one not) and a third is closed; switching `Proxy` to `Node-B`
+disconnects only the live matching connections (including the new matching
+one), skips the new nonmatching connection and the already closed one, never
+sends close-all, and returning to the connections page still shows `Resume` and
+the frozen three-row snapshot. The panel unit tests cover only the new
+live-list and live-start helper methods; they cannot catch the auto-disconnect
+call sites reverting to the frozen list. That call-site regression is caught
+only by manually running this proxy layout browser test; the GitHub automatic
+checks (`browser-data`) do not run it and cannot catch it. All three proxy
+tests start Chrome once each (three launches for a full run) and run on
+restricted loopback HTTP pages with fixed preload, continuous status frames,
+reduced motion and fresh pages/mocks per scenario;
+switch/disconnect/mobile/paused-auto-disconnect scenarios check both browser
+request events and the mock request list, and successful request lists are
+rechecked in full before each scenario ends. A single launch longer than about
+20 seconds may log blocked GoogleUpdater launch attempts from the test Chrome;
+blocked attempts are known, while an updater process that actually starts
+remains an anomaly to report.
 
 Not automated here: folder management tabs, create/rename/delete, automatic
 rules, manual selection and drag ordering; display preference changes (two
@@ -163,7 +174,8 @@ motion); real sing-box switching, real URLTest results and timeouts, real LAN
 or phone devices, `isSecureContext=false`, HTTPS/offline/PWA; press-during-
 reorder races; right-click/long-press; chain path dialogs; loadbalance/fallback
 group kinds and `speedtest-mode=core`; concurrent switches across groups;
-automatic disconnect while connections are paused; hover tooltips; multi-tab
-sync; localized failure text. Mutation checks are not part of this suite; A5
+detail-page Proxy tab node switching while connections are paused (same code
+path, fixed, not separately automated); hover tooltips; multi-tab sync;
+localized failure text. Mutation checks are not part of this suite; A5
 (server push), B3 (speed-test failure notices) and C1 (expand/collapse reload)
 have no mutation proof. The existing 20 Manual entries above remain manual.

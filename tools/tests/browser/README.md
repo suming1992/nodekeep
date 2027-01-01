@@ -371,7 +371,7 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 |---|---:|---|
 | scenarios::pages::proxy::proxy_switch_and_disconnect | 1 | Switch success with in-flight state, switch failure/retry, unconfirmed switch timeout/retry, automatic disconnect of only matching connections, pushed group and node updates |
 | scenarios::pages::proxy::proxy_speed_tests | 1 | Single node and group speed tests, all speed tests with disabled spinner state, success/failure notices and final delays |
-| scenarios::pages::proxy::proxy_layout_search_mobile_and_options | 1 | Expand/collapse persistence across reload, group/node search and clear, mobile panel selection and Escape, latency sorting and reorder, hide-unavailable toggle |
+| scenarios::pages::proxy::proxy_layout_search_mobile_and_options | 1 | Expand/collapse persistence across reload, group/node search and clear, mobile panel selection and Escape, latency sorting and reorder, hide-unavailable toggle, paused connection-page automatic disconnect |
 
 Covered daily proxy operations: node switch request group/outbound and selected
 state; switch failure and backend-unconfirmed notices, unchanged selection,
@@ -384,10 +384,22 @@ state, failure notices and restored delays after failed all-tests; pushed
 group selection and node delay updates; expand/collapse and stored map across
 reload; case-insensitive group search, node search mode, empty state and clear;
 390px mobile panel opening, node selection and Escape; latency sort selection
-and reorder after pushed delays and speed tests; hide-unavailable toggle. The
-selector-text assertions use fixed English, concurrent URLTest requests are
-checked as exact multisets, and scenarios hold SelectOutbound/URLTest responses
-until the test releases them (the mock hold is off by default).
+and reorder after pushed delays and speed tests; hide-unavailable toggle;
+paused connection page: pushing two new connections (one matching, one not) and
+closing a third while paused, then switching `Proxy` to `Node-B` disconnects
+only the live matching connections (including the new matching one), does not
+disconnect the new nonmatching connection or the already closed one, never
+sends close-all, and returning to the connections page still shows `Resume` and
+the frozen three-row snapshot. The unit tests cover only the new live-list and
+live-start helper methods; they cannot catch the auto-disconnect call sites
+reverting to the frozen list. Only manually running this proxy layout browser
+test catches that call-site regression; the GitHub automatic checks
+(`browser-data`) do not run it and cannot catch it. The Proxy tab inside
+connection details switches nodes through the same code path and is fixed by
+the same change, but has no separate browser scenario here. The selector-text
+assertions use fixed English, concurrent URLTest requests are checked as exact
+multisets, and scenarios hold SelectOutbound/URLTest responses until the test
+releases them (the mock hold is off by default).
 
 Manual or not covered: folder management tabs, create/rename/delete, automatic
 rules, manual selection and drag ordering; display preference changes (two
@@ -397,10 +409,11 @@ motion); real sing-box switching, real URLTest results and timeouts, real LAN
 or phone devices, `isSecureContext=false`, HTTPS/offline/PWA; press-during-
 reorder races; right-click or long-press; chain path dialogs; loadbalance or
 fallback group kinds and `speedtest-mode=core`; concurrent switches across
-groups; automatic disconnect while connections are paused; hover tooltips;
-multi-tab sync; localized failure text. Mutation checks are not part of this
-suite; A5 (server push), B3 (speed-test failure notices) and C1
-(expand/collapse reload) have no mutation proof.
+groups; detail-page Proxy tab node switching while connections are paused (same
+code path, fixed, not separately automated); hover tooltips; multi-tab sync;
+localized failure text. Mutation checks are not part of this suite; A5 (server
+push), B3 (speed-test failure notices) and C1 (expand/collapse reload) have no
+mutation proof.
 
 ### Known timing limits
 
