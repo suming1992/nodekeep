@@ -108,14 +108,62 @@ raw JSON and proxies tabs with an internal destination and no external lookup;
 column removal/re-addition persistence with the re-added host column last and
 quick hide persistence across reload; and automatic narrow card layout with
 field rendering, card sort selection and direction stored across reload, and
-disconnecting a visible non-first card. All three tests run on restricted
-loopback HTTP pages with a fixed preload script removing the listed secure
-context APIs, push periodic status frames to avoid silence probes, verify no
-reconnect/probe request and no non-loopback request, and collect all scenario
-failures in one launch.
+disconnecting a visible non-first card. Run the daily page tests after changing
+the connections or proxy page, shared controls, notices, settings or stream
+handling they use, the browser-test mock, and before a release. All three tests
+run on restricted loopback HTTP pages with a fixed preload script removing the
+listed secure context APIs and push periodic status frames to avoid silence
+probes. Each scenario checks backend requests recorded after its last
+request-history clear for no probe or reconnect request and no non-loopback
+request, and all scenario failures are collected in one launch; scenarios that
+reload clear the request history only after the new document is confirmed, so
+the period before the reload is not covered by that check.
 
 Not automated here: search-scope toggle, card grouping/presets/field editing,
 `isSecureContext=false`, real LAN/sing-box/GeoIP/external icons, clipboard,
 downloads, file import, drag resize/reorder, press-during-update races, real
-device touch/IME, visual checks, multi-tab sync, close-all failure and large
-list performance. The existing 20 Manual entries above remain manual.
+device touch/IME, visual checks, animations, multi-tab sync, close-all failure
+and large list performance. The existing 20 Manual entries above remain
+manual.
+
+## Daily proxy page scenarios (main 284)
+
+`scenarios::pages::proxy::proxy_switch_and_disconnect` checks node switch
+requests (group and outbound) and selected state with a held response, switch
+failure and backend-unconfirmed notices with unchanged selection and no
+disconnects before a successful retry, automatic disconnect of only the
+connections whose chain matches the group (including empty-chain fallback and
+nested chains) with no close-all, and pushed group selection and node delay
+updates.
+
+`scenarios::pages::proxy::proxy_speed_tests` checks single-node,
+selector-group and native-group URLTest requests, the all-test disabled spinner
+state while responses are held, success and failure notices, exact concurrent
+request multisets, and restored delays after failed all-tests.
+
+`scenarios::pages::proxy::proxy_layout_search_mobile_and_options` checks
+expand/collapse and stored collapse state across reload, case-insensitive group
+search, node search mode, empty state and clear, mobile panel selection and
+Escape close, latency sorting with reorder after pushed delays and speed tests,
+and the hide-unavailable toggle. All three proxy tests start Chrome once each
+(three launches for a full run) and run on restricted loopback HTTP pages with
+fixed preload, continuous status frames, reduced motion and fresh pages/mocks
+per scenario; switch/disconnect/mobile scenarios
+check both browser request events and the mock request list, and successful
+request lists are rechecked in full before each scenario ends. A single launch
+longer than about 20 seconds may log blocked GoogleUpdater launch attempts from
+the test Chrome; blocked attempts are known, while an updater process that
+actually starts remains an anomaly to report.
+
+Not automated here: folder management tabs, create/rename/delete, automatic
+rules, manual selection and drag ordering; display preference changes (two
+columns, truncation, preview type, card size, icon size/margins and latency
+thresholds); animations and layout transitions (proxy scenarios force reduced
+motion); real sing-box switching, real URLTest results and timeouts, real LAN
+or phone devices, `isSecureContext=false`, HTTPS/offline/PWA; press-during-
+reorder races; right-click/long-press; chain path dialogs; loadbalance/fallback
+group kinds and `speedtest-mode=core`; concurrent switches across groups;
+automatic disconnect while connections are paused; hover tooltips; multi-tab
+sync; localized failure text. Mutation checks are not part of this suite; A5
+(server push), B3 (speed-test failure notices) and C1 (expand/collapse reload)
+have no mutation proof. The existing 20 Manual entries above remain manual.

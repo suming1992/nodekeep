@@ -50,7 +50,11 @@ earlier revision or run Chrome with `--no-sandbox` outside the required
    UserNotificationCenter or test CoreServicesUIAgent records, no crash
    service Reports, no test-triggered updater launch, and only explicit
    sandbox/kernel denials, counted by target. Distinguish the existing hourly
-   updater job from one started by the test.
+   updater job from one started by the test. A single launch that runs for more
+   than about 20 seconds may produce sandbox denials for a GoogleUpdater launch
+   attempted by the test Chrome; record these blocked attempts as known. An
+   update process that actually starts or another anomaly still requires
+   stopping under item 5.
 4. **Count crash reports after every launch**, including internal restarts,
    then again after shutdown and a short delay for reports to reach disk.
    Monitor multi-launch tests independently. If per-launch checks cannot be
@@ -164,6 +168,10 @@ Check dropped_events before restarting and again before closing.
 - Clicks target the element center without checking for an overlay.
 - The version response has a one-second read timeout. A busy machine can cause
   a false failure. Verify cleanup and report it before any newly approved run.
+- A single launch that runs longer than about 20 seconds may log sandbox denials
+  for a GoogleUpdater launch attempted by the test Chrome. Record these blocked
+  attempts as known; stop and report if an updater process actually starts or
+  any other anomaly appears.
 
 Estimated writing, incremental build and debugging time for a simple assertion
 is 15–30 minutes in Rust and 10–20 in JavaScript. For offline or multi-page
@@ -274,7 +282,12 @@ Then select a single approved test using the same command form as above.
 Reserve ports 48130–48134, 48140 and 48150 inside the approved range.
 Read [the assertion map](COVERAGE.md) for combined checks and omissions.
 
-### Daily connection page cases
+### Daily connection and proxy page cases
+
+Run the daily page tests after changing the connections or proxy page, shared
+controls, notices, settings or stream handling they use, the browser-test mock,
+and before a release. They do not run in CI or in `browser-data`; run them
+manually on this Mac with the approval and isolation checks above.
 
 Three ignored tests cover daily operations on the connections page. Each test
 starts Chrome once, runs independent small scenarios on fresh pages and mock
@@ -283,8 +296,11 @@ the end. They use `NODEKEEP_PACKAGES/base/dist` and a restricted loopback HTTP
 page whose missing secure-context APIs are verified per document. A fixed
 preload script removes those listed APIs before each document; the tests add no
 other page script. A background helper pushes `SubscribeStatus` every two
-seconds, and every scenario asserts that no probe or reconnect request occurred
-and that no request left loopback.
+seconds. Each scenario checks all backend requests recorded after its last
+request-history clear for no probe or reconnect request and that no request
+left loopback; scenarios that reload clear the request history only after the
+new document is confirmed, so the period before the reload is not covered by
+that check.
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::connections_list_and_filters --nocapture
@@ -298,10 +314,11 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 | scenarios::pages::connections_disconnect | 1 | Single close success/failure, close all, filtered batch cases, navigation return, long-list scroll close |
 | scenarios::pages::connections_detail_settings_layout | 1 | Detail tabs, column settings, quick hide, narrow card layout, card sort/direction, card disconnect and reload |
 
-All three tests are ignored by default and are not part of `browser-data`. The
-exact eight-test data command still reports 8 passed; adding these three
-ignored tests raises its filtered-out count from 20 to 23. The default
-`--lib` run without filters reports 8 passed, 0 failed and 23 ignored.
+All three connection tests and all three proxy tests below are ignored by
+default and are not part of `browser-data`. The exact eight-test data command
+still reports 8 passed; the six daily-page ignored tests bring its filtered-out
+count from 20 to 26. The default `--lib` run without filters reports 8 passed,
+0 failed and 26 ignored.
 
 Covered daily operations: initial rows and pushed add/update/close; search
 (case-insensitive, no match, clear); table header sort with stored sorts;
@@ -324,6 +341,65 @@ icons, clipboard copy, log export/download, file import, drag resizing or
 reordering, press-during-update races, real phone touch and input methods,
 visual/font/animation checks, multi-tab sync, close-all failure (the mock can
 fail only single close), and long-running or very large list performance.
+
+### Daily proxy page cases
+
+Three ignored tests cover daily operations on the proxies page. Each test
+starts Chrome once, so the three commands below use three Chrome launches for
+a full proxy run. Each test runs independent small scenarios on fresh pages
+and mock backends, continues after an individual failure, and reports every
+failure at the end. They use `NODEKEEP_PACKAGES/base/dist` and the same restricted
+loopback HTTP page, fixed preload script and two-second `SubscribeStatus`
+helper as the connections page. Proxy scenarios enable reduced motion through
+the existing test helper; notifications and layout transitions are therefore
+not tested. Each scenario checks all backend requests recorded after its last
+request-history clear for no probe or reconnect request and that no request
+left loopback; scenarios that reload clear the request history only after the
+new document is confirmed, so the period before the reload is not covered by
+that check. A single launch longer than about 20 seconds may log a blocked
+GoogleUpdater launch attempt from the test Chrome; record it as known, and stop
+only if an update process actually starts or another anomaly appears.
+
+```sh
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::proxy::proxy_switch_and_disconnect --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::proxy::proxy_speed_tests --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::proxy::proxy_layout_search_mobile_and_options --nocapture
+```
+
+| Exact test | Launches | Scope |
+|---|---:|---|
+| scenarios::pages::proxy::proxy_switch_and_disconnect | 1 | Switch success with in-flight state, switch failure/retry, unconfirmed switch timeout/retry, automatic disconnect of only matching connections, pushed group and node updates |
+| scenarios::pages::proxy::proxy_speed_tests | 1 | Single node and group speed tests, all speed tests with disabled spinner state, success/failure notices and final delays |
+| scenarios::pages::proxy::proxy_layout_search_mobile_and_options | 1 | Expand/collapse persistence across reload, group/node search and clear, mobile panel selection and Escape, latency sorting and reorder, hide-unavailable toggle |
+
+Covered daily proxy operations: node switch request group/outbound and selected
+state; switch failure and backend-unconfirmed notices, unchanged selection,
+retry, and no disconnect before success; automatic disconnect only for
+connections whose chain matches the group (including empty-chain fallback and
+nested chains) with no close-all; browser request events matched against the
+mock request list for switch/disconnect/mobile selection scenarios; single,
+selector-group and native-group URLTest requests, all-test disabled spinner
+state, failure notices and restored delays after failed all-tests; pushed
+group selection and node delay updates; expand/collapse and stored map across
+reload; case-insensitive group search, node search mode, empty state and clear;
+390px mobile panel opening, node selection and Escape; latency sort selection
+and reorder after pushed delays and speed tests; hide-unavailable toggle. The
+selector-text assertions use fixed English, concurrent URLTest requests are
+checked as exact multisets, and scenarios hold SelectOutbound/URLTest responses
+until the test releases them (the mock hold is off by default).
+
+Manual or not covered: folder management tabs, create/rename/delete, automatic
+rules, manual selection and drag ordering; display preference changes (two
+columns, truncation, preview type, card size, icon size/margins and latency
+thresholds); animations and layout transitions (proxy tests force reduced
+motion); real sing-box switching, real URLTest results and timeouts, real LAN
+or phone devices, `isSecureContext=false`, HTTPS/offline/PWA; press-during-
+reorder races; right-click or long-press; chain path dialogs; loadbalance or
+fallback group kinds and `speedtest-mode=core`; concurrent switches across
+groups; automatic disconnect while connections are paused; hover tooltips;
+multi-tab sync; localized failure text. Mutation checks are not part of this
+suite; A5 (server push), B3 (speed-test failure notices) and C1
+(expand/collapse reload) have no mutation proof.
 
 ### Known timing limits
 

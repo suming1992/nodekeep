@@ -3,7 +3,7 @@
 use super::{wire::*, websocket as ws, *};
 use std::{
     collections::BTreeMap, io::{Write, BufReader},
-    net::TcpStream, sync::{Arc, Mutex, mpsc},
+    net::TcpStream, sync::{Arc, Condvar, Mutex, mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
 #[derive(Clone, Message)]
@@ -98,6 +98,40 @@ pub enum Push {
     End,
     Abort,
 }
+struct GateState {
+    method: Option<String>,
+    released: bool,
+}
+pub struct Hold {
+    gate: Arc<(Mutex<GateState>, Condvar)>,
+}
+impl Hold {
+    pub fn release(self) {}
+}
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut gate = self.gate.0.lock().unwrap();
+        gate.released = true;
+        self.gate.1.notify_all();
+    }
+}
+const HOLD_LIMIT: Duration = Duration::from_secs(8);
+fn wait_for_gate(gate: &Arc<(Mutex<GateState>, Condvar)>, method: &str) {
+    let (lock, signal) = &**gate;
+    let mut gate = lock.lock().unwrap();
+    if gate.released || gate.method.as_deref() != Some(method) {
+        return;
+    }
+    let deadline = Instant::now() + HOLD_LIMIT;
+    while !gate.released && gate.method.as_deref() == Some(method) {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let (next, _) = signal.wait_timeout(gate, deadline - now).unwrap();
+        gate = next;
+    }
+}
 #[derive(Debug, Clone)]
 pub struct Record {
     id: u64,
@@ -127,6 +161,7 @@ pub struct State {
     pub initial: BTreeMap<String, usize>,
     next_id: u64,
     subscribers: BTreeMap<u64, (String, mpsc::Sender<Push>)>,
+    gate: Arc<(Mutex<GateState>, Condvar)>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -185,6 +220,10 @@ impl Default for State {
             initial: BTreeMap::new(),
             next_id: 0,
             subscribers: BTreeMap::new(),
+            gate: Arc::new((
+                Mutex::new(GateState { method: None, released: true }),
+                Condvar::new(),
+            )),
         }
     }
 }
@@ -640,6 +679,15 @@ fn stream(s: &mut Socket, ws: bool, rx: mpsc::Receiver<Push>) -> Result<bool> {
     }
 }
 impl Mock {
+    pub fn hold(&self, method: &str) -> Hold {
+        let gate = self.state.lock().unwrap().gate.clone();
+        {
+            let mut state = gate.0.lock().unwrap();
+            state.method = Some(method.to_string());
+            state.released = false;
+        }
+        Hold { gate }
+    }
     pub fn start(state: State, port: Option<u16>) -> Result<Self> {
         Self::mounted(state, port, "")
     }
@@ -735,6 +783,22 @@ impl Mock {
                         st.update(id, |r| r.status = Some(12));
                         drop(st);
                         return ws::send(s.get_mut(), false, 8, &[]);
+                    }
+                    let gate = st.gate.clone();
+                    let held = matches!(method, "SelectOutbound" | "URLTest") && {
+                        let guard = gate.0.lock().unwrap();
+                        !guard.released && guard.method.as_deref() == Some(method)
+                    };
+                    if held {
+                        drop(st);
+                        wait_for_gate(&gate, method);
+                        let mut st = shared.lock().unwrap();
+                        let result = st.unary(method, &payload);
+                        st.update(id, |r| r.status = Some(
+                            result.as_ref().err().map_or(0, |v| v.0),
+                        ));
+                        drop(st);
+                        return reply(s, result);
                     }
                     let result = st.unary(method, &payload);
                     st.update(id, |r| r.status = Some(
