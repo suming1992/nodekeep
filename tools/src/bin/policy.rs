@@ -28,6 +28,8 @@ const PINS: &[(&str, &str)] = &[
     (".github/workflows/dashboard-local.yml", "a7676e2886c675da88b29d5b3683280432489de2"),
     ("tools/Cargo.toml", "a456b86af5049976891596b9923f2ea057ce8990"),
     ("tools/Cargo.lock", "e5cf53bcc85aa00616defc9eae6dc062731565d4"),
+    ("app-rust/b/Cargo.toml", "a972cc242c66c646cf08fa333549b715fc44c55e"),
+    ("app-rust/b/Cargo.lock", "345eed0721d92cb507aaf774a3f96849a7b609d2"),
 ];
 
 
@@ -170,15 +172,22 @@ fn registered(blob: &str, record: Option<&str>) -> Result<(), String> {
     Err(format!("{rule}，请将 {blob} 和理由写入 {INVENTORY} 并提交独审"))
 }
 
-fn check_file(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> Result<(), String> {
+fn pinned(pins: &[(&str, &str)], path: &str, blob: &str) -> Result<bool, String> {
+    let Some(expected) = pins.iter().find(|(name, _)| *name == path).map(|p| p.1) else {
+        return Ok(false);
+    };
+    if expected != blob {
+        return Err("固定文件内容改变，请恢复原件或先申请独审更新固定摘要".into());
+    }
+    Ok(true)
+}
+
+fn check_file_with(path: &str, blob: &str, base: Option<&str>, record: Option<&str>,
+    pins: &[(&str, &str)]) -> Result<(), String> {
     if RETIRED.iter().any(|old| path.eq_ignore_ascii_case(old)) {
         return Err("禁止恢复已移除的 Node 工具文件或提交钩子".into());
     }
-    let pin = PINS.iter().find(|(name, _)| *name == path).map(|p| p.1);
-    if let Some(expected) = pin {
-        if expected != blob {
-            return Err("固定文件内容改变，请恢复原件或先申请独审更新固定摘要".into());
-        }
+    if pinned(pins, path, blob)? {
         if path.starts_with(".github/workflows/") { registered(blob, record)?; }
         return Ok(());
     }
@@ -216,6 +225,27 @@ fn check_file(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) 
     }
     if base.is_some() { return registered(blob, record); }
     Err("不支持的新文件类型，请移除或改用已允许的源码或资源格式".into())
+}
+
+fn check_file(path: &str, blob: &str, base: Option<&str>, record: Option<&str>) -> Result<(), String> {
+    check_file_with(path, blob, base, record, PINS)
+}
+
+#[cfg(test)]
+fn blob_hash(bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("git").args(["hash-object", "--stdin"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()
+        .map_err(|_| "仓库无法调用 Git，请检查 PATH")?;
+    child.stdin.take().ok_or("无法写入 Git")?.write_all(bytes)
+        .map_err(|_| "仓库无法调用 Git，请检查 PATH")?;
+    let output = child.wait_with_output().map_err(|_| "仓库无法调用 Git，请检查 PATH")?;
+    if !output.status.success() {
+        return Err("仓库 git hash-object 失败，请从仓库根运行并确认历史包含基线".into());
+    }
+    String::from_utf8(output.stdout).map(|s| s.trim().to_owned())
+        .map_err(|_| "仓库路径编码错误，请使用 UTF-8 文件名".into())
 }
 
 fn git(args: &[&str]) -> Result<String, String> {
@@ -544,6 +574,53 @@ mod tests {
         assert!(source("tools/src/build.rs", "").is_err());
         for s in ["#!/bin/sh","eval (","Command::new(","#[proc_macro]","console.log(42)"] {
             assert!(source("tools/src/test.rs",s).is_err());
+        }
+    }
+
+    #[test]
+    fn dependency_files_are_pinned() {
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        for (path, expected) in [
+            ("app-rust/b/Cargo.toml", "a972cc242c66c646cf08fa333549b715fc44c55e"),
+            ("app-rust/b/Cargo.lock", "345eed0721d92cb507aaf774a3f96849a7b609d2"),
+        ] {
+            let hash = git(&["-C", root, "hash-object", "--no-filters", path]).unwrap();
+            assert_eq!(hash.trim(), expected, "{path}");
+            assert_eq!(PINS.iter().find(|(name, _)| *name == path).map(|p| p.1),
+                Some(expected), "{path}");
+            assert!(check_file(path, hash.trim(), None, None).is_ok(), "{path}");
+            assert!(check_file(path, "changed", Some(expected), Some("changed")).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn dependency_edits_require_pin_and_updated_pin_passes() {
+        let root = if std::path::Path::new(POLICY).exists() { "." } else { ".." };
+        let panel = fs::read_to_string(std::path::Path::new(root).join("app-rust/b/Cargo.toml")).unwrap();
+        let lock = fs::read_to_string(std::path::Path::new(root).join("app-rust/b/Cargo.lock")).unwrap();
+        let changed = [
+            ("panel dependency version", "app-rust/b/Cargo.toml",
+                panel.replacen("memchr = \"=2.8.4\"", "memchr = \"=2.8.5\"", 1)),
+            ("new panel dependency", "app-rust/b/Cargo.toml",
+                panel.replacen("[dependencies]\n", "[dependencies]\nanyhow = \"=1.0.105\"\n", 1)),
+            ("lock package version", "app-rust/b/Cargo.lock",
+                lock.replacen("version = \"1.0.105\"", "version = \"1.0.106\"", 1)),
+            ("lock checksum", "app-rust/b/Cargo.lock",
+                lock.replacen("2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902",
+                    "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd903", 1)),
+        ];
+        for (label, path, text) in changed {
+            let original = if path.ends_with("Cargo.toml") { &panel } else { &lock };
+            assert_ne!(&text, original, "{label}");
+            assert!(content(path, text.as_bytes()), "{label}");
+            let new_blob = blob_hash(text.as_bytes()).unwrap();
+            assert_eq!(new_blob.len(), 40, "{label}");
+            assert!(check_file(path, &new_blob, Some("old"), Some(&new_blob)).is_err(), "{label}");
+            let updated: Vec<_> = PINS.iter().map(|&(name, hash)| {
+                (name, if name == path { new_blob.as_str() } else { hash })
+            }).collect();
+            assert!(check_file_with(path, &new_blob, Some("old"), Some(&new_blob), &updated).is_ok(),
+                "{label}");
         }
     }
 }

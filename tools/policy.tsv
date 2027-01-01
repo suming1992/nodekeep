@@ -10,8 +10,6 @@
 .gitignore	c03743441a1f77bc6492745430403aa7e19abab5	保留 原有配置、协议或静态资源
 LICENSE	4e20e4192e2dc9a98858879c2feb2a662011a3d1	保留 原有配置、协议或静态资源
 app-rust/b/.gitignore	d1b19c09f80b19d1408fbad8781835c32d8b83f5	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.lock	345eed0721d92cb507aaf774a3f96849a7b609d2	保留 原有配置、协议或静态资源
-app-rust/b/Cargo.toml	a972cc242c66c646cf08fa333549b715fc44c55e	207 保留地球 cdylib，新增 offline cdylib，依赖按 Cargo.lock 锁定
 app-rust/b/globe/earth.frag	a2a4fb8439d632933194f6267541e34cd3d04a62	保留 GPU 着色器
 app-rust/b/globe/earth.vert	81df7fb315bfabb8bb53f256577793d5f23010d2	保留 GPU 着色器
 app-rust/b/licenses/MiSans-License.pdf	1fe2a6fb53f35da55fe3bf93b14ce2f37bbc2c53	保留 原有配置、协议或静态资源
