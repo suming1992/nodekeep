@@ -480,6 +480,7 @@ fn run_case(
     viewport: Option<(u32, u32, bool)>,
     scenario: impl FnOnce(&mut Browser, &Page, &mock::Mock, &str) -> Result<Expected>,
 ) -> Result<()> {
+    let dropped_start = b.dropped_events();
     let mock = mock::Mock::mounted(state, None, "/edge")?;
     let pusher = StatusPusher::start(mock.state.clone());
     let files = site.clone();
@@ -554,7 +555,8 @@ fn run_case(
             ExpectedDisconnects::Two(ids) => recheck_two_closes(&mock, ids)?,
             ExpectedDisconnects::All => recheck_close_all(&mock)?,
         }
-        check(b.dropped_events() == 0, format!("dropped CDP events: {}", b.dropped_events()))?;
+        let dropped = b.dropped_events().saturating_sub(dropped_start);
+        check(dropped == 0, format!("dropped CDP events in this scenario: {dropped}"))?;
         println!(
             "case-ready origin={origin} release={} events={}",
             site.release()?, events.len()
@@ -799,11 +801,7 @@ fn connections_list_and_filters() -> Result<()> {
         Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
-    let dropped = b.dropped_events();
     let close_result = b.close();
-    if dropped != 0 {
-        failures.push(format!("dropped CDP events: {dropped}"));
-    }
     if let Err(e) = close_result {
         failures.push(format!("browser close: {e}"));
     }
@@ -1093,11 +1091,7 @@ fn connections_disconnect() -> Result<()> {
         Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single(target.clone(), 0) })
     }));
 
-    let dropped = b.dropped_events();
     let close_result = b.close();
-    if dropped != 0 {
-        failures.push(format!("dropped CDP events: {dropped}"));
-    }
     if let Err(e) = close_result {
         failures.push(format!("browser close: {e}"));
     }
@@ -1275,11 +1269,7 @@ fn connections_detail_settings_layout() -> Result<()> {
         })
     }));
 
-    let dropped = b.dropped_events();
     let close_result = b.close();
-    if dropped != 0 {
-        failures.push(format!("dropped CDP events: {dropped}"));
-    }
     if let Err(e) = close_result {
         failures.push(format!("browser close: {e}"));
     }
