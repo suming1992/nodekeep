@@ -107,8 +107,10 @@ before closing a visible row.
 raw JSON and proxies tabs with an internal destination and no external lookup;
 column removal/re-addition persistence with the re-added host column last and
 quick hide persistence across reload; and automatic narrow card layout with
-field rendering and reload. All three tests run on restricted loopback HTTP
-pages, push periodic status frames to avoid silence probes, verify no
+field rendering, card sort selection and direction stored across reload, and
+disconnecting a visible non-first card. All three tests run on restricted
+loopback HTTP pages with a fixed preload script removing the listed secure
+context APIs, push periodic status frames to avoid silence probes, verify no
 reconnect/probe request and no non-loopback request, and collect all scenario
 failures in one launch.
 

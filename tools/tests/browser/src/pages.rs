@@ -45,19 +45,42 @@ impl Drop for StatusPusher {
     }
 }
 
+enum ExpectedDisconnects {
+    None,
+    Single(String, u16),
+    Two(Vec<&'static str>),
+    All,
+}
+
+impl Default for ExpectedDisconnects {
+    fn default() -> Self { Self::None }
+}
+
+#[derive(Default)]
 struct Expected {
     methods: &'static [&'static str],
     documents: usize,
+    disconnects: ExpectedDisconnects,
 }
 
 fn check(ok: bool, message: impl Into<String>) -> Result<()> {
     if ok { Ok(()) } else { Err(bad(&message.into())) }
 }
 
-fn wait_cond(mut probe: impl FnMut() -> Result<bool>, what: &str) -> Result<()> {
-    wait_for(Duration::from_secs(10), Duration::from_millis(50), &mut probe)
+const STREAM_METHODS: [&str; 5] = [
+    "SubscribeGroups", "SubscribeOutbounds", "SubscribeStatus", "SubscribeConnections", "SubscribeLog",
+];
+
+fn wait_cond(mut probe: impl FnMut() -> Result<(bool, String)>, what: &str) -> Result<()> {
+    let mut last = String::from("<no observation>");
+    let result = wait_for(Duration::from_secs(10), Duration::from_millis(50), || {
+        let (ok, seen) = probe()?;
+        last = seen;
+        Ok(ok)
+    });
+    result
         .map(|_| ())
-        .map_err(|e| bad(&format!("timed out waiting for {what}: {e}")))
+        .map_err(|e| bad(&format!("timed out waiting for {what}; last seen: {last}; {e}")))
 }
 
 fn text_of(b: &mut Browser, p: &Page, selector: &str) -> Result<String> {
@@ -68,20 +91,101 @@ fn text_of(b: &mut Browser, p: &Page, selector: &str) -> Result<String> {
 
 fn wait_text(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Result<()> {
     wait_cond(
-        || Ok(text_of(b, p, selector).map(|s| s == expected).unwrap_or(false)),
+        || {
+            let actual = b.text(p, selector)?;
+            let shown = actual.as_deref().map(str::trim);
+            Ok((shown == Some(expected), format!("{selector} text={shown:?}")))
+        },
         &format!("{selector} text {expected:?}"),
     )
 }
 
 fn wait_text_contains(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Result<()> {
     wait_cond(
-        || Ok(text_of(b, p, selector).map(|s| s.contains(expected)).unwrap_or(false)),
+        || {
+            let actual = b.text(p, selector)?;
+            let shown = actual.as_deref().map(str::trim);
+            Ok((shown.is_some_and(|s| s.contains(expected)), format!("{selector} text={shown:?}")))
+        },
         &format!("{selector} text containing {expected:?}"),
     )
 }
 
 fn wait_absent(b: &mut Browser, p: &Page, selector: &str) -> Result<()> {
-    wait_cond(|| Ok(b.node(p, selector)? == 0), &format!("{selector} absent"))
+    wait_cond(
+        || {
+            if b.node(p, selector)? == 0 {
+                Ok((true, format!("{selector} absent")))
+            } else {
+                let actual = b.text(p, selector)?.unwrap_or_default();
+                Ok((false, format!("{selector} present, text={:?}", actual.trim())))
+            }
+        },
+        &format!("{selector} absent"),
+    )
+}
+
+fn wait_attr(b: &mut Browser, p: &Page, selector: &str, key: &str, expected: &str) -> Result<()> {
+    wait_cond(
+        || {
+            let actual = b.attr(p, selector, key)?;
+            Ok((actual.as_deref() == Some(expected), format!("{selector}[{key}]={actual:?}")))
+        },
+        &format!("{selector} attribute {key}={expected:?}"),
+    )
+}
+
+fn wait_present(b: &mut Browser, p: &Page, selector: &str) -> Result<()> {
+    wait_cond(
+        || {
+            let id = b.node(p, selector)?;
+            let text = if id == 0 { String::new() } else {
+                b.text(p, selector)?.unwrap_or_default()
+            };
+            Ok((id != 0, format!("{selector} present={} text={:?}", id != 0, text.trim())))
+        },
+        &format!("{selector} present"),
+    )
+}
+
+fn check_text(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Result<()> {
+    let actual = text_of(b, p, selector)?;
+    check(actual == expected, format!("{selector} expected text {expected:?}, got {actual:?}"))
+}
+
+fn check_attr(b: &mut Browser, p: &Page, selector: &str, key: &str, expected: &str) -> Result<()> {
+    let actual = b.attr(p, selector, key)?;
+    check(actual.as_deref() == Some(expected), format!("{selector} expected {key}={expected:?}, got {actual:?}"))
+}
+
+fn first_card_id(b: &mut Browser, p: &Page) -> Result<Option<String>> {
+    if b.node(p, "#cn-body .cn-row:first-child")? == 0 {
+        return Ok(None);
+    }
+    b.attr(p, "#cn-body .cn-row:first-child", "data-id")
+}
+
+fn wait_first_card(b: &mut Browser, p: &Page, expected: &str) -> Result<()> {
+    wait_cond(
+        || {
+            let actual = first_card_id(b, p)?;
+            Ok((actual.as_deref() == Some(expected), format!("first card data-id={actual:?}")))
+        },
+        &format!("first card data-id {expected:?}"),
+    )
+}
+
+fn wait_first_table_row(b: &mut Browser, p: &Page, expected: &str) -> Result<()> {
+    wait_cond(
+        || {
+            let selector = "#cn-list #cn-body tr:first-child";
+            let actual = if b.node(p, selector)? == 0 { None } else {
+                b.attr(p, selector, "data-id")?
+            };
+            Ok((actual.as_deref() == Some(expected), format!("first table row data-id={actual:?}")))
+        },
+        &format!("first table row data-id {expected:?}"),
+    )
 }
 
 fn verify_restricted_n(b: &mut Browser, p: &Page, documents: usize) -> Result<()> {
@@ -91,11 +195,12 @@ fn verify_restricted_n(b: &mut Browser, p: &Page, documents: usize) -> Result<()
                 e["method"] == "Runtime.consoleAPICalled"
                     && e["params"]["args"][0]["value"] == "nk-http"
             }).count();
-            Ok(count >= documents)
+            Ok((count >= documents, format!("nk-http document reports={count}, need {documents}")))
         },
         &format!("{documents} restricted document report(s)"),
     )?;
     b.verify_restricted(p, documents)
+        .map_err(|e| bad(&format!("restricted document verification failed: {e}")))
 }
 
 fn no_external_requests(events: &[Value]) -> Result<()> {
@@ -240,14 +345,17 @@ fn wait_disconnects(mock: &mock::Mock, total: usize, forbid_all: bool, what: &st
     wait_cond(
         || {
             let state = mock.state.lock().map_err(|_| state_poisoned())?;
-            let done = state.requests.iter().filter(|r| {
-                matches!(r.method.as_str(), "CloseConnection" | "CloseAllConnections")
-                    && r.status.is_some()
-            }).count();
-            let all = state.requests.iter().any(|r| {
+            let disconnect: Vec<_> = state.requests.iter()
+                .filter(|r| matches!(r.method.as_str(), "CloseConnection" | "CloseAllConnections"))
+                .collect();
+            let done = disconnect.iter().filter(|r| r.status.is_some()).count();
+            let all = disconnect.iter().any(|r| {
                 r.method == "CloseAllConnections" && r.status.is_some()
             });
-            Ok(done >= total || (forbid_all && all))
+            let seen: Vec<String> = disconnect.iter()
+                .map(|r| format!("{}(status={:?},authorized={})", r.method, r.status, r.authorized))
+                .collect();
+            Ok((done >= total || (forbid_all && all), format!("disconnect requests={seen:?}")))
         },
         what,
     )
@@ -297,16 +405,72 @@ fn wait_streams(mock: &mock::Mock) -> Result<()> {
     wait_cond(
         || {
             let state = mock.state.lock().map_err(|_| state_poisoned())?;
-            Ok(["SubscribeGroups", "SubscribeOutbounds", "SubscribeStatus", "SubscribeConnections", "SubscribeLog"]
-                .iter().all(|m| state.active(m) >= 1))
+            let active: Vec<(&str, usize)> = STREAM_METHODS.iter()
+                .map(|m| (*m, state.active(m)))
+                .collect();
+            Ok((active.iter().all(|(_, n)| *n >= 1), format!("active subscriptions={active:?}")))
         },
         "five mock subscriptions",
+    )
+}
+
+fn wait_new_streams(mock: &mock::Mock) -> Result<()> {
+    wait_cond(
+        || {
+            let state = mock.state.lock().map_err(|_| state_poisoned())?;
+            let active: Vec<(&str, usize)> = STREAM_METHODS.iter()
+                .map(|m| (*m, state.active(m)))
+                .collect();
+            let missing: Vec<&str> = STREAM_METHODS.iter().copied()
+                .filter(|m| state.active(m) < 1 || !state.requests.iter()
+                    .any(|r| r.method == *m && r.status.is_some()))
+                .collect();
+            Ok((missing.is_empty(), format!("active={active:?}, new subscription records missing={missing:?}")))
+        },
+        "five new subscriptions from reloaded document",
     )
 }
 
 fn clear_requests(mock: &mock::Mock) -> Result<()> {
     mock.state.lock().map_err(|_| state_poisoned())?.requests.clear();
     Ok(())
+}
+
+fn await_reload(b: &mut Browser, p: &Page, mock: &mock::Mock, documents: usize) -> Result<()> {
+    // Confirm the new document first, then online and subscriptions, then clear history.
+    verify_restricted_n(b, p, documents)?;
+    b.wait(p, "#app[data-running]:not([hidden])")?;
+    b.wait(p, "#connection-status[data-phase=online]")?;
+    wait_new_streams(mock)?;
+    wait_attr(b, p, "html", "data-offline", "unavailable")?;
+    clear_requests(mock)
+}
+
+fn check_close_all(records: &[(String, String, bool, Option<u16>)]) -> Result<()> {
+    check(records.len() == 1, format!("expected exactly 1 CloseAllConnections request, got {records:?}"))?;
+    let (method, id, authorized, status) = &records[0];
+    check(
+        method == "CloseAllConnections" && id.is_empty() && *authorized && *status == Some(0),
+        format!("expected authorized CloseAllConnections status 0, got {records:?}"),
+    )
+}
+
+fn recheck_single_close(mock: &mock::Mock, id: &str, status: u16) -> Result<()> {
+    let records = disconnect_records(mock)?;
+    check_single_close(&records, id, status)
+        .map_err(|e| bad(&format!("end-of-scenario disconnect recheck: {e}")))
+}
+
+fn recheck_two_closes(mock: &mock::Mock, ids: &[&str]) -> Result<()> {
+    let records = disconnect_records(mock)?;
+    check_two_closes(&records, ids)
+        .map_err(|e| bad(&format!("end-of-scenario disconnect recheck: {e}")))
+}
+
+fn recheck_close_all(mock: &mock::Mock) -> Result<()> {
+    let records = disconnect_records(mock)?;
+    check_close_all(&records)
+        .map_err(|e| bad(&format!("end-of-scenario disconnect recheck: {e}")))
 }
 
 fn run_case(
@@ -358,22 +522,17 @@ fn run_case(
         b.wait(&p, "#connection-status[data-phase=online]")?;
         wait_streams(&mock)?;
         verify_restricted_n(b, &p, 2)?;
-        wait_cond(
-            || Ok(b.attr(&p, "html", "data-offline")?.as_deref() == Some("unavailable")),
-            "restricted offline status",
-        )?;
+        wait_attr(b, &p, "html", "data-offline", "unavailable")?;
         let release = b.attr(&p, "html", "data-release")?.unwrap_or_default();
-        check(release == site.release()?, format!("displayed release {release:?} does not match package"))?;
+        check(
+            release == site.release()?,
+            format!("displayed release {release:?} does not match package {:?}", site.release()?),
+        )?;
         clear_requests(&mock)?;
         let expected = scenario(b, &p, &mock, &origin)?;
-        wait_cond(
-            || Ok(b.attr(&p, "#connection-status", "data-phase")?.as_deref() == Some("online")),
-            "online status at scenario end",
-        )?;
-        check(
-            b.node(&p, "#recovery[data-failure]:not([hidden])")? == 0,
-            "recovery screen is visible",
-        )?;
+        wait_attr(b, &p, "#connection-status", "data-phase", "online")?;
+        let recovery = b.node(&p, "#recovery[data-failure]:not([hidden])")?;
+        check(recovery == 0, format!("recovery screen is visible: node={recovery}"))?;
         verify_restricted_n(b, &p, expected.documents)?;
         let events = b.events(&p);
         check(events.len() < 4096, format!("page event buffer too full: {}", events.len()))?;
@@ -388,6 +547,12 @@ fn run_case(
                 extra.is_empty(),
                 format!("unexpected backend requests (probe or reconnect): {extra:?}"),
             )?;
+        }
+        match &expected.disconnects {
+            ExpectedDisconnects::None => {}
+            ExpectedDisconnects::Single(id, status) => recheck_single_close(&mock, id, *status)?,
+            ExpectedDisconnects::Two(ids) => recheck_two_closes(&mock, ids)?,
+            ExpectedDisconnects::All => recheck_close_all(&mock)?,
         }
         check(b.dropped_events() == 0, format!("dropped CDP events: {}", b.dropped_events()))?;
         println!(
@@ -425,45 +590,48 @@ fn connections_list_and_filters() -> Result<()> {
     run("initial_list_and_live_updates", base_state(), None, Box::new(|b, p, mock, origin| {
         b.wait(p, "#cn-list #cn-body tr[data-id='conn-1']")?;
         b.wait(p, "#cn-list #cn-body tr[data-id='conn-2']")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='host']")? == "example.com:443", "conn-1 host")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-2'] td[data-col='host']")? == "api.test:443", "conn-2 host")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='chains']")? == "Node-A → Proxy", "conn-1 chains")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='upload']")? == "10 kB", "conn-1 upload")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='download']")? == "20 kB", "conn-1 download")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='host']", "example.com:443")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-2'] td[data-col='host']", "api.test:443")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='chains']", "Node-A → Proxy")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='upload']", "10 kB")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='download']", "20 kB")?;
         wait_text(b, p, "[data-op=active] span", "2")?;
 
         push_connection(mock, connection(
             "conn-3", "new.example.test", "rule-new",
             "10.0.0.7:51003", "10.0.0.3:443", 11000, 22000, &["Proxy", "Node-A"],
         ))?;
-        wait_cond(|| Ok(b.node(p, "#cn-body tr[data-id='conn-3']")? != 0), "new conn-3 row")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-3'] td[data-col='host']")? == "new.example.test:443", "conn-3 host")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-3'] td[data-col='upload']")? == "11 kB", "conn-3 upload")?;
+        wait_present(b, p, "#cn-body tr[data-id='conn-3']")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-3'] td[data-col='host']", "new.example.test:443")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-3'] td[data-col='upload']", "11 kB")?;
         wait_text(b, p, "[data-op=active] span", "3")?;
 
         update_connection(mock, "conn-1", 500, 700)?;
         wait_text_contains(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='download']", "20.7 kB")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='upload']")? == "10.5 kB", "updated conn-1 upload")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='dl']")? == "700 B/s", "updated conn-1 dl")?;
-        check(text_of(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='ul']")? == "500 B/s", "updated conn-1 ul")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='upload']", "10.5 kB")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='dl']", "700 B/s")?;
+        check_text(b, p, "#cn-body tr[data-id='conn-1'] td[data-col='ul']", "500 B/s")?;
 
         {
             let mut state = mock.state.lock().map_err(|_| state_poisoned())?;
-            check(state.disconnect("conn-2"), "mock disconnect conn-2")?;
+            let ok = state.disconnect("conn-2");
+            check(ok, "mock disconnect conn-2 returned false")?;
         }
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "[data-op=active] span", "2")?;
         click(b, p, "#cn-tab-all")?;
-        wait_cond(|| Ok(b.attr(p, "#cn-tab-all", "aria-pressed")?.as_deref() == Some("true")), "all tab pressed")?;
+        wait_attr(b, p, "#cn-tab-all", "aria-pressed", "true")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
-        check(b.node(p, "#cn-body tr[data-id='conn-2'] [data-op='close']")? == 0, "closed row has no close button")?;
-        check(b.node(p, "#cn-body tr[data-id='conn-1'] [data-op='close']")? != 0, "active row keeps close button")?;
+        let closed_close = b.node(p, "#cn-body tr[data-id='conn-2'] [data-op='close']")?;
+        check(closed_close == 0, format!("closed row has a close button: node={closed_close}"))?;
+        let active_close = b.node(p, "#cn-body tr[data-id='conn-1'] [data-op='close']")?;
+        check(active_close != 0, format!("active row missing close button: node={active_close}"))?;
         click(b, p, "[data-op=active]")?;
-        wait_cond(|| Ok(b.attr(p, "[data-op=active]", "aria-pressed")?.as_deref() == Some("true")), "active tab pressed")?;
+        wait_attr(b, p, "[data-op=active]", "aria-pressed", "true")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
         b.wait(p, "#cn-body tr[data-id='conn-3']")?;
         let _ = origin;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("search_clear_and_empty", base_state(), None, Box::new(|b, p, _mock, _origin| {
@@ -475,27 +643,27 @@ fn connections_list_and_filters() -> Result<()> {
         b.fill(p, "#cn-search", "no-such-value")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
-        b.wait(p, "#cn-list .cn-empty")?;
+        wait_present(b, p, "#cn-list .cn-empty")?;
         wait_text(b, p, "[data-op=active] span", "0 / 2")?;
         click(b, p, "[data-op=clear]")?;
         b.wait(p, "#cn-body tr[data-id='conn-1']")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "[data-op=active] span", "2")?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("sort_table_storage", base_state(), None, Box::new(|b, p, _mock, origin| {
-        b.wait(p, "#cn-list #cn-body tr:first-child[data-id='conn-2']")?;
+        wait_first_table_row(b, p, "conn-2")?;
         click(b, p, "th[data-key='download'][data-op='sort']")?;
-        b.wait(p, "#cn-list #cn-body tr:first-child[data-id='conn-1']")?;
+        wait_first_table_row(b, p, "conn-1")?;
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(cfg["sorts"] == json!([{"id":"download","desc":true}]), format!("sorts after first click: {cfg}"))?;
         check(cfg["sort"] == "host" && cfg["desc"] == false, format!("table sort must not change card sort: {cfg}"))?;
         click(b, p, "th[data-key='download'][data-op='sort']")?;
-        b.wait(p, "#cn-list #cn-body tr:first-child[data-id='conn-2']")?;
+        wait_first_table_row(b, p, "conn-2")?;
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(cfg["sorts"] == json!([{"id":"download","desc":false}]), format!("sorts after second click: {cfg}"))?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("source_filter", {
@@ -539,7 +707,7 @@ fn connections_list_and_filters() -> Result<()> {
         b.wait(p, "#cn-body tr[data-id='src-2']")?;
         b.wait(p, "#cn-body tr[data-id='src-3']")?;
         wait_text(b, p, "[data-op=active] span", "3")?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("tabs_all_closed_and_reload", base_state(), None, Box::new(|b, p, mock, origin| {
@@ -551,66 +719,64 @@ fn connections_list_and_filters() -> Result<()> {
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "[data-op=active] span", "1")?;
         click(b, p, "#cn-tab-all")?;
-        wait_cond(|| Ok(b.attr(p, "#cn-tab-all", "aria-pressed")?.as_deref() == Some("true")), "all pressed")?;
+        wait_attr(b, p, "#cn-tab-all", "aria-pressed", "true")?;
         b.wait(p, "#cn-body tr[data-id='conn-1']")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "#cn-tab-all span", "2")?;
-        check(b.node(p, "#cn-body tr[data-id='conn-2'] [data-op='close']")? == 0, "closed row without close")?;
+        let closed_close = b.node(p, "#cn-body tr[data-id='conn-2'] [data-op='close']")?;
+        check(closed_close == 0, format!("closed row without close: node={closed_close}"))?;
         click(b, p, "#cn-tab-all")?;
         b.wait(p, "#ui-menu #ui-choice-1")?;
         wait_text(b, p, "#ui-choice-1", "Closed")?;
         click(b, p, "#ui-choice-1")?;
         wait_text(b, p, "#cn-tab-all span", "1")?;
-        check(text_of(b, p, "#cn-tab-all")?.starts_with("Closed"), "closed-only label")?;
+        let label = text_of(b, p, "#cn-tab-all")?;
+        check(label.starts_with("Closed"), format!("closed-only label, got {label:?}"))?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
-        check(b.node(p, "#cn-list thead th[data-key='close']")? == 0, "close column hidden in closed-only")?;
+        let close_head = b.node(p, "#cn-list thead th[data-key='close']")?;
+        check(close_head == 0, format!("close column hidden in closed-only: node={close_head}"))?;
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(cfg["closed_only"] == true, format!("closed_only not stored: {cfg}"))?;
+        check_single_close(&disconnect_records(mock)?, "conn-2", 0)?;
 
         b.reload(p)?;
-        b.wait(p, "#app[data-running]:not([hidden])")?;
-        b.wait(p, "#connection-status[data-phase=online]")?;
-        wait_streams(mock)?;
-        verify_restricted_n(b, p, 3)?;
-        wait_cond(
-            || Ok(b.attr(p, "html", "data-offline")?.as_deref() == Some("unavailable")),
-            "restricted status after reload",
-        )?;
-        clear_requests(mock)?;
+        await_reload(b, p, mock, 3)?;
         b.wait(p, "#cn-body tr[data-id='conn-1']")?;
-        wait_cond(|| Ok(b.attr(p, "[data-op=active]", "aria-pressed")?.as_deref() == Some("true")), "active tab after reload")?;
+        wait_attr(b, p, "[data-op=active]", "aria-pressed", "true")?;
         wait_text(b, p, "#cn-tab-all", "Closed")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
         click(b, p, "#cn-tab-all")?;
-        wait_cond(|| Ok(b.attr(p, "#cn-tab-all", "aria-pressed")?.as_deref() == Some("true")), "closed choice after reload")?;
-        b.wait(p, "#cn-list .cn-empty")?;
+        wait_attr(b, p, "#cn-tab-all", "aria-pressed", "true")?;
+        wait_present(b, p, "#cn-list .cn-empty")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
-        Ok(Expected { methods: &[], documents: 3 })
+        Ok(Expected { methods: &[], documents: 3, ..Default::default() })
     }));
 
     run("pause_resume_live_count", base_state(), None, Box::new(|b, p, mock, _origin| {
         wait_text(b, p, "#ov-v0", "2")?;
         click(b, p, "[data-op=pause]")?;
-        wait_cond(|| Ok(b.attr(p, "[data-op=pause]", "aria-label")?.as_deref() == Some("Resume")), "pause aria label")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
         push_connection(mock, connection(
             "conn-pause", "paused.example.test", "rule-pause",
             "10.0.0.5:53000", "10.0.0.9:443", 5000, 9000, &["Proxy", "Node-A"],
         ))?;
         wait_text(b, p, "#ov-v0", "3")?;
         click(b, p, "#cn-scope")?;
-        wait_cond(|| Ok(b.attr(p, "#cn-scope", "aria-pressed")?.as_deref() == Some("true")), "scope redraw")?;
+        wait_attr(b, p, "#cn-scope", "aria-pressed", "true")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-pause']")?;
-        check(b.node(p, "#cn-body tr[data-id='conn-1']")? != 0, "conn-1 visible while paused")?;
-        check(b.node(p, "#cn-body tr[data-id='conn-2']")? != 0, "conn-2 visible while paused")?;
+        let c1 = b.node(p, "#cn-body tr[data-id='conn-1']")?;
+        let c2 = b.node(p, "#cn-body tr[data-id='conn-2']")?;
+        check(c1 != 0, format!("conn-1 not visible while paused: node={c1}"))?;
+        check(c2 != 0, format!("conn-2 not visible while paused: node={c2}"))?;
         wait_text(b, p, "[data-op=active] span", "2")?;
         click(b, p, "[data-op=pause]")?;
-        wait_cond(|| Ok(b.attr(p, "[data-op=pause]", "aria-label")?.as_deref() == Some("Pause")), "resume aria label")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Pause")?;
         b.wait(p, "#cn-body tr[data-id='conn-pause']")?;
         wait_text(b, p, "[data-op=active] span", "3")?;
         wait_text(b, p, "#ov-v0", "3")?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("table_grouping", base_state(), None, Box::new(|b, p, _mock, origin| {
@@ -624,13 +790,13 @@ fn connections_list_and_filters() -> Result<()> {
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(cfg["groups"] == json!(["type"]), format!("group column not stored: {cfg}"))?;
         click(b, p, ".cn-group")?;
-        wait_cond(|| Ok(b.attr(p, ".cn-group", "aria-expanded")?.as_deref() == Some("true")), "group expanded")?;
+        wait_attr(b, p, ".cn-group", "aria-expanded", "true")?;
         b.wait(p, "#cn-body tr[data-id='conn-1']")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         click(b, p, ".cn-group")?;
-        wait_cond(|| Ok(b.attr(p, ".cn-group", "aria-expanded")?.as_deref() == Some("false")), "group collapsed")?;
+        wait_attr(b, p, ".cn-group", "aria-expanded", "false")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     let dropped = b.dropped_events();
@@ -675,9 +841,14 @@ fn connections_disconnect() -> Result<()> {
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "[data-op=active] span", "1")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.len() == 1 && state.connections[0].id == "conn-2", "only conn-2 remains active")?;
-        check(state.closed.iter().any(|c| c.id == "conn-1"), "conn-1 moved to closed")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
+        check(
+            active == ["conn-2"],
+            format!("only conn-2 remains active; active={active:?}, closed={closed:?}"),
+        )?;
+        check(closed.contains(&"conn-1"), format!("conn-1 moved to closed; active={active:?}, closed={closed:?}"))?;
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single("conn-1".into(), 0) })
     }));
 
     run("single_disconnect_failure_notice", {
@@ -695,8 +866,9 @@ fn connections_disconnect() -> Result<()> {
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         wait_text(b, p, "[data-op=active] span", "2")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.len() == 2, "both rows stay active after failed close")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        check(active.len() == 2, format!("both rows stay active after failed close; active={active:?}"))?;
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single("conn-1".into(), 9) })
     }));
 
     run("disconnect_all_unfiltered", base_state(), None, Box::new(|b, p, mock, _origin| {
@@ -704,19 +876,19 @@ fn connections_disconnect() -> Result<()> {
         click(b, p, "[data-op=batch]")?;
         wait_disconnects(mock, 1, false, "close all request")?;
         let records = disconnect_records(mock)?;
-        check(records.len() == 1, format!("expected one close-all request, got {records:?}"))?;
-        let (method, id, authorized, status) = &records[0];
-        check(
-            method == "CloseAllConnections" && id.is_empty() && *authorized && *status == Some(0),
-            format!("expected authorized CloseAllConnections status 0, got {records:?}"),
-        )?;
+        check_close_all(&records)?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
-        b.wait(p, "#cn-list .cn-empty")?;
+        wait_present(b, p, "#cn-list .cn-empty")?;
         wait_text(b, p, "[data-op=active] span", "0")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.is_empty() && state.closed.len() == 2, "both rows moved to closed")?;
-        Ok(Expected { methods: &["CloseAllConnections"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
+        check(
+            active.is_empty() && closed.len() == 2,
+            format!("both rows moved to closed; active={active:?}, closed={closed:?}"),
+        )?;
+        Ok(Expected { methods: &["CloseAllConnections"], documents: 2, disconnects: ExpectedDisconnects::All })
     }));
 
     run("filtered_batch_search_partial", base_state(), None, Box::new(|b, p, mock, _origin| {
@@ -731,13 +903,14 @@ fn connections_disconnect() -> Result<()> {
         check_single_close(&records, "conn-1", 0)?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.len() == 1 && state.connections[0].id == "conn-2", "conn-2 survives filtered batch")?;
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        check(active == ["conn-2"], format!("conn-2 survives filtered batch; active={active:?}"))?;
         drop(state);
         click(b, p, "[data-op=clear]")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         wait_text(b, p, "[data-op=active] span", "1")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single("conn-1".into(), 0) })
     }));
 
     run("filtered_batch_search_matches_all", {
@@ -760,8 +933,13 @@ fn connections_disconnect() -> Result<()> {
         wait_absent(b, p, "#cn-body tr[data-id='shared-2']")?;
         wait_text(b, p, "[data-op=active] span", "0")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.is_empty() && state.closed.len() == 2, "search-all closed both")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
+        check(
+            active.is_empty() && closed.len() == 2,
+            format!("search-all closed both; active={active:?}, closed={closed:?}"),
+        )?;
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Two(vec!["shared-1", "shared-2"]) })
     }));
 
     run("filtered_batch_source_matches_all", {
@@ -788,8 +966,13 @@ fn connections_disconnect() -> Result<()> {
         wait_absent(b, p, "#cn-body tr[data-id='source-2']")?;
         wait_text(b, p, "[data-op=active] span", "0")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.is_empty() && state.closed.len() == 2, "source-all closed both")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
+        check(
+            active.is_empty() && closed.len() == 2,
+            format!("source-all closed both; active={active:?}, closed={closed:?}"),
+        )?;
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Two(vec!["source-1", "source-2"]) })
     }));
 
     run("filtered_batch_inner_all", {
@@ -816,8 +999,13 @@ fn connections_disconnect() -> Result<()> {
         wait_absent(b, p, "#cn-body tr[data-id='inner-2']")?;
         wait_text(b, p, "[data-op=active] span", "0")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.is_empty() && state.closed.len() == 2, "inner-all closed both")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
+        check(
+            active.is_empty() && closed.len() == 2,
+            format!("inner-all closed both; active={active:?}, closed={closed:?}"),
+        )?;
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Two(vec!["inner-1", "inner-2"]) })
     }));
 
     run("filtered_batch_navigate_and_return", base_state(), None, Box::new(|b, p, mock, _origin| {
@@ -838,11 +1026,12 @@ fn connections_disconnect() -> Result<()> {
         check_single_close(&records, "conn-1", 0)?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-1']")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
-        check(state.connections.len() == 1 && state.connections[0].id == "conn-2", "conn-2 survives after navigation")?;
+        let active: Vec<&str> = state.connections.iter().map(|c| c.id.as_str()).collect();
+        check(active == ["conn-2"], format!("conn-2 survives after navigation; active={active:?}"))?;
         drop(state);
         click(b, p, "[data-op=clear]")?;
         b.wait(p, "#cn-body tr[data-id='conn-2']")?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single("conn-1".into(), 0) })
     }));
 
     run("long_list_scroll_disconnect", {
@@ -893,11 +1082,15 @@ fn connections_disconnect() -> Result<()> {
         wait_absent(b, p, &format!("#cn-body tr[data-id='{target}']"))?;
         wait_text(b, p, "[data-op=active] span", "79")?;
         let state = mock.state.lock().map_err(|_| state_poisoned())?;
+        let closed: Vec<&str> = state.closed.iter().map(|c| c.id.as_str()).collect();
         check(
-            state.connections.len() == 79 && state.closed.iter().any(|c| c.id == target),
-            format!("long-list expected 79 active and closed {target}, got {} active", state.connections.len()),
+            state.connections.len() == 79 && closed.contains(&target.as_str()),
+            format!(
+                "long-list expected 79 active and closed {target}, got {} active, closed={closed:?}",
+                state.connections.len()
+            ),
         )?;
-        Ok(Expected { methods: &["CloseConnection"], documents: 2 })
+        Ok(Expected { methods: &["CloseConnection"], documents: 2, disconnects: ExpectedDisconnects::Single(target.clone(), 0) })
     }));
 
     let dropped = b.dropped_events();
@@ -949,19 +1142,27 @@ fn connections_detail_settings_layout() -> Result<()> {
         wait_text(b, p, "#cn-overview [data-detail='chains']", "Proxy → Node-A")?;
         click(b, p, "#cn-detail [data-op='raw']")?;
         b.wait(p, "#cn-raw:not([hidden])")?;
-        check(b.node(p, "#cn-overview[hidden]")? != 0, "overview hidden on raw tab")?;
+        let overview_hidden = b.node(p, "#cn-overview[hidden]")?;
+        check(overview_hidden != 0, format!("overview hidden on raw tab: matching node={overview_hidden}"))?;
         let raw = text_of(b, p, "#cn-raw")?;
-        check(raw.contains("daemon.Connection") && raw.contains("conn-1"), "raw JSON content")?;
-        check(b.attr(p, "#cn-detail [data-op='raw']", "aria-selected")?.as_deref() == Some("true"), "raw tab selected")?;
+        check(
+            raw.contains("daemon.Connection") && raw.contains("conn-1"),
+            format!(
+                "raw JSON content missing markers: daemon.Connection={}, conn-1={}, length={}",
+                raw.contains("daemon.Connection"), raw.contains("conn-1"), raw.len()
+            ),
+        )?;
+        check_attr(b, p, "#cn-detail [data-op='raw']", "aria-selected", "true")?;
         click(b, p, "#cn-detail [data-op='proxies']")?;
         b.wait(p, "#cn-proxies:not([hidden])")?;
-        check(b.node(p, "#cn-raw[hidden]")? != 0, "raw hidden on proxies tab")?;
+        let raw_hidden = b.node(p, "#cn-raw[hidden]")?;
+        check(raw_hidden != 0, format!("raw hidden on proxies tab: matching node={raw_hidden}"))?;
         b.wait(p, "#cn-proxies [data-group='Proxy']")?;
         let path = text_of(b, p, "#cn-proxies .px-path")?;
         check(path.contains("Proxy") && path.contains("Node-A"), format!("proxy path text: {path:?}"))?;
         click(b, p, "#cn-detail [data-op='dismiss']")?;
         wait_absent(b, p, "#cn-detail dialog[open]")?;
-        Ok(Expected { methods: &[], documents: 2 })
+        Ok(Expected { methods: &[], documents: 2, ..Default::default() })
     }));
 
     run("column_settings_and_quick_hide", base_state(), None, Box::new(|b, p, mock, origin| {
@@ -974,20 +1175,26 @@ fn connections_detail_settings_layout() -> Result<()> {
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         let first: Vec<String> = cfg["columns"].as_array().cloned().unwrap_or_default()
             .iter().filter_map(|v| v.as_str().map(String::from)).collect();
-        check(first == expected_columns, format!("columns after removal: {first:?}"))?;
+        check(
+            first == expected_columns,
+            format!("columns after removal: expected {expected_columns:?}, got {first:?}, full cfg={cfg}"),
+        )?;
         click(b, p, "#cn-fields [data-sort-list='available'] [data-key='host'][data-op='add-field']")?;
         b.wait(p, "#cn-fields [data-sort-list='columns'] [data-key='host'][data-op='remove-field']")?;
         expected_columns.push("host".into());
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         let second: Vec<String> = cfg["columns"].as_array().cloned().unwrap_or_default()
             .iter().filter_map(|v| v.as_str().map(String::from)).collect();
-        check(second == expected_columns, format!("columns after re-adding host: {second:?}"))?;
+        check(
+            second == expected_columns,
+            format!("columns after re-adding host: expected {expected_columns:?}, got {second:?}, full cfg={cfg}"),
+        )?;
         click(b, p, "#cn-dialog [data-close-dialog]")?;
         wait_absent(b, p, "#cn-dialog[open]")?;
         b.wait(p, "#cn-list thead th:last-child[data-key='host']")?;
 
         click(b, p, "#cn-quick")?;
-        wait_cond(|| Ok(b.attr(p, "#cn-quick", "aria-pressed")?.as_deref() == Some("true")), "quick filter enabled")?;
+        wait_attr(b, p, "#cn-quick", "aria-pressed", "true")?;
         click(b, p, "#connections .cn-actions [data-op=settings]")?;
         b.wait(p, "#cn-dialog[open]")?;
         b.fill(p, "#cn-exclude", "api")?;
@@ -999,46 +1206,73 @@ fn connections_detail_settings_layout() -> Result<()> {
         wait_absent(b, p, "#cn-dialog[open]")?;
 
         b.reload(p)?;
-        b.wait(p, "#app[data-running]:not([hidden])")?;
-        b.wait(p, "#connection-status[data-phase=online]")?;
-        wait_streams(mock)?;
-        verify_restricted_n(b, p, 3)?;
-        wait_cond(
-            || Ok(b.attr(p, "html", "data-offline")?.as_deref() == Some("unavailable")),
-            "restricted status after reload",
-        )?;
-        clear_requests(mock)?;
+        await_reload(b, p, mock, 3)?;
         b.wait(p, "#cn-body tr[data-id='conn-1']")?;
         wait_absent(b, p, "#cn-body tr[data-id='conn-2']")?;
         b.wait(p, "#cn-list thead th:last-child[data-key='host']")?;
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(cfg["columns"] == json!(expected_columns), format!("columns not persisted: {cfg}"))?;
         check(cfg["quick"] == true && cfg["exclude"] == "api", format!("quick settings not persisted: {cfg}"))?;
-        Ok(Expected { methods: &[], documents: 3 })
+        Ok(Expected { methods: &[], documents: 3, ..Default::default() })
     }));
 
-    run("responsive_card_layout", base_state(), Some((390, 844, true)), Box::new(|b, p, mock, _origin| {
+    run("responsive_card_layout", base_state(), Some((390, 844, true)), Box::new(|b, p, mock, origin| {
         b.wait(p, "#connections[data-layout=card]")?;
-        check(b.node(p, "#cn-list table")? == 0, "card mode has no table")?;
+        let table = b.node(p, "#cn-list table")?;
+        check(table == 0, format!("card mode has no table: table node={table}"))?;
         b.wait(p, ".cn-row[data-id='conn-1'] [data-col='host']")?;
-        check(text_of(b, p, ".cn-row[data-id='conn-1'] [data-col='host']")? == "example.com:443", "card host field")?;
-        check(text_of(b, p, ".cn-row[data-id='conn-1'] [data-col='chains']")? == "Node-A → Proxy", "card chains field")?;
+        check_text(b, p, ".cn-row[data-id='conn-1'] [data-col='host']", "example.com:443")?;
+        check_text(b, p, ".cn-row[data-id='conn-1'] [data-col='chains']", "Node-A → Proxy")?;
         b.wait(p, ".cn-row[data-id='conn-1'] [data-col='download']")?;
         b.wait(p, ".cn-row[data-id='conn-1'] [data-col='dl']")?;
-        b.reload(p)?;
-        b.wait(p, "#app[data-running]:not([hidden])")?;
-        b.wait(p, "#connection-status[data-phase=online]")?;
-        wait_streams(mock)?;
-        verify_restricted_n(b, p, 3)?;
-        wait_cond(
-            || Ok(b.attr(p, "html", "data-offline")?.as_deref() == Some("unavailable")),
-            "restricted status after card reload",
+        wait_first_card(b, p, "conn-2")?;
+        wait_text(b, p, "#cn-sort-trigger", "Host")?;
+        check_attr(b, p, "#cn-direction", "aria-label", "A → Z")?;
+        click(b, p, "#cn-sort-trigger")?;
+        b.wait(p, "#ui-menu #ui-choice-8")?;
+        wait_text(b, p, "#ui-choice-8", "DL")?;
+        click(b, p, "#ui-choice-8")?;
+        wait_text(b, p, "#cn-sort-trigger", "DL")?;
+        wait_first_card(b, p, "conn-1")?;
+        check_attr(b, p, "#cn-direction", "aria-label", "Largest first")?;
+        let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
+        check(
+            cfg["sort"] == "download" && cfg["desc"] == true,
+            format!("card sort after selecting DL: {cfg}"),
         )?;
-        clear_requests(mock)?;
+        click(b, p, "#cn-direction")?;
+        check_attr(b, p, "#cn-direction", "aria-label", "Smallest first")?;
+        wait_first_card(b, p, "conn-2")?;
+        let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
+        check(
+            cfg["sort"] == "download" && cfg["desc"] == false,
+            format!("card sort after direction toggle: {cfg}"),
+        )?;
+        b.reload(p)?;
+        await_reload(b, p, mock, 3)?;
         b.wait(p, "#connections[data-layout=card]")?;
         b.wait(p, ".cn-row[data-id='conn-1'] [data-col='host']")?;
-        check(text_of(b, p, ".cn-row[data-id='conn-1'] [data-col='host']")? == "example.com:443", "card host after reload")?;
-        Ok(Expected { methods: &[], documents: 3 })
+        check_text(b, p, ".cn-row[data-id='conn-1'] [data-col='host']", "example.com:443")?;
+        wait_text(b, p, "#cn-sort-trigger", "DL")?;
+        check_attr(b, p, "#cn-direction", "aria-label", "Smallest first")?;
+        wait_first_card(b, p, "conn-2")?;
+        let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
+        check(
+            cfg["sort"] == "download" && cfg["desc"] == false,
+            format!("card sort not persisted after reload: {cfg}"),
+        )?;
+        click(b, p, ".cn-row[data-id='conn-1'] [data-op='close']")?;
+        wait_disconnects(mock, 1, true, "narrow card close request")?;
+        let records = disconnect_records(mock)?;
+        check_single_close(&records, "conn-1", 0)?;
+        wait_absent(b, p, ".cn-row[data-id='conn-1']")?;
+        wait_present(b, p, ".cn-row[data-id='conn-2']")?;
+        wait_text(b, p, "[data-op=active] span", "1")?;
+        Ok(Expected {
+            methods: &["CloseConnection"],
+            documents: 3,
+            disconnects: ExpectedDisconnects::Single("conn-1".into(), 0),
+        })
     }));
 
     let dropped = b.dropped_events();

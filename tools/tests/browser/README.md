@@ -29,20 +29,34 @@ earlier revision or run Chrome with `--no-sandbox` outside the required
    directory. Record the GoogleUpdater log's last line. Compare modification
    times only for `Google/Chrome` and `Microsoft Edge` under
    `~/Library/Application Support`, and `com.google.Chrome.plist` and
-   `com.microsoft.edgemac.plist` under `~/Library/Preferences`.
+   `com.microsoft.edgemac.plist` under `~/Library/Preferences`. You should see:
+   no new crash report files, no leftover test processes or directories, no
+   listeners on 48100–48199, and unchanged modification times for those four
+   paths (the sole exception is the running daily Edge profile directory,
+   covered in item 5). Never read or list any browser profile directory
+   contents; inspect only those path modification times.
 3. Use `/usr/bin/log show --info --debug` with the run's start and end times.
-   In zsh, bare `log` can invoke a different command. Before starting, verify
-   that UserNotificationCenter's latest AutomaticTermination record has
-   `_kLSApplicationWouldBeTerminatedByTALKey=1`. If uncertain, stop.
-   Check for new SecurityAgent activity, UserNotificationCenter
-   `makeKeyWindow` or a change to 0, CoreServicesUIAgent requests for the test,
-   ReportCrash and ReportCrashService events, GoogleUpdater launches, and
-   sandboxd and kernel denials. Distinguish the existing hourly updater job
-   from one started by the test.
+   In zsh, bare `log` can invoke a different command. Before starting, read
+   UserNotificationCenter's latest AutomaticTermination record. If present,
+   it should show `_kLSApplicationWouldBeTerminatedByTALKey=1`; if it shows
+   another value, stop. If no recent record exists, record that there is no
+   recent such record and instead inspect the run window for any
+   UserNotificationCenter record that opens a window (`makeKeyWindow` or that
+   value changing to 0); stop if one appears. During the run check for new
+   SecurityAgent activity, UserNotificationCenter `makeKeyWindow` or a change
+   to 0, CoreServicesUIAgent requests for the test, ReportCrash and
+   ReportCrashService events, GoogleUpdater launches, and sandboxd and kernel
+   denials. You should see no SecurityAgent activity, no window-opening
+   UserNotificationCenter or test CoreServicesUIAgent records, no crash
+   service Reports, no test-triggered updater launch, and only explicit
+   sandbox/kernel denials, counted by target. Distinguish the existing hourly
+   updater job from one started by the test.
 4. **Count crash reports after every launch**, including internal restarts,
    then again after shutdown and a short delay for reports to reach disk.
    Monitor multi-launch tests independently. If per-launch checks cannot be
-   made, skip them. Check cleanup even on failure or a zero exit status.
+   made, skip them. Check cleanup even on failure or a zero exit status. You
+   should see zero new crash reports both times and no leftover test files,
+   processes or listeners.
 5. **Stop and report any anomaly. Do not retry.** Stop on a new dialog or crash,
    a keychain prompt, a test-triggered updater, successful personal-profile access,
    changed settings or directories, an unblocked external request, an affected
@@ -52,6 +66,22 @@ earlier revision or run Chrome with `--no-sandbox` outside the required
    dismiss an unexpected-quit dialog with **Ignore** or **OK**. Never click
    **Reopen** because it can start Chrome outside the sandbox. Do not interact
    with authorization dialogs.
+   The only exception for a changed directory is the daily Edge profile
+   directory `~/Library/Application Support/Microsoft Edge` changing
+   modification time while the daily Edge is running. Stop and check it, and
+   continue only if all five conditions hold, recording the evidence in that
+   launch record: (1) the daily Edge main process ID and start time are
+   unchanged and no new Edge main process exists (helper process changes do
+   not count); if Edge is not running, stop. (2) The system log is complete
+   from before launch to the check, shows the other denials from this test
+   browser, and contains no line mentioning the Edge path. (3) This launch
+   used the pinned launcher and the `launch.rs` digest matches the fixed
+   checker value. (4) All other checks passed, including unchanged
+   `com.microsoft.edgemac.plist` modification time. (5) Record the change
+   time and whether it fell during or after the test browser ran; two
+   consecutive changes during the run require stopping and reporting. A
+   changed Chrome directory or either preferences file still requires
+   stopping immediately.
 
 ## Choose a command from the repository root
 
@@ -250,8 +280,9 @@ Three ignored tests cover daily operations on the connections page. Each test
 starts Chrome once, runs independent small scenarios on fresh pages and mock
 backends, continues after an individual failure, and reports every failure at
 the end. They use `NODEKEEP_PACKAGES/base/dist` and a restricted loopback HTTP
-page whose missing secure-context APIs are verified per document. No script is
-run inside the page. A background helper pushes `SubscribeStatus` every two
+page whose missing secure-context APIs are verified per document. A fixed
+preload script removes those listed APIs before each document; the tests add no
+other page script. A background helper pushes `SubscribeStatus` every two
 seconds, and every scenario asserts that no probe or reconnect request occurred
 and that no request left loopback.
 
@@ -265,7 +296,7 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 |---|---:|---|
 | scenarios::pages::connections_list_and_filters | 1 | List, live updates, search, table sort, source filter, tabs, pause, table grouping |
 | scenarios::pages::connections_disconnect | 1 | Single close success/failure, close all, filtered batch cases, navigation return, long-list scroll close |
-| scenarios::pages::connections_detail_settings_layout | 1 | Detail tabs, column settings, quick hide, narrow card layout and reload |
+| scenarios::pages::connections_detail_settings_layout | 1 | Detail tabs, column settings, quick hide, narrow card layout, card sort/direction, card disconnect and reload |
 
 All three tests are ignored by default and are not part of `browser-data`. The
 exact eight-test data command still reports 8 passed; adding these three
@@ -281,8 +312,10 @@ single close success and failure notice; unfiltered close-all; filtered batch
 by partial search, search matching all, source matching all, `Inner` matching
 all, and navigating away/back; an 80-row list scrolled before closing a visible
 row; detail tabs with an internal destination; column remove/re-add persistence
-and quick hide persistence; narrow card layout and reload. The failure notice
-text is asserted in fixed English.
+and quick hide persistence; narrow card layout, stored card sort key and
+direction persistence, and disconnecting a visible non-first card; card reload
+keeps card layout and sort settings. The failure notice text is asserted in
+fixed English.
 
 Manual or not covered: search-scope toggle; card grouping, presets and card
 field editing; real LAN address and `isSecureContext=false` (only the removed
@@ -291,8 +324,6 @@ icons, clipboard copy, log export/download, file import, drag resizing or
 reordering, press-during-update races, real phone touch and input methods,
 visual/font/animation checks, multi-tab sync, close-all failure (the mock can
 fail only single close), and long-running or very large list performance.
-Launch budget for this task is 15 browser launches total: up to 5 debugging,
-6 for two consecutive clean rounds, and 4 for mutation checks.
 
 ### Known timing limits
 
