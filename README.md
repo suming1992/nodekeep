@@ -14,11 +14,9 @@ NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-W
 
 ## What's new in v4.0.6
 
-Clicking or tapping a question mark inside a label now only shows the explanation. It no longer activates the labeled control: focus does not move to the control, the switch next to **Auto-import from URL** is not toggled, and the explanation stays open. This applies to **Secondary path (optional)** in the backend form, to **IP info API**, **GeoIP country database URL**, **GeoIP ASN database URL** and **Disable pull to refresh** in Settings, and to **Auto-import from URL** in **Dashboard settings**. We tested this with simulated touch and mouse only.
+Clicking or tapping the question mark next to **Auto-import from URL** in **Dashboard settings** no longer flips the switch. The question mark next to **Secondary path (optional)** in the backend form no longer moves focus to the field. In both places the explanation now stays open. We tested this with simulated touch and mouse only.
 
-If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.5 or earlier, the switch may have been turned on. We confirmed on v4.0.5 that clicking the question mark turns the switch on and saves it. Upgrading does not turn it off. Open **Dashboard settings** and turn it off if you do not need it. We did not test what the switch does while it is on.
-
-Known issues: in **Log settings**, clicking the question mark with a mouse closes its explanation (this was already the case in earlier versions). If you upgrade directly from v3.32.5, search history, group expand states and group filters are not carried over. Importing an export from v4.0.0 to v4.0.2 changes the default column order to upload-first; the same happens if you arrange the columns back to the old default and then export and import. Both match v4.0.5.
+If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.0 to v4.0.5, the switch may have been turned on. Upgrading does not turn it off. While it is on, the dashboard tries to load a settings file from the URL shown above the switch each time it opens. If you do not need it, turn it off in **Dashboard settings**.
 
 After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2, v4.0.3, v4.0.4 and v4.0.5, you may need to refresh the dashboard once or twice. If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
 
@@ -176,6 +174,8 @@ To switch, reorder, add, edit, or delete backends later, open the backend select
 
 Serve `dist/` from the same protocol, host, port, and directory path so existing browser settings carry over automatically without clearing site data (backends, passwords, language, theme, background image, and icon settings are preserved in place; old data is not modified).
 
+When you upgrade directly from v3.32.5, search history, group expand states and group filters are not carried over.
+
 Deployment requirements:
 
 - **Replace the whole directory at once.** Prepare the extracted files in a staging folder and swap the entire `dist/` directory in a single step.
@@ -208,6 +208,7 @@ Keep your complete previous verified directory (`v4.0.5`, `v4.0.4`, `v4.0.3`, `v
 - When GeoIP information is shown and a search or quick exclusion is active, batch disconnect is disabled while the GeoIP databases download. It becomes available again when the download succeeds or fails, even if the list is paused. If the download fails, GeoIP-based exclusions stop working, so those connections appear in the list and a batch disconnect closes them too.
 - With no filters active, disconnecting all connections while the list is paused also closes connections that arrived during the pause.
 - After reconnecting, unpaused logs reflect what the backend resends.
+- In **Log settings**, clicking the question mark with a mouse closes its explanation. Move the pointer away and back to show it again.
 
 For additional edge cases and offline switching details, see [docs/offline-switch.md](docs/offline-switch.md).
 

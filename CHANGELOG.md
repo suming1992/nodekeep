@@ -2,8 +2,8 @@
 
 ## [4.0.6](https://github.com/suming1992/nodekeep/releases/tag/v4.0.6)
 
-- Clicking or tapping a question mark inside a label now only shows the explanation. It no longer activates the labeled control: focus does not move to the control, the switch next to **Auto-import from URL** is not toggled, and the explanation stays open. This applies to **Secondary path (optional)** in the backend form, **IP info API**, **GeoIP country database URL**, **GeoIP ASN database URL** and **Disable pull to refresh** in Settings, and **Auto-import from URL** in **Dashboard settings**. We tested this with simulated touch and mouse only.
-- If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.5 or earlier, the switch may have been turned on. Upgrading does not turn it off; open **Dashboard settings** and turn it off if you do not need it.
+- Clicking or tapping the question mark next to **Auto-import from URL** in **Dashboard settings** no longer flips the switch. The question mark next to **Secondary path (optional)** in the backend form no longer moves focus to the field. In both places the explanation now stays open. We tested this with simulated touch and mouse only.
+- If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.0 to v4.0.5, the switch may have been turned on. Upgrading does not turn it off. If you do not need it, turn it off in **Dashboard settings**.
 
 ## [4.0.5](https://github.com/suming1992/nodekeep/releases/tag/v4.0.5)
 
