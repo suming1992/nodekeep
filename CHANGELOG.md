@@ -1,5 +1,10 @@
 # Changelog
 
+## [4.0.6](https://github.com/suming1992/nodekeep/releases/tag/v4.0.6)
+
+- Clicking or tapping a question mark inside a label now only shows the explanation. It no longer activates the labeled control: focus does not move to the control, the switch next to **Auto-import from URL** is not toggled, and the explanation stays open. This applies to **Secondary path (optional)** in the backend form, **IP info API**, **GeoIP country database URL**, **GeoIP ASN database URL** and **Disable pull to refresh** in Settings, and **Auto-import from URL** in **Dashboard settings**. We tested this with simulated touch and mouse only.
+- If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.5 or earlier, the switch may have been turned on. Upgrading does not turn it off; open **Dashboard settings** and turn it off if you do not need it.
+
 ## [4.0.5](https://github.com/suming1992/nodekeep/releases/tag/v4.0.5)
 
 - The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why. If an earlier version saved a blank value as 0, set the limit again in **Log settings**.

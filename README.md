@@ -4,49 +4,47 @@
   <img src="./app-rust/b/web/icons/pwa-512x512.png" alt="NodeKeep Logo" width="112" height="112">
 </p>
 
-<p align="center"><strong>sing-box 1.14+ native gRPC-Web dashboard (Rust edition, v4.0.5)</strong></p>
+<p align="center"><strong>sing-box 1.14+ native gRPC-Web dashboard (Rust edition, v4.0.6)</strong></p>
 
-> **Important compatibility notice:** **NodeKeep v4.0.5 supports only the sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Mihomo/Clash API, sing-box Clash compatibility, and DAE are **not** supported.
+> **Important compatibility notice:** **NodeKeep v4.0.6 supports only the sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Mihomo/Clash API, sing-box Clash compatibility, and DAE are **not** supported.
 >
-> - **Using Mihomo, the Clash API, or DAE?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.5 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to `https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip`.
+> - **Using Mihomo, the Clash API, or DAE?** Stay on **[NodeKeep v3.32.5](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5)** ([direct `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)). The v4.0.6 archive is named `nodekeep-dist.zip`, so the legacy `releases/latest/download/dist.zip` URL now returns `404`. Pin any `external-ui-url` or script to `https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip`.
 
-NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Version `4.0.5` is the full Rust/WASM edition of NodeKeep, continuing the MIT-licensed fork of [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso.
+NodeKeep is a self-hostable web dashboard for the **sing-box 1.14+ native gRPC-Web API** (`daemon.StartedService`). Version `4.0.6` is the full Rust/WASM edition of NodeKeep, continuing the MIT-licensed fork of [zashboard](https://github.com/Zephyruso/zashboard) by Zephyruso.
 
-## What's new in v4.0.5
+## What's new in v4.0.6
 
-The **Log retention limit** now takes effect when you press Enter, leave the field, or close the settings dialog. Typing no longer drops logs already in memory, and blank or out-of-range values are not saved. When the limit is 0, no logs are shown and the Logs page explains why. If an earlier version saved a blank value as 0, set the limit again in **Log settings**.
+Clicking or tapping a question mark inside a label now only shows the explanation. It no longer activates the labeled control: focus does not move to the control, the switch next to **Auto-import from URL** is not toggled, and the explanation stays open. This applies to **Secondary path (optional)** in the backend form, to **IP info API**, **GeoIP country database URL**, **GeoIP ASN database URL** and **Disable pull to refresh** in Settings, and to **Auto-import from URL** in **Dashboard settings**. We tested this with simulated touch and mouse only.
 
-If saving settings on the Connections, Proxies or Overview page fails, the dashboard now shows **Settings could not be saved**.
+If you clicked or tapped the question mark next to **Auto-import from URL** in v4.0.5 or earlier, the switch may have been turned on. We confirmed on v4.0.5 that clicking the question mark turns the switch on and saves it. Upgrading does not turn it off. Open **Dashboard settings** and turn it off if you do not need it. We did not test what the switch does while it is on.
 
-On wide screens, tapping the **Hide connection**/**Show connection**, **Collapse all groups**/**Expand all groups** or **Hide log**/**Show log** button could do nothing because its tooltip covered the button. The tooltip no longer blocks these taps. We tested this with simulated touch only.
+Known issues: in **Log settings**, clicking the question mark with a mouse closes its explanation (this was already the case in earlier versions). If you upgrade directly from v3.32.5, search history, group expand states and group filters are not carried over. Importing an export from v4.0.0 to v4.0.2 changes the default column order to upload-first; the same happens if you arrange the columns back to the old default and then export and import. Both match v4.0.5.
 
-The compressed first download is about 28 KB smaller than in v4.0.4, mainly because the dashboard no longer includes a UI framework.
-
-After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2, v4.0.3 and v4.0.4, you may need to refresh the dashboard once or twice. If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
+After upgrading from any version, including v4.0.0, v4.0.1, v4.0.2, v4.0.3, v4.0.4 and v4.0.5, you may need to refresh the dashboard once or twice. If the offline script cannot start, the dashboard may not open offline. It still opens from your server while you are online. Reconnect and refresh once.
 
 ## Quick start
 
 To let sing-box download and serve NodeKeep, skip to [Option B](#option-b-let-sing-box-host-nodekeep). To serve NodeKeep yourself, follow these steps and use [Option A](#option-a-serve-nodekeep-yourself).
 
-1. **Download** `nodekeep-dist.zip`, `nodekeep-dist.zip.sha256`, and `dist-build-info.txt` from [v4.0.5](https://github.com/suming1992/nodekeep/releases/tag/v4.0.5).
+1. **Download** `nodekeep-dist.zip`, `nodekeep-dist.zip.sha256`, and `dist-build-info.txt` from [v4.0.6](https://github.com/suming1992/nodekeep/releases/tag/v4.0.6).
 2. **Verify** the SHA-256 checksum of `nodekeep-dist.zip` against `nodekeep-dist.zip.sha256`.
 3. **Extract** `nodekeep-dist.zip` and serve the entire `dist/` folder over HTTP/HTTPS (do not open `index.html` via `file://`).
 4. **Connect** by opening the dashboard URL, filling out the **Setup** form with your sing-box 1.14+ `api` service address and secret, and clicking **Submit**.
 
 ## Download and verification
 
-- Latest release (**v4.0.5**): <https://github.com/suming1992/nodekeep/releases/tag/v4.0.5>
+- Latest release (**v4.0.6**): <https://github.com/suming1992/nodekeep/releases/tag/v4.0.6>
 - Direct assets (Latest): [nodekeep-dist.zip](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip) | [nodekeep-dist.zip.sha256](https://github.com/suming1992/nodekeep/releases/latest/download/nodekeep-dist.zip.sha256) | [dist-build-info.txt](https://github.com/suming1992/nodekeep/releases/latest/download/dist-build-info.txt)
 - Legacy multi-core release (**v3.32.5**, for Mihomo / Clash API / DAE): [Release page](https://github.com/suming1992/nodekeep/releases/tag/v3.32.5) | [Pinned `dist.zip`](https://github.com/suming1992/nodekeep/releases/download/v3.32.5/dist.zip)
 - All releases: <https://github.com/suming1992/nodekeep/releases>
-- The v4.0.5 ZIP stores 242 files without compression. The archive is about 10.2 MB and the extracted files total about 10.2 MB.
+- The v4.0.6 ZIP stores 242 files without compression. The archive is about 10.2 MB and the extracted files total about 10.2 MB.
 
 ### First visit
 
-| v4.0.5 files | With gzip | Uncompressed |
+| v4.0.6 files | With gzip | Uncompressed |
 |---|---:|---:|
-| App code | about 629 KB | about 1.8 MB |
-| App code and eight stylesheets | about 680 KB | about 2.0 MB |
+| App code | about 630 KB | about 1.8 MB |
+| App code and eight stylesheets | about 681 KB | about 2.0 MB |
 | Background service worker script | about 39 KB | about 135 KB |
 | Background offline cache (22 files) | about 1.2 MB | about 2.6 MB |
 
@@ -75,9 +73,9 @@ sha256sum -c nodekeep-dist.zip.sha256
 cat dist-build-info.txt
 ```
 
-Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.5` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
+Confirm that `nodekeep-dist.zip`'s SHA-256 matches the single line in `nodekeep-dist.zip.sha256`, and check `dist-build-info.txt` for version `4.0.6` and the matching source commit and checksums. After extracting, verify that `dist/LICENSE` and `dist/THIRD_PARTY_NOTICES.md` are present.
 
-Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. We have not tested v4.0.5 on a real iPhone, on real tablets (including wide-screen touch), on Windows or Android, in Safari or Firefox, as an installed app, or over a real LAN or HTTPS connection. Do not place real API secrets in URLs, shared configs, or bookmarks.
+Supported browsers: Chrome 111+, Firefox 128+, Safari 16.4+. We have not tested v4.0.6 on a real iPhone, on real tablets (including wide-screen touch), on Windows or Android, in Safari or Firefox, as an installed app, or over a real LAN or HTTPS connection. Do not place real API secrets in URLs, shared configs, or bookmarks.
 
 ## Connect sing-box native gRPC-Web
 
@@ -140,7 +138,7 @@ Start sing-box and open `http://127.0.0.1:9090/dashboard/` locally or `http://<s
 The following behavior comes from the [sing-box 1.14.12 API documentation](https://github.com/SagerNet/sing-box/blob/v1.14.12/docs/configuration/service/api.md) and [dashboard source](https://github.com/SagerNet/sing-box/blob/v1.14.12/service/api/dashboard.go). We have not tested downloading NodeKeep directly from GitHub through sing-box or deploying it on a router.
 
 - **First download.** Choose a new, empty `dashboard.path`. A relative path resolves from the sing-box working directory. Give the account running sing-box write access to the dashboard directory and its parent directory. If the directory contains files but no readable `.etag`, sing-box serves those files as-is and skips downloads and automatic updates.
-- **Version.** The example follows the latest release. To pin v4.0.5, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.5/nodekeep-dist.zip>.
+- **Version.** The example follows the latest release. To pin v4.0.6, set `download_url` to <https://github.com/suming1992/nodekeep/releases/download/v4.0.6/nodekeep-dist.zip>.
 - **GitHub access.** If sing-box cannot reach GitHub directly, add `"http_client": {"detour": "<outbound-tag>"}` inside `dashboard`, using the tag of an outbound that can reach GitHub.
 - **Failed download.** The next attempt is scheduled one `update_interval` (default `1d`) from the start of the failed attempt. Restarting sing-box retries immediately if the directory is missing or empty, or if a managed update is already due.
 - **Changing the URL.** Restart sing-box after changing `download_url` for the new URL to take effect. For a managed installation, sing-box schedules the next check from the modification time of `.etag`. Changing `download_url` alone does not force an immediate download. Wait for the next check or restart with a new, empty `path`.
@@ -174,7 +172,7 @@ To switch, reorder, add, edit, or delete backends later, open the backend select
 - **Timed out**: the backend did not respond in time; verify reachability, firewall rules, or reverse-proxy timeouts.
 - **Protocol mismatch**: the server responded, but it is not the sing-box native gRPC-Web API, or **Secondary path (optional)** is wrong. Legacy Clash/Mihomo/DAE endpoints are not supported.
 
-## Upgrading from v4.0.4, v4.0.3, v4.0.2, v4.0.1, v4.0.0, beta.14, or v3.32.5
+## Upgrading from v4.0.5, v4.0.4, v4.0.3, v4.0.2, v4.0.1, v4.0.0, beta.14, or v3.32.5
 
 Serve `dist/` from the same protocol, host, port, and directory path so existing browser settings carry over automatically without clearing site data (backends, passwords, language, theme, background image, and icon settings are preserved in place; old data is not modified).
 
@@ -194,7 +192,7 @@ After replacing files online:
 
 ## Rollback
 
-Keep your complete previous verified directory (`v4.0.4`, `v4.0.3`, `v4.0.2`, `v4.0.1`, `v4.0.0`, `beta.14`, or `v3.32.5`) before upgrading.
+Keep your complete previous verified directory (`v4.0.5`, `v4.0.4`, `v4.0.3`, `v4.0.2`, `v4.0.1`, `v4.0.0`, `beta.14`, or `v3.32.5`) before upgrading.
 
 - Replace the entire directory with the previous verified package in one step.
 - **Do not clear browser site data.** Your previous backends, passwords, and settings remain intact, though changes made in the Rust edition are not written back to `beta.14` or `v3.32.5`.
