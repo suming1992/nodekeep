@@ -332,6 +332,37 @@ fn r234_verify_runs_both_suites() {
         assert_ne!(bad, VERIFY);
         assert!(verify_contract(&bad).is_none(), "{from}");
     }
+    let extra_check = "          \"$RUNNER_TEMP/nodekeep-policy\"\n";
+    for (job, run) in [
+        ("tools", "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\n"),
+        ("workflows", "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/workflows/Cargo.toml\n"),
+        ("panel", "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib\n"),
+        ("globe", "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --example globe\n"),
+    ] {
+        let bad = VERIFY.replacen(run, &format!("{run}{extra_check}"), 1);
+        assert_ne!(bad, VERIFY, "{job}");
+        assert!(verify_contract(&bad).is_none(), "checker after {job} test");
+    }
+    let eight = "          \"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n";
+    let browser_prepare = "          set -euo pipefail\n          rustup toolchain install 1.101.0 --profile minimal\n          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n";
+    let bad = VERIFY.replacen(browser_prepare, &format!("{browser_prepare}{extra_check}"), 1);
+    assert_ne!(bad, VERIFY);
+    assert!(verify_contract(&bad).is_none(), "checker in browser-data prepare");
+    let browser_test = "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n";
+    let bad = VERIFY.replacen(browser_test, &format!("{browser_test}{extra_check}{eight}"), 1);
+    assert_ne!(bad, VERIFY);
+    assert!(verify_contract(&bad).is_none(), "two browser-data --eight checks");
+    let panel_test = "          set -euo pipefail\n          cargo +1.101.0 test --offline --locked --manifest-path app-rust/b/Cargo.toml --lib\n";
+    let bad = VERIFY.replacen(panel_test, &format!("{panel_test}{eight}"), 1);
+    assert_ne!(bad, VERIFY);
+    assert!(verify_contract(&bad).is_none(), "panel --eight after test");
+    let bad = VERIFY.replacen(eight, "          \"$RUNNER_TEMP/nodekeep-policy\" --eight\n", 1);
+    assert_ne!(bad, VERIFY);
+    assert!(verify_contract(&bad).is_none(), "browser --eight missing log path");
+    let extra_step = "      - name: Extra checker\n        run: '\"$RUNNER_TEMP/nodekeep-policy\"'\n";
+    let bad = VERIFY.replacen(panel_test, &format!("{panel_test}{extra_step}"), 1);
+    assert_ne!(bad, VERIFY);
+    assert!(verify_contract(&bad).is_none(), "extra checker step after panel test");
 }
 
 #[test]
@@ -340,7 +371,9 @@ fn browser_data_contract() {
         ("remove fetch", "          cargo +1.101.0 fetch --locked --manifest-path tools/tests/browser/Cargo.toml\n", ""),
         ("remove test", "          cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --exact cdp::synthetic_dom_responses cdp::input_and_timeout_data cdp::page_event_cleanup launch::offline_policy mock::clear_live_history mock::golden_frames tests::standards websocket::rfc_sample | tee \"$RUNNER_TEMP/browser-data.log\"\n", ""),
         ("remove count", "          \"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"\n", ""),
+        ("missing --eight", "\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"", "\"$RUNNER_TEMP/nodekeep-policy\" \"$RUNNER_TEMP/browser-data.log\""),
         ("wrong count", "--eight", "--seven"),
+        ("eight without log", "\"$RUNNER_TEMP/nodekeep-policy\" --eight \"$RUNNER_TEMP/browser-data.log\"", "\"$RUNNER_TEMP/nodekeep-policy\" --eight"),
         ("ignored", "--exact", "--ignored --exact"),
         ("missing name", " mock::golden_frames", ""),
     ] {

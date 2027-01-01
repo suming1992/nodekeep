@@ -7,7 +7,7 @@
 1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改Cargo 包版本或固定的 beta.14 字体来源。
 2. 文档需同步。用 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- notices > THIRD_PARTY_NOTICES.md` 刷新根声明，更新 README 英文版的版本说明、Latest release 链接和 docs/release-notes.md 正文。保留 v3.32.5 固定下载地址，提醒 Mihomo、Clash API 和 DAE 用户留在旧版。复核 sing-box 兼容性、迁移与退回、测试范围、大小和校验步骤。历史测量写明原版本。
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
-4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试及浏览器库的八项纯数据测试（核对通过数，不启动浏览器）。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
+4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 6 个任务（policy、tools、workflows、browser-data、panel、globe，各自在独立机器上运行）里执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试、浏览器库的八项纯数据测试（用 `--eight` 核对通过数，不启动浏览器）、面板 154 项测试和地球 5 项测试。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
 
 ## 修改面板样式
 
