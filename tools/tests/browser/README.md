@@ -351,8 +351,9 @@ and mock backends, continues after an individual failure, and reports every
 failure at the end. They use `NODEKEEP_PACKAGES/base/dist` and the same restricted
 loopback HTTP page, fixed preload script and two-second `SubscribeStatus`
 helper as the connections page. Proxy scenarios enable reduced motion through
-the existing test helper; notifications and layout transitions are therefore
-not tested. Each scenario checks all backend requests recorded after its last
+the existing test helper; notifications are still tested, while notification
+animations and layout transitions are not tested. Each scenario checks all
+backend requests recorded after its last
 request-history clear for no probe or reconnect request and that no request
 left loopback; scenarios that reload clear the request history only after the
 new document is confirmed, so the period before the reload is not covered by
