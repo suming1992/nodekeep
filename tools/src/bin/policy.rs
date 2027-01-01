@@ -25,7 +25,7 @@ const PINS: &[(&str, &str)] = &[
     (".github/workflows/release.yml", "16bf763115f61e0558f43787845f4d3ebe895ac9"),
     ("tools/tests/workflows/Cargo.toml", "3454af57b436584fdbbd70c43edb02d971c58834"),
     ("tools/tests/workflows/Cargo.lock", "1eb1f51e01a2301c9453a8636453d879b07b6fdc"),
-    (".github/workflows/dashboard-local.yml", "a7676e2886c675da88b29d5b3683280432489de2"),
+    (".github/workflows/dashboard-local.yml", "85ff60ff29079fcabbfe8248f2eec8e4002dcc2c"),
     ("tools/Cargo.toml", "a456b86af5049976891596b9923f2ea057ce8990"),
     ("tools/Cargo.lock", "e5cf53bcc85aa00616defc9eae6dc062731565d4"),
     ("app-rust/b/Cargo.toml", "a972cc242c66c646cf08fa333549b715fc44c55e"),

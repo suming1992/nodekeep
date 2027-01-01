@@ -126,36 +126,7 @@ fn r234_verify_and_dashboard() {
     assert_eq!(keys(&verify["jobs"]).unwrap(), ["policy","tools","workflows","browser-data","panel","globe"]);
     assert_eq!(keys(&verify["on"]).unwrap(), ["pull_request","push","workflow_dispatch","workflow_call"]);
     assert_eq!(verify["permissions"], parse("contents: read").unwrap());
-    let y = parse(DASHBOARD).unwrap();
-    assert_eq!(y["name"].as_str(), Some("Build stable Rust dashboard"));
-    assert_eq!(keys(&y["on"]).unwrap(), ["workflow_dispatch"]);
-    assert_eq!(keys(&y["jobs"]).unwrap(), ["package"]);
-    assert_eq!(y["permissions"], parse("contents: read").unwrap());
-    let job = &y["jobs"]["package"];
-    assert_eq!(job["if"].as_str(), Some("github.ref == 'refs/heads/main'"));
-    let steps = job["steps"].as_vec().unwrap();
-    assert_eq!(steps.len(), 6);
-    assert_eq!(steps.iter().filter(|step| step["uses"].as_str().is_some_and(|s| s.starts_with("actions/upload-artifact@"))).count(), 1);
-    assert_eq!(steps[0]["uses"].as_str(), Some("actions/checkout@v6"));
-    assert_eq!(job["runs-on"].as_str(), Some("ubuntu-24.04"));
-    assert!(job["permissions"].is_badvalue());
-    assert_eq!(steps[4]["env"]["CARGO_NET_OFFLINE"].as_str(), Some("true"));
-    for step in &steps[1..5] {
-        assert!(!step["run"].as_str().unwrap().contains("tools/tests/workflows"));
-    }
-    for cmd in [" test --offline --locked --manifest-path tools/Cargo.toml", "--bin nk-dashboard -- package ", "--bin nk-dashboard -- official "] {
-        assert!(steps[4]["run"].as_str().unwrap().contains(cmd));
-    }
-    assert_eq!(steps[0]["with"]["persist-credentials"].as_bool(), Some(false));
-    let upload = &steps[5];
-    assert_eq!(upload["uses"].as_str(), Some("actions/upload-artifact@v4"));
-    let opts = &upload["with"];
-    assert_eq!(opts["name"].as_str(), Some("rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}"));
-    assert_eq!(opts["if-no-files-found"].as_str(), Some("error"));
-    let paths: Vec<_> = opts["path"].as_str().unwrap().lines().collect();
-    assert_eq!(paths, ["${{ runner.temp }}/dashboard/nodekeep-dist.zip",
-        "${{ runner.temp }}/dashboard/nodekeep-dist.zip.sha256",
-        "${{ runner.temp }}/dashboard/dist-build-info.txt"]);
+    assert_eq!(dashboard_contract(DASHBOARD), Some(()));
 }
 
 const BUILD: &str = r#"set -euo pipefail
@@ -384,45 +355,205 @@ fn browser_data_contract() {
     }
 }
 
+const DASHBOARD_EXPECTED: &str = r#"name: Build stable Rust dashboard
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODEKEEP_FONT_ARCHIVE: ${{ github.workspace }}/../beta14-dist.zip
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile policy and check the target
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
+          "$RUNNER_TEMP/nodekeep-policy" --target
+      - name: Obtain the pinned font archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v4.0.0-beta.14 --repo "$GITHUB_REPOSITORY" --pattern dist.zip --output "$NODEKEEP_FONT_ARCHIVE"
+      - name: Prepare pinned tools and locked dependencies
+        working-directory: app-rust/b
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
+          version=$(rustc -V)
+          "$RUNNER_TEMP/nodekeep-policy" --rustc "$version"
+          cargo install --locked --version '=0.2.130' wasm-bindgen-cli
+          cargo fetch --locked
+          cargo +1.101.0 fetch --locked --manifest-path ../../tools/Cargo.toml
+      - name: Package and officialize offline
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          NK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package "$RUNNER_TEMP/dashboard"
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- official "$RUNNER_TEMP/dashboard"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/dashboard/nodekeep-dist.zip
+            ${{ runner.temp }}/dashboard/nodekeep-dist.zip.sha256
+            ${{ runner.temp }}/dashboard/dist-build-info.txt
+      - name: Test offline after upload
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          (cd app-rust/b && cargo test --offline --locked --lib)
+          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
+"#;
+
 fn dashboard_contract(text: &str) -> Option<()> {
     let y = parse(text)?;
+    if y != parse(DASHBOARD_EXPECTED)? { return None; }
     let job = &y["jobs"]["package"];
     let steps = job["steps"].as_vec()?;
-    if steps.len() != 6 || text.matches("github.token").count() != 1
+    if steps.len() != 7
+        || text.matches("github.token").count() != 1
         || text.matches("GH_TOKEN").count() != 1
-        || steps[2]["env"] != parse("GH_TOKEN: ${{ github.token }}")?
-        || keys(&steps[1])? != ["name", "run"]
-        || keys(&steps[2])? != ["name", "env", "run"]
-        || keys(&steps[3])? != ["name", "working-directory", "run"]
-        || steps[3]["working-directory"].as_str()? != "app-rust/b" {
+        || steps.iter().filter(|step| step["uses"].as_str() == Some("actions/upload-artifact@v4")).count() != 1 {
         return None;
     }
-    for step in &steps[1..5] {
-        if !step["run"].as_str()?.starts_with("set -euo pipefail\n") { return None; }
-    }
-    if steps[1]["run"].as_str()? != r#"set -euo pipefail
-rustc --edition=2021 tools/src/bin/policy.rs -o "$RUNNER_TEMP/nodekeep-policy"
-"$RUNNER_TEMP/nodekeep-policy" --target
-"# || steps[2]["run"].as_str()? != r#"set -euo pipefail
-gh release download v4.0.0-beta.14 --repo "$GITHUB_REPOSITORY" --pattern dist.zip --output "$NODEKEEP_FONT_ARCHIVE"
-"# || !steps[3]["run"].as_str()?.contains(r#"
-version=$(rustc -V)
-"$RUNNER_TEMP/nodekeep-policy" --rustc "$version"
-"#) { return None; }
     Some(())
 }
 
 #[test]
 fn dashboard_rejections() {
     dashboard_contract(DASHBOARD).unwrap();
+    let check = |label: &str, bad: String| {
+        assert_ne!(bad, DASHBOARD, "{label}");
+        assert!(dashboard_contract(&bad).is_none(), "{label}");
+        println!("rejected: {label}");
+    };
+
     for cmd in ["--target", "--rustc", "set -euo pipefail", "gh release download"] {
-        let bad = DASHBOARD.replacen(cmd, "", 1);
-        assert!(dashboard_contract(&bad).is_none(), "{cmd}");
+        check(cmd, DASHBOARD.replacen(cmd, "", 1));
     }
-    let removed = DASHBOARD.replace("          \"$RUNNER_TEMP/nodekeep-policy\" --target\n", "");
-    assert!(dashboard_contract(&removed).is_none());
+
+    const UPLOAD: &str = "      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/dashboard/nodekeep-dist.zip
+            ${{ runner.temp }}/dashboard/nodekeep-dist.zip.sha256
+            ${{ runner.temp }}/dashboard/dist-build-info.txt
+";
+    const TEST: &str = "      - name: Test offline after upload
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          set -euo pipefail
+          (cd app-rust/b && cargo test --offline --locked --lib)
+          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml
+";
+    const PACKAGE: &str = "      - name: Package and officialize offline
+        env:
+          CARGO_NET_OFFLINE: 'true'
+          NK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package \"$RUNNER_TEMP/dashboard\"
+          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- official \"$RUNNER_TEMP/dashboard\"
+";
+
+    check("test command before package", DASHBOARD.replacen(
+        "          set -euo pipefail\n          cargo +1.101.0 run",
+        "          set -euo pipefail\n          (cd app-rust/b && cargo test --offline --locked --lib)\n          cargo +1.101.0 run", 1));
+    check("test step inserted before package", DASHBOARD.replacen(PACKAGE, &format!("{TEST}{PACKAGE}"), 1));
+    check("test moved between package and upload", DASHBOARD.replacen(&format!("{UPLOAD}{TEST}"), &format!("{TEST}{UPLOAD}"), 1));
+    check("package after upload", DASHBOARD.replacen(TEST, &format!("{TEST}      - name: Package again\n        run: cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- package \"$RUNNER_TEMP/dashboard\"\n"), 1));
+    check("official after upload", DASHBOARD.replacen(
+        "          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\n",
+        "          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\n          cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- official \"$RUNNER_TEMP/dashboard\"\n", 1));
+    check("upload twice", DASHBOARD.replacen(TEST, &format!("{UPLOAD}{TEST}"), 1));
+    check("remove panel test", DASHBOARD.replacen("          (cd app-rust/b && cargo test --offline --locked --lib)\n", "", 1));
+    check("remove tools test", DASHBOARD.replacen("          cargo +1.101.0 test --offline --locked --manifest-path tools/Cargo.toml\n", "", 1));
+    check("remove test step", DASHBOARD.replacen(TEST, "", 1));
+    check("extra step after test", format!("{DASHBOARD}      - run: true\n"));
+
+    let headers = [
+        "      - uses: actions/checkout@v6\n",
+        "      - name: Compile policy and check the target\n",
+        "      - name: Obtain the pinned font archive\n",
+        "      - name: Prepare pinned tools and locked dependencies\n",
+        "      - name: Package and officialize offline\n",
+        "      - uses: actions/upload-artifact@v4\n",
+        "      - name: Test offline after upload\n",
+    ];
+    for header in headers {
+        check(&format!("if on {header:?}"), DASHBOARD.replacen(header, &format!("{header}        if: false\n"), 1));
+        check(&format!("continue-on-error on {header:?}"), DASHBOARD.replacen(header, &format!("{header}        continue-on-error: true\n"), 1));
+    }
+    check("extra env on compile policy", DASHBOARD.replacen(
+        "      - name: Compile policy and check the target\n",
+        "      - name: Compile policy and check the target\n        env:\n          EXTRA: '1'\n", 1));
+    check("extra env on font", DASHBOARD.replacen(
+        "          GH_TOKEN: ${{ github.token }}\n",
+        "          GH_TOKEN: ${{ github.token }}\n          EXTRA: '1'\n", 1));
+    check("extra env on prepare", DASHBOARD.replacen(
+        "      - name: Prepare pinned tools and locked dependencies\n",
+        "      - name: Prepare pinned tools and locked dependencies\n        env:\n          EXTRA: '1'\n", 1));
+    check("extra env on package", DASHBOARD.replacen(
+        "          NK_RUNNER_ENVIRONMENT: ${{ runner.environment }}\n",
+        "          NK_RUNNER_ENVIRONMENT: ${{ runner.environment }}\n          EXTRA: '1'\n", 1));
+    check("extra env on checkout", DASHBOARD.replacen(
+        "      - uses: actions/checkout@v6\n",
+        "      - uses: actions/checkout@v6\n        env:\n          EXTRA: '1'\n", 1));
+    check("extra env on upload", DASHBOARD.replacen(
+        "      - uses: actions/upload-artifact@v4\n",
+        "      - uses: actions/upload-artifact@v4\n        env:\n          EXTRA: '1'\n", 1));
+    check("extra env on test", DASHBOARD.replacen(
+        "      - name: Test offline after upload\n        env:\n          CARGO_NET_OFFLINE: 'true'\n",
+        "      - name: Test offline after upload\n        env:\n          CARGO_NET_OFFLINE: 'true'\n          EXTRA: '1'\n", 1));
+    check("extra job env", DASHBOARD.replacen(
+        "      NODEKEEP_FONT_ARCHIVE: ${{ github.workspace }}/../beta14-dist.zip\n",
+        "      NODEKEEP_FONT_ARCHIVE: ${{ github.workspace }}/../beta14-dist.zip\n      EXTRA: '1'\n", 1));
+    check("job continue-on-error", DASHBOARD.replacen(
+        "    timeout-minutes: 60\n",
+        "    timeout-minutes: 60\n    continue-on-error: true\n", 1));
+
     let token = "        env:\n          GH_TOKEN: ${{ github.token }}\n";
-    let moved = DASHBOARD.replace(token, "").replacen("        run: |", &format!("{token}        run: |"), 1);
-    assert_ne!(moved, DASHBOARD);
-    assert!(dashboard_contract(&moved).is_none());
+    check("token moved to prepare", DASHBOARD.replacen(token, "", 1).replacen(
+        "      - name: Prepare pinned tools and locked dependencies\n",
+        &format!("      - name: Prepare pinned tools and locked dependencies\n{token}"), 1));
+    check("token moved to job", DASHBOARD.replacen(token, "", 1).replacen(
+        "    env:\n      NODEKEEP_FONT_ARCHIVE:",
+        "    env:\n      GH_TOKEN: ${{ github.token }}\n      NODEKEEP_FONT_ARCHIVE:", 1));
+
+    check("cache step", DASHBOARD.replacen(
+        "      - name: Prepare pinned tools and locked dependencies\n",
+        "      - uses: actions/cache@v4\n        with:\n          path: ~/.cargo\n          key: cache\n      - name: Prepare pinned tools and locked dependencies\n", 1));
+    check("second job", format!("{DASHBOARD}  second:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"));
+    check("rename job", DASHBOARD.replacen("jobs:\n  package:\n", "jobs:\n  build:\n", 1));
+    check("rename artifact", DASHBOARD.replacen(
+        "name: rust-dashboard-${{ github.sha }}-${{ github.run_attempt }}",
+        "name: rust-dashboard-${{ github.sha }}", 1));
+    check("upload overwrite", DASHBOARD.replacen(
+        "          if-no-files-found: error\n",
+        "          if-no-files-found: error\n          overwrite: true\n", 1));
+    check("upload option changed", DASHBOARD.replacen(
+        "          if-no-files-found: error\n",
+        "          if-no-files-found: warn\n", 1));
+    check("upload retention changed", DASHBOARD.replacen("retention-days: 30", "retention-days: 31", 1));
+    check("package command changed", DASHBOARD.replacen(" -- package ", " -- build ", 1));
+    check("official command changed", DASHBOARD.replacen(" -- official ", " -- verify ", 1));
 }

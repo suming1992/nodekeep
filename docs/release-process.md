@@ -7,7 +7,7 @@
 1. 在 app-rust/b/version 填写不带 v 的 X.Y.Z，不加前导零或末尾换行。仓库名另存于 app-rust/b/repository。程序、构建和打包从这里取版本，打包命令显式传入不同版本会失败。无需改Cargo 包版本或固定的 beta.14 字体来源。
 2. 文档需同步。用 `cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-dashboard -- notices > THIRD_PARTY_NOTICES.md` 刷新根声明，更新 README 英文版的版本说明、Latest release 链接和 docs/release-notes.md 正文。保留 v3.32.5 固定下载地址，提醒 Mihomo、Clash API 和 DAE 用户留在旧版。复核 sing-box 兼容性、迁移与退回、测试范围、大小和校验步骤。历史测量写明原版本。
 3. 预检比对锁定提交中的仓库名、版本、README 最新链接、发布说明中的 **NodeKeep vX.Y.Z** 标记和根声明中的版本链接，校验 tag、包内声明和构建信息。未升版本会撞上旧标签或发布。检查只覆盖这些标记，仍需独审所有说明和链接。格式变更也要同步更新检查和反例。不要改动已发布附件。
-4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 6 个任务（policy、tools、workflows、browser-data、panel、globe，各自在独立机器上运行）里执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试、浏览器库的八项纯数据测试（用 `--eight` 核对通过数，不启动浏览器）、面板 154 项测试和地球 5 项测试。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
+4. 锁定已审查的 main 完整提交，核对同提交的 verify.yml。它在 PR、main 推送、手动或复用调用时执行，在 6 个任务（policy、tools、workflows、browser-data、panel、globe，各自在独立机器上运行）里执行源码检查器和反例、核对 app-rust/b/repository 对应的 nodekeep 包名与稳定版本、上游 MIT、声明和说明，按锁取依赖后离线运行 tools 全部测试、三份实际工作流的 YAML 测试、浏览器库的八项纯数据测试（用 `--eight` 核对通过数，不启动浏览器）、面板测试和地球测试。它不上传制品。不得拿历史 dist.zip、PR、本地包、分支包或预发布包替代正式制品。Beta 如需发布另行审批，标记预发布且不设 Latest。
 
 ## 修改面板样式
 
@@ -32,7 +32,14 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 
 ## 官方构建和独立核对
 
-仅接受 suming1992/nodekeep 的 main 手动触发的 .github/workflows/dashboard-local.yml（Build stable Rust dashboard）。该流程使用固定摘要的 beta.14 字体来源，在准备好工具和依赖后离线测试打包。上传 rust-dashboard-&lt;完整提交&gt;-&lt;尝试号&gt;，保留 30 天。记录工作流 ID、路径和文件摘要、运行 ID、尝试号、任务、制品 ID、外层 SHA-256 和字节数。运行和指定尝试均须成功，唯一 package 任务须属于该运行、尝试和提交。制品创建时间须落在任务窗口内（结束后最多宽限五分钟）。整个运行只接受一份未过期的匹配制品。重跑留下多份时另开新运行，重新测试、独审和申请批准。
+仅接受 suming1992/nodekeep 的 main 手动触发的 .github/workflows/dashboard-local.yml（Build stable Rust dashboard）。该流程使用固定摘要的 beta.14 字体来源，在准备好工具和依赖后，先在 `Package and officialize offline` 步骤离线打包并转换正式信息，再上传 rust-dashboard-&lt;完整提交&gt;-&lt;尝试号&gt;（保留 30 天），最后在 `Test offline after upload` 步骤离线运行面板和工具测试；测试失败则整次运行失败。记录工作流 ID、路径和文件摘要、运行 ID、尝试号、任务、制品 ID、外层 SHA-256 和字节数。运行和指定尝试均须成功，唯一 package 任务须属于该运行、尝试和提交。制品创建时间须落在任务窗口内（不早于任务开始，最晚到任务结束后五分钟）。整个运行只接受一份未过期的匹配制品。重跑留下多份时另开新运行，重新测试、独审和申请批准。
+
+手动构建完成后的锁定前核对，逐条执行并记录所见：
+
+1. 整次运行成功以后才能下载和锁定制品。应当看到：运行和唯一的 package 任务都显示成功、整次运行已完成；即使刚上传完就能在页面上看到制品，也要等到整次运行成功后再下载、记入锁定记录。
+2. 测试没通过时不要点重跑，另开一次新的构建。应当看到：失败的运行里即使已有上传的制品也不下载、不锁定；需要重做时在 main 上重新手动触发一次新的运行，记录新的运行 ID、尝试号和制品编号。
+3. 锁定前核对制品编号、外层 SHA-256、字节数和创建时间，要和上传那一步日志里打印的制品编号、摘要和创建时间一致。应当看到：只以上传那一步的日志为准，测试步骤里打印的文字不能当作依据；运行页面上唯一制品的编号、外层摘要和大小与上传日志逐项一致，创建时间落在任务开始之后、任务结束后五分钟的宽限之内。
+4. 锁定前人工确认同一提交的 Verify NodeKeep 全部成功，并查看正式构建日志里的测试数目。应当看到：同一提交的 Verify NodeKeep 运行 6 个任务全部成功；正式构建最后一步 `Test offline after upload` 的日志里，面板和工具两组测试都是 0 失败，记下通过的数目（当前为面板 154 项、工具 190 项）。
 
 质量审查官在公开前按该 ID 重新独立下载归档，核对外层摘要与大小，先验归档再读取内容。外层只允许根目录三份常规文件。对每一份的原始字节分别算 SHA-256，记录在独审报告。
 
@@ -87,7 +94,7 @@ cargo +1.101.0 run --offline --locked --manifest-path tools/Cargo.toml --bin nk-
 | `wc -l < manifest.tsv` | 手工保存为无 BOM 的 UTF-8，每行依次为相对路径、一个制表符、字节数、一个制表符、文件摘要、一个 LF，末行也有 LF。行数等于 dist_file_count |
 | `shasum -a 256 manifest.tsv` | 与 dist-build-info.txt 的 dist_manifest_sha256 逐位一致 |
 
-内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 Test and package offline 步骤调用 nk-dashboard package，将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目。nk-dashboard official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
+内层不得越出 dist/。许可证保留 Zephyruso MIT 全文，包内许可和声明逐字节比对锁定提交。正式构建在 dashboard-local.yml 的 `Package and officialize offline` 步骤依次调用 nk-dashboard package 和 nk-dashboard official：package 将 dist/LICENSE 与根 LICENSE、包内声明与渲染结果、两份附加许可与 app-rust/b/licenses 原件逐字节比对，拒绝正式面板 ZIP 中任何压缩条目；official 转换前重新核对托管机、原仓、main 手动流程、检出提交、三件产物和全部 18 个字段，仅原子替换事件、可分发标记和说明。随后上传三件产物，最后在 `Test offline after upload` 步骤离线运行面板和工具测试，测试失败则整次运行失败。核验功能、升级回退和发布说明后，归档测试证据、独审结论和群主授权引用。任何缺项都停止。
 
 ## 手动预检
 
