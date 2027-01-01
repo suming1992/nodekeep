@@ -71,6 +71,14 @@ const STREAM_METHODS: [&str; 5] = [
     "SubscribeGroups", "SubscribeOutbounds", "SubscribeStatus", "SubscribeConnections", "SubscribeLog",
 ];
 
+fn transient_node_error(e: &io::Error) -> bool {
+    let message = e.to_string();
+    message.contains("Could not find node")
+        || message.contains("No node with given id")
+        || message.contains("Invalid node")
+        || message.contains("does not belong")
+}
+
 fn wait_cond(mut probe: impl FnMut() -> Result<(bool, String)>, what: &str) -> Result<()> {
     let mut last = String::from("<no observation>");
     let result = wait_for(Duration::from_secs(10), Duration::from_millis(50), || {
@@ -78,9 +86,13 @@ fn wait_cond(mut probe: impl FnMut() -> Result<(bool, String)>, what: &str) -> R
         last = seen;
         Ok(ok)
     });
-    result
-        .map(|_| ())
-        .map_err(|e| bad(&format!("timed out waiting for {what}; last seen: {last}; {e}")))
+    match result {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut && e.to_string().starts_with("wait elapsed ") => {
+            Err(bad(&format!("timed out waiting for {what}; last seen: {last}; {e}")))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn text_of(b: &mut Browser, p: &Page, selector: &str) -> Result<String> {
@@ -91,10 +103,15 @@ fn text_of(b: &mut Browser, p: &Page, selector: &str) -> Result<String> {
 
 fn wait_text(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Result<()> {
     wait_cond(
-        || {
-            let actual = b.text(p, selector)?;
-            let shown = actual.as_deref().map(str::trim);
-            Ok((shown == Some(expected), format!("{selector} text={shown:?}")))
+        || match b.text(p, selector) {
+            Ok(actual) => {
+                let shown = actual.as_deref().map(str::trim);
+                Ok((shown == Some(expected), format!("{selector} text={shown:?}")))
+            }
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("{selector} node changed while reading text: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("{selector} text {expected:?}"),
     )
@@ -102,10 +119,15 @@ fn wait_text(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Resul
 
 fn wait_text_contains(b: &mut Browser, p: &Page, selector: &str, expected: &str) -> Result<()> {
     wait_cond(
-        || {
-            let actual = b.text(p, selector)?;
-            let shown = actual.as_deref().map(str::trim);
-            Ok((shown.is_some_and(|s| s.contains(expected)), format!("{selector} text={shown:?}")))
+        || match b.text(p, selector) {
+            Ok(actual) => {
+                let shown = actual.as_deref().map(str::trim);
+                Ok((shown.is_some_and(|s| s.contains(expected)), format!("{selector} text={shown:?}")))
+            }
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("{selector} node changed while reading text: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("{selector} text containing {expected:?}"),
     )
@@ -113,13 +135,22 @@ fn wait_text_contains(b: &mut Browser, p: &Page, selector: &str, expected: &str)
 
 fn wait_absent(b: &mut Browser, p: &Page, selector: &str) -> Result<()> {
     wait_cond(
-        || {
-            if b.node(p, selector)? == 0 {
-                Ok((true, format!("{selector} absent")))
-            } else {
-                let actual = b.text(p, selector)?.unwrap_or_default();
-                Ok((false, format!("{selector} present, text={:?}", actual.trim())))
+        || match b.node(p, selector) {
+            Ok(0) => Ok((true, format!("{selector} absent"))),
+            Ok(_) => match b.text(p, selector) {
+                Ok(Some(actual)) => {
+                    Ok((false, format!("{selector} present, text={:?}", actual.trim())))
+                }
+                Ok(None) => Ok((false, format!("{selector} disappeared while reading text; rechecking"))),
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("{selector} node changed while reading text: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("{selector} node changed while querying: {e}")))
             }
+            Err(e) => Err(e),
         },
         &format!("{selector} absent"),
     )
@@ -127,9 +158,21 @@ fn wait_absent(b: &mut Browser, p: &Page, selector: &str) -> Result<()> {
 
 fn wait_attr(b: &mut Browser, p: &Page, selector: &str, key: &str, expected: &str) -> Result<()> {
     wait_cond(
-        || {
-            let actual = b.attr(p, selector, key)?;
-            Ok((actual.as_deref() == Some(expected), format!("{selector}[{key}]={actual:?}")))
+        || match b.node(p, selector) {
+            Ok(0) => Ok((false, format!("{selector} absent"))),
+            Ok(_) => match b.attr(p, selector, key) {
+                Ok(actual) => {
+                    Ok((actual.as_deref() == Some(expected), format!("{selector}[{key}]={actual:?}")))
+                }
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("{selector} node changed while reading attribute: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("{selector} node changed while querying: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("{selector} attribute {key}={expected:?}"),
     )
@@ -137,12 +180,22 @@ fn wait_attr(b: &mut Browser, p: &Page, selector: &str, key: &str, expected: &st
 
 fn wait_present(b: &mut Browser, p: &Page, selector: &str) -> Result<()> {
     wait_cond(
-        || {
-            let id = b.node(p, selector)?;
-            let text = if id == 0 { String::new() } else {
-                b.text(p, selector)?.unwrap_or_default()
-            };
-            Ok((id != 0, format!("{selector} present={} text={:?}", id != 0, text.trim())))
+        || match b.node(p, selector) {
+            Ok(0) => Ok((false, format!("{selector} present=false"))),
+            Ok(_) => match b.text(p, selector) {
+                Ok(Some(text)) => {
+                    Ok((true, format!("{selector} present=true text={:?}", text.trim())))
+                }
+                Ok(None) => Ok((false, format!("{selector} disappeared while reading text; rechecking"))),
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("{selector} node changed while reading text: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("{selector} node changed while querying: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("{selector} present"),
     )
@@ -158,31 +211,43 @@ fn check_attr(b: &mut Browser, p: &Page, selector: &str, key: &str, expected: &s
     check(actual.as_deref() == Some(expected), format!("{selector} expected {key}={expected:?}, got {actual:?}"))
 }
 
-fn first_card_id(b: &mut Browser, p: &Page) -> Result<Option<String>> {
-    if b.node(p, "#cn-body .cn-row:first-child")? == 0 {
-        return Ok(None);
-    }
-    b.attr(p, "#cn-body .cn-row:first-child", "data-id")
-}
-
 fn wait_first_card(b: &mut Browser, p: &Page, expected: &str) -> Result<()> {
+    let selector = "#cn-body .cn-row:first-child";
     wait_cond(
-        || {
-            let actual = first_card_id(b, p)?;
-            Ok((actual.as_deref() == Some(expected), format!("first card data-id={actual:?}")))
+        || match b.node(p, selector) {
+            Ok(0) => Ok((false, "first card data-id=None (no row)".to_string())),
+            Ok(_) => match b.attr(p, selector, "data-id") {
+                Ok(actual) => Ok((actual.as_deref() == Some(expected), format!("first card data-id={actual:?}"))),
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("first card node changed while reading data-id: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("first card node changed while querying: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("first card data-id {expected:?}"),
     )
 }
 
 fn wait_first_table_row(b: &mut Browser, p: &Page, expected: &str) -> Result<()> {
+    let selector = "#cn-list #cn-body tr:first-child";
     wait_cond(
-        || {
-            let selector = "#cn-list #cn-body tr:first-child";
-            let actual = if b.node(p, selector)? == 0 { None } else {
-                b.attr(p, selector, "data-id")?
-            };
-            Ok((actual.as_deref() == Some(expected), format!("first table row data-id={actual:?}")))
+        || match b.node(p, selector) {
+            Ok(0) => Ok((false, "first table row data-id=None (no row)".to_string())),
+            Ok(_) => match b.attr(p, selector, "data-id") {
+                Ok(actual) => Ok((actual.as_deref() == Some(expected), format!("first table row data-id={actual:?}"))),
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("first table row node changed while reading data-id: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            Err(e) if transient_node_error(&e) => {
+                Ok((false, format!("first table row node changed while querying: {e}")))
+            }
+            Err(e) => Err(e),
         },
         &format!("first table row data-id {expected:?}"),
     )
