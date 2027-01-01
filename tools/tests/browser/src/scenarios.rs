@@ -466,6 +466,9 @@ fn immediate_submit() -> Result<()> {
 #[path="display.rs"]
 mod display;
 
+#[path="pages.rs"]
+mod pages;
+
 fn globe_site()->Result<Site>{
     let dir=PathBuf::from(std::env::var_os("NODEKEEP_GLOBE_DIST").ok_or_else(||bad("NODEKEEP_GLOBE_DIST"))?);
     Site::checked(&dir)

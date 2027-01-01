@@ -84,3 +84,36 @@ The protected update matrix uses missing, HTML, wrong bytes, truncated WASM and 
 | 141 | assert | A | Verify old key after each state and reload |
 | 142 | assert | Manual | Same-value attempts cannot be observed without injection |
 | 166 | assert | A | Raw old card key after reload instead of separate fixture navigation |
+
+## Daily connection page scenarios (main 280)
+
+`scenarios::pages::connections_list_and_filters` checks the initial list and
+pushed add/update/close events, search with case-insensitive matching, no-match
+empty state and clear, table sort order and stored `sorts` without changing
+card sort keys, source filtering including `Inner`, active/all/closed tabs and
+the reload behavior (reload returns to active and keeps only the closed
+choice), pause/resume with the live sidebar connection count as proof the
+panel received data, and table grouping expansion.
+
+`scenarios::pages::connections_disconnect` checks complete disconnect request
+lists (method, id, count, authorization and status) for single close success
+and failure notice, unfiltered close-all (exactly one `CloseAllConnections`,
+no per-row requests), filtered batch by partial search, search matching all
+rows, source matching all rows, `Inner` matching all rows, and navigating to
+another page and back with the filter intact, plus an 80-row list scrolled
+before closing a visible row.
+
+`scenarios::pages::connections_detail_settings_layout` checks detail overview,
+raw JSON and proxies tabs with an internal destination and no external lookup;
+column removal/re-addition persistence with the re-added host column last and
+quick hide persistence across reload; and automatic narrow card layout with
+field rendering and reload. All three tests run on restricted loopback HTTP
+pages, push periodic status frames to avoid silence probes, verify no
+reconnect/probe request and no non-loopback request, and collect all scenario
+failures in one launch.
+
+Not automated here: search-scope toggle, card grouping/presets/field editing,
+`isSecureContext=false`, real LAN/sing-box/GeoIP/external icons, clipboard,
+downloads, file import, drag resize/reorder, press-during-update races, real
+device touch/IME, visual checks, multi-tab sync, close-all failure and large
+list performance. The existing 20 Manual entries above remain manual.

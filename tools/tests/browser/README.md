@@ -10,10 +10,18 @@ earlier revision or run Chrome with `--no-sandbox` outside the required
 ## Before and after each run
 
 1. Obtain approval and register the Beijing time window on the main ticket.
-   Warn the owner that a system dialog may appear. Avoid minutes 38 through 45
-   of every hour. Check the time before each launch. Stop if a build or
-   measurement window is reserved, a guard is missing, or the reviewed hashes,
-   Chrome version or isolation prerequisites cannot be verified.
+   Warn the owner that a system dialog may appear. Before every launch, read
+   `/usr/bin/log show --style compact --last 90m --predicate 'process == "launchd" AND eventMessage CONTAINS "spawned GoogleUpdater"'`
+   again and do not reuse an earlier reading. You should see the latest launchd
+   line that spawned GoogleUpdater and its timestamp. Start only when the
+   current time is 5 to 50 minutes after that trigger and the remaining window
+   is enough to finish the whole run; otherwise wait for the next hourly
+   trigger. If the output is unreadable or empty, or the Mac just slept or
+   restarted, wait for it to trigger once. If it is still unreadable after one
+   hour, stop and report; never stop, modify or unload the scheduled task.
+   Check the time before each launch. Stop if a build or measurement window is
+   reserved, a guard is missing, or the reviewed hashes, Chrome version or
+   isolation prerequisites cannot be verified.
 2. Record a baseline and compare it after each run. Include Chrome crash reports
    in `~/Library/Logs/DiagnosticReports`, test processes and helpers, other browser
    processes and start times, `/private/tmp/nodekeep-test-*`, listeners on
@@ -235,6 +243,56 @@ Then select a single approved test using the same command form as above.
 
 Reserve ports 48130–48134, 48140 and 48150 inside the approved range.
 Read [the assertion map](COVERAGE.md) for combined checks and omissions.
+
+### Daily connection page cases
+
+Three ignored tests cover daily operations on the connections page. Each test
+starts Chrome once, runs independent small scenarios on fresh pages and mock
+backends, continues after an individual failure, and reports every failure at
+the end. They use `NODEKEEP_PACKAGES/base/dist` and a restricted loopback HTTP
+page whose missing secure-context APIs are verified per document. No script is
+run inside the page. A background helper pushes `SubscribeStatus` every two
+seconds, and every scenario asserts that no probe or reconnect request occurred
+and that no request left loopback.
+
+```sh
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::connections_list_and_filters --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::connections_disconnect --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::connections_detail_settings_layout --nocapture
+```
+
+| Exact test | Launches | Scope |
+|---|---:|---|
+| scenarios::pages::connections_list_and_filters | 1 | List, live updates, search, table sort, source filter, tabs, pause, table grouping |
+| scenarios::pages::connections_disconnect | 1 | Single close success/failure, close all, filtered batch cases, navigation return, long-list scroll close |
+| scenarios::pages::connections_detail_settings_layout | 1 | Detail tabs, column settings, quick hide, narrow card layout and reload |
+
+All three tests are ignored by default and are not part of `browser-data`. The
+exact eight-test data command still reports 8 passed; adding these three
+ignored tests raises its filtered-out count from 20 to 23. The default
+`--lib` run without filters reports 8 passed, 0 failed and 23 ignored.
+
+Covered daily operations: initial rows and pushed add/update/close; search
+(case-insensitive, no match, clear); table header sort with stored sorts;
+source filter with distinct and `Inner` sources; active/all/closed selection
+including reload behavior (reload returns to active and only keeps the closed
+choice); pause/resume proved by the live sidebar count; table grouping;
+single close success and failure notice; unfiltered close-all; filtered batch
+by partial search, search matching all, source matching all, `Inner` matching
+all, and navigating away/back; an 80-row list scrolled before closing a visible
+row; detail tabs with an internal destination; column remove/re-add persistence
+and quick hide persistence; narrow card layout and reload. The failure notice
+text is asserted in fixed English.
+
+Manual or not covered: search-scope toggle; card grouping, presets and card
+field editing; real LAN address and `isSecureContext=false` (only the removed
+secure-context APIs are simulated); real sing-box, GeoIP lookups, external
+icons, clipboard copy, log export/download, file import, drag resizing or
+reordering, press-during-update races, real phone touch and input methods,
+visual/font/animation checks, multi-tab sync, close-all failure (the mock can
+fail only single close), and long-running or very large list performance.
+Launch budget for this task is 15 browser launches total: up to 5 debugging,
+6 for two consecutive clean rounds, and 4 for mutation checks.
 
 ### Known timing limits
 
