@@ -1217,8 +1217,23 @@ fn connections_detail_settings_layout() -> Result<()> {
         let raw_hidden = b.node(p, "#cn-raw[hidden]")?;
         check(raw_hidden != 0, format!("raw hidden on proxies tab: matching node={raw_hidden}"))?;
         b.wait(p, "#cn-proxies [data-group='Proxy']")?;
-        let path = text_of(b, p, "#cn-proxies .px-path")?;
-        check(path.contains("Proxy") && path.contains("Node-A"), format!("proxy path text: {path:?}"))?;
+        wait_cond(
+            || match b.text(p, "#cn-proxies .px-path") {
+                Ok(Some(text)) => {
+                    let path = text.trim();
+                    Ok((
+                        path.contains("Proxy") && path.contains("Node-A"),
+                        format!("#cn-proxies .px-path text={path:?}"),
+                    ))
+                }
+                Ok(None) => Ok((false, "#cn-proxies .px-path missing".into())),
+                Err(e) if transient_node_error(&e) => {
+                    Ok((false, format!("#cn-proxies .px-path node changed while reading text: {e}")))
+                }
+                Err(e) => Err(e),
+            },
+            "#cn-proxies .px-path containing Proxy and Node-A",
+        )?;
         click(b, p, "#cn-detail [data-op='dismiss']")?;
         wait_absent(b, p, "#cn-detail dialog[open]")?;
         Ok(Expected { methods: &[], documents: 2, ..Default::default() })
@@ -1300,7 +1315,7 @@ fn connections_detail_settings_layout() -> Result<()> {
             format!("card sort after selecting DL: {cfg}"),
         )?;
         click(b, p, "#cn-direction")?;
-        check_attr(b, p, "#cn-direction", "aria-label", "Smallest first")?;
+        wait_attr(b, p, "#cn-direction", "aria-label", "Smallest first")?;
         wait_first_card(b, p, "conn-2")?;
         let cfg = stored_json(b, p, origin, "nodekeep-rust-b/connections-v1")?;
         check(
