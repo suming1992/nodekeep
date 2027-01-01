@@ -201,7 +201,7 @@ mod actions {
                 if proxies.groups.as_ref().is_some_and(|gs|gs.iter().any(|g|g.tag==group && g.selected==name)) {
                     proxies.refresh();
                     if automatic() {
-                        for id in s.data.connections.published().matching_group(&group) {
+                        for id in s.data.connections.live_matching_group(&group) {
                             if let Ok(promise)=s.disconnect(&window,Some(&id)) {
                                 spawn_local(async move {let _=JsFuture::from(promise).await;});
                             }
@@ -250,8 +250,23 @@ mod selection_tests {
         c.apply(batch(vec![("z",vec!["G","G"]),("a",vec![]),("x",vec!["GG"])]),false);
         c.toggle();c.apply(batch(vec![("new",vec!["G"])]),false);
         assert_eq!(c.published().matching_group("G"),["z","a"]);
+        assert_eq!(c.live_matching_group("G"),["new"]);
         c.toggle();
         assert_eq!(c.published().matching_group("G"),["new"]);
+        assert_eq!(c.live_matching_group("G"),c.published().matching_group("G"));
+        c.apply(batch(vec![("z",vec!["G","G"]),("a",vec![]),("x",vec!["GG"])]),false);
+        assert_eq!(c.live_matching_group("G"),["z","a"]);
+        assert_eq!(c.live_matching_group("G"),c.published().matching_group("G"));
+        c.toggle();
+        c.apply(ConnectionEvents{reset:false,events:vec![
+            ConnectionEvent{id:"z".into(),kind:2,closed_at:99,..Default::default()},
+            ConnectionEvent{id:"z".into(),kind:0,connection:Some(ConnectionRow{id:"z".into(),outbound:"Other".into(),chain_list:vec!["Other".into()],..Default::default()}),..Default::default()},
+        ]},false);
+        assert_eq!(c.published().matching_group("G"),["z","a"]);
+        assert_eq!(c.live_matching_group("G"),["a"]);
+        assert_eq!(c.live_start("z"),Some(0));
+        c.toggle();
+        assert_eq!(c.published().matching_group("G"),["a"]);
     }
 }
 

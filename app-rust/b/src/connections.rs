@@ -18,6 +18,8 @@ pub struct Connections {
 impl Connections {
     pub fn published(&self) -> &Snapshot { self.frozen.as_ref().unwrap_or(&self.live) }
     pub fn paused(&self) -> bool { self.frozen.is_some() }
+    pub fn live_matching_group(&self, group: &str) -> Vec<String> { self.live.matching_group(group) }
+    pub fn live_start(&self, id: &str) -> Option<i64> { self.live.active.get(id).map(|r| r.created_at) }
     pub fn toggle(&mut self) {
         if self.frozen.take().is_none() { self.frozen = Some(self.live.clone()); }
     }
@@ -109,6 +111,10 @@ mod tests {
         Event { connection: Some(Row { id:id.into(), downlink_total:40, ..Row::default() }), ..Event::default() }
     }
     fn send(c: &mut Connections, events: Vec<Event>) { c.apply(ConnectionEvents { events, reset:false }, false); }
+    fn row(id:&str,chain:&[&str],at:i64)->Event {
+        Event{id:id.into(),connection:Some(Row{id:id.into(),created_at:at,outbound:chain.last().copied().unwrap_or_default().into(),chain_list:chain.iter().map(|v|v.to_string()).collect(),..Row::default()}),..Event::default()}
+    }
+    fn close(id:&str)->Event { Event{id:id.into(),kind:2,closed_at:99,..Event::default()} }
     #[test]
     fn zero_traffic_udp_remains_active_beyond_one_minute() {
         let mut c=Connections::default();
@@ -148,6 +154,58 @@ mod tests {
         assert_eq!(c.published().closed[0].downlink_total,60);
         assert_eq!(c.published().closed[0].speed(true,true),0);
         assert!(c.published().active.contains_key("b"));
+    }
+    #[test]
+    fn auto_disconnect_targets_follow_live_while_paused() {
+        let mut c=Connections::default();
+        send(&mut c, vec![row("old",&["G"],1),row("gone",&["G"],2),row("other",&["X"],3)]);
+        assert_eq!(c.live_matching_group("G"),["old","gone"]);
+        assert_eq!(c.live_matching_group("G"),c.published().matching_group("G"));
+        c.toggle();
+        send(&mut c, vec![row("new",&["G"],4),row("new-x",&["X"],5),close("gone")]);
+        assert_eq!(c.live_matching_group("G"),["old","new"]);
+        assert_eq!(c.published().matching_group("G"),["old","gone"]);
+        assert!(c.published().active.contains_key("gone"));
+        assert!(!c.live.active.contains_key("gone"));
+        assert_eq!(c.live_start("new"),Some(4));
+        assert_eq!(c.live_start("gone"),None);
+        c.toggle();
+        assert_eq!(c.published().matching_group("G"),["old","new"]);
+        assert_eq!(c.published().closed[0].id,"gone");
+    }
+    #[test]
+    fn auto_disconnect_targets_reset_after_paused_reconnect() {
+        for (reset,reconnect) in [(true,false),(false,true)] {
+            let mut c=Connections::default();
+            send(&mut c, vec![row("old",&["G"],1)]);
+            c.toggle();
+            c.disconnected();
+            c.apply(ConnectionEvents{events:vec![row("fresh",&["G"],2),row("fresh-x",&["X"],3)],reset},reconnect);
+            assert_eq!(c.live_matching_group("G"),["fresh"]);
+            assert_eq!(c.published().matching_group("G"),["old"]);
+            assert_eq!(c.live_start("old"),None);
+            c.toggle();
+            assert_eq!(c.published().matching_group("G"),["fresh"]);
+            assert!(c.published().closed.iter().any(|v|v.id=="old"));
+        }
+    }
+    #[test]
+    fn live_start_tracks_live_incarnation_while_paused() {
+        let mut c=Connections::default();
+        send(&mut c, vec![row("a",&["G"],10)]);
+        c.toggle();
+        send(&mut c, vec![row("b",&["G"],20),close("a")]);
+        assert_eq!(c.live_start("b"),Some(20));
+        assert_eq!(c.live_start("a"),None);
+        assert_eq!(c.published().active["a"].created_at,10);
+        assert!(!c.published().active.contains_key("b"));
+        send(&mut c, vec![row("a",&["X"],30)]);
+        assert_eq!(c.live_start("a"),Some(30));
+        assert_eq!(c.published().active["a"].created_at,10);
+        assert_eq!(c.live_matching_group("G"),["b"]);
+        assert_eq!(c.published().matching_group("G"),["a"]);
+        c.toggle();
+        assert_eq!(c.published().matching_group("G"),["b"]);
     }
     #[test]
     fn reset_history_and_reactivation() {

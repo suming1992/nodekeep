@@ -128,8 +128,8 @@ impl Session {
     pub fn disconnect(&self,w:&Window,id:Option<&str>)->Result<js_sys::Promise,JsValue>{
         let Some(id)=id else{return self.close_row(w,None)};
         let connections=&self.data.connections;
-        let row=connections.published().active.get(id).ok_or(JsValue::NULL)?;
-        self.close_row(w,Some((id,row.created_at)))
+        let start=connections.live_start(id).ok_or(JsValue::NULL)?;
+        self.close_row(w,Some((id,start)))
     }
     pub fn close_row(&self,w:&Window,target:Option<(&str,i64)>)->Result<js_sys::Promise,JsValue>{
         let b=self.profile.as_ref().ok_or(JsValue::NULL)?;
