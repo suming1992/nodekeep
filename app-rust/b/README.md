@@ -217,6 +217,6 @@ web/index.html 中的 `@RELEASE@` 版本占位符固定为 12 处。增删带版
 
 verify 由 tools/src/bin/policy.rs 核对稳定版本、仓库、许可、声明、发布说明和八项纯数据测试结果。正式构建先在无显式令牌的步骤编译检查器、核对仓库和提交，仅下载字体时设置 GH_TOKEN。打包工具在解包前检查摘要。
 
-仅在目标仓库 main 上手动运行 dashboard-local.yml。GitHub 托管机器准备工具与依赖后离线测试和打包。流程只读仓库，上传 nodekeep-dist.zip、nodekeep-dist.zip.sha256、dist-build-info.txt 三件制品。正式渠道标记不代替独立核验和发布批准。不得用 Vue 的 verify.yml 制品发布 v4。release.yml 保持发布锁定。
+仅在目标仓库 main 上手动运行 dashboard-local.yml。GitHub 托管机器准备工具与依赖后，先在 `Package and officialize offline` 步骤离线打包并转换正式信息，再上传 nodekeep-dist.zip、nodekeep-dist.zip.sha256、dist-build-info.txt 三件制品，最后在 `Test offline after upload` 步骤离线测试。流程只读仓库。正式渠道标记不代替独立核验和发布批准。不得用 Vue 的 verify.yml 制品发布 v4。release.yml 保持发布锁定。
 
 字体只取本仓 v4.0.0-beta.14 的 dist.zip，解包前按 tools/src/bin/nk-dashboard/fonts.rs 中 BETA 核整包 SHA256。若迁仓，新仓没有该附件将直接失败。须先确认授权并在新仓提供同一份已核验附件，或另行审查并修改工作流的来源仓库、标签及附件名。若换包，须重核完整摘要、许可、字体清单和 CSS 提取规则，禁止跳过核验。
