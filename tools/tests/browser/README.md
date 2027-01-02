@@ -90,7 +90,8 @@ success.
    sandbox/kernel denials, counted by target. Distinguish the existing hourly
    updater job from one started by the test. A single launch that runs for more
    than about 20 seconds may produce sandbox denials for a GoogleUpdater launch
-   attempted by the test Chrome; record these blocked attempts as known. An
+   attempted by the test Chrome, including a denied write of an update marker
+   under `~/Library/Google/`; record these blocked attempts as known. An
    update process that actually starts or another anomaly still requires
    stopping under item 5.
 4. **Check crash report file names after every launch**, including internal
@@ -140,8 +141,10 @@ least 5 seconds after the test finishes (at least 20 seconds after the test
 finishes for the settings export/import group, to capture icon-service cache
 cleanup); the `/private/tmp` denial appears
 about 3-4 seconds after launch, and the power-log connection appears when
-Chrome exits. Do not use shell variables, loops or conditional tests in these
-commands.
+Chrome exits. A test that finishes in less than 4 seconds may end before that
+denial appears, so its absence is normal for such a short launch; in that case
+verify the other old restrictions in the same launch (see check 7). Do not use
+shell variables, loops or conditional tests in these commands.
 
 1. List launchd spawns and denied Mach lookups in this launch's time window:
 
@@ -284,7 +287,16 @@ commands.
    ```
 
    You should see at least one `Sandbox: Google Chrome(<test Chrome main
-   PID>) deny(1) file-read-data /private/tmp`. If it is missing, stop.
+   PID>) deny(1) file-read-data /private/tmp`. If it is missing, check the
+   measured `finished in` time. When the test finished in less than 4 seconds
+   (for example the restore-defaults group), no `/private/tmp` denial is
+   normal because Chrome reads that path about 3-4 seconds after launch. In
+   that case check the other old restrictions in the same launch instead: the
+   five service denials in check 5, the `/usr/bin/profiles` denial in check 6,
+   and a `code_sign_clone` write denial (`Sandbox: Google Chrome(<test Chrome
+   main PID>) deny(1) file-write-create .../code_sign_clone...`). If the test
+   ran for at least 4 seconds and the `/private/tmp` denial is missing, or any
+   of those other old restrictions is missing, stop.
 
 8. For settings export or download runs, verify the denied temporary write in
    the owner's Downloads folder:
@@ -317,7 +329,9 @@ file must appear inside the test-created `settings-export-local` directory as
 exactly one parseable `zashboard-settings.json`; stop if it is missing,
 deleted, accompanied by extra files, or only a partial file. If one blocked
 name is requested more than 50 times, or the test takes more than 20 seconds,
-report before continuing.
+report before continuing. A test that runs longer than about 20 seconds may
+also log a denied write of an update marker under `~/Library/Google/`; record
+that blocked attempt as known.
 
 Known expected icon service activity during settings export: test Chrome may
 connect to `com.apple.iconservices` and `com.apple.iconservices.store` only
@@ -469,7 +483,8 @@ Check dropped_events before restarting and again before closing.
 - The version response has a one-second read timeout. A busy machine can cause
   a false failure. Verify cleanup and report it before any newly approved run.
 - A single launch that runs longer than about 20 seconds may log sandbox denials
-  for a GoogleUpdater launch attempted by the test Chrome. Record these blocked
+  for a GoogleUpdater launch attempted by the test Chrome, including a denied
+  write of an update marker under `~/Library/Google/`. Record these blocked
   attempts as known; stop and report if an updater process actually starts or
   any other anomaly appears.
 
@@ -659,8 +674,9 @@ request-history clear for no probe or reconnect request and that no request
 left loopback; scenarios that reload clear the request history only after the
 new document is confirmed, so the period before the reload is not covered by
 that check. A single launch longer than about 20 seconds may log a blocked
-GoogleUpdater launch attempt from the test Chrome; record it as known, and stop
-only if an update process actually starts or another anomaly appears.
+GoogleUpdater launch attempt from the test Chrome, including a denied write of
+an update marker under `~/Library/Google/`; record it as known, and stop only if
+an update process actually starts or another anomaly appears.
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::proxy::proxy_switch_and_disconnect --nocapture
