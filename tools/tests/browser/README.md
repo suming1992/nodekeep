@@ -54,11 +54,10 @@ success.
    times only for `Google/Chrome` and `Microsoft Edge` under
    `~/Library/Application Support`, and `com.google.Chrome.plist` and
    `com.microsoft.edgemac.plist` under `~/Library/Preferences`. For crash
-   reports, record the exact file names as well as the counts; the current
-   baseline is 160 entries in the directory, including one Chrome-related file
-   `ExcUserFault_Google Chrome-2027-01-02-165753.ips` (keep it, do not delete).
-   Compare the name list after each run, not only the total, because the system
-   may clean old records and change the count. You should see: no new crash
+   reports, record the exact file-name list before each launch and keep that
+   baseline list in the launch record. Compare the name list after each run,
+   not only the total count, because the system may clean old records and
+   change the count. You should see: no new crash
    report file name (including any name beginning `ExcUserFault_Google Chrome`),
    no leftover test processes or directories, no listeners on 48100–48199, and
    unchanged modification times for those four
@@ -71,7 +70,10 @@ success.
    and record the output; you should see their process IDs and start times
    (record explicitly if either is absent).
 3. Use `/usr/bin/log show --info --debug` with the run's start and end times;
-   the end time must be at least 5 seconds after the test finishes.
+   the end time must be at least 5 seconds after the test finishes; for the
+   settings export/import group, take it at least 20 seconds after the test
+   finishes, because icon-service cache cleanup can appear about 13 seconds
+   after the icon service starts.
    In zsh, bare `log` can invoke a different command. Before starting, read
    UserNotificationCenter's latest AutomaticTermination record. If present,
    it should show `_kLSApplicationWouldBeTerminatedByTALKey=1`; if it shows
@@ -134,7 +136,9 @@ including `chrome_crashpad_handler`; where a check says "main process ID",
 use only the main Chrome process. The example start and end times below are
 from an earlier run; replace them with this launch's actual start and end
 times. Take the start time about 1 second before launch and the end time at
-least 5 seconds after the test finishes; the `/private/tmp` denial appears
+least 5 seconds after the test finishes (at least 20 seconds after the test
+finishes for the settings export/import group, to capture icon-service cache
+cleanup); the `/private/tmp` denial appears
 about 3-4 seconds after launch, and the power-log connection appears when
 Chrome exits. Do not use shell variables, loops or conditional tests in these
 commands.
@@ -178,11 +182,17 @@ commands.
    `com.google.Chrome` for any blocked service. `CoreServicesUIAgent` must have
    no line naming test Chrome or its connection or request in every run.
    `iconservicesagent` and `iconservicesd` are the intentional icon-service
-   exception: only during settings export may they show test Chrome activity,
-   and the known expected conditions below apply; at any other time a test
-   Chrome PID or connection line requires stopping. An unrelated process's
-   activity can be recorded. Any connection or registration from test Chrome
-   (main process or child process) for a blocked service requires stopping.
+   exception: only during settings export may they show test Chrome
+   connections, and at exit each icon service logs one disconnect line
+   carrying the test Chrome process ID; that disconnect record is normal and
+   does not require stopping. Judge the export connection by the
+   system-log order: the new connection must immediately follow the first
+   `deny(1) file-write-create` line for the Downloads temporary file, less than
+   1 second later. The known expected conditions below apply; at any other
+   time a test Chrome PID or connection line (other than the normal exit
+   disconnect) requires stopping. An unrelated process's activity can be
+   recorded. Any connection or registration from test Chrome (main process or
+   child process) for a blocked service requires stopping.
 
 3. List the service names contacted by this launch's test Chrome:
 
@@ -311,20 +321,36 @@ report before continuing.
 
 Known expected icon service activity during settings export: test Chrome may
 connect to `com.apple.iconservices` and `com.apple.iconservices.store` only
-during an export; it must not contact icon services when no export is running,
-and must not contact any other `com.apple.iconservices.*` name. The icon
-service may already be running, or the system may start one process immediately
-after Chrome requests it; do not end that process. You should see: connections
-only during export and only to those two names; at most one icon service
-process started in response to the Chrome request; zero requests to generate a
-new icon; zero cache entries removed by cleanup; no window or prompt; no new
-crash report file name (including any name beginning
-`ExcUserFault_Google Chrome`); and no ReportCrash or ReportCrashService event.
-Stop if Chrome contacts icon services without an export, contacts any new
-name, starts more than one process, shows a prompt or window, requests
-generation of a new icon, cleanup removes anything other than zero entries,
-any new crash report file name appears, or ReportCrash/ReportCrashService
-starts. `CoreServicesUIAgent` remains forbidden for test Chrome connections.
+during an export. The system log has no explicit export-start line, so judge by
+order: the connection must immediately follow the first
+`deny(1) file-write-create` line for the Downloads temporary file, less than
+1 second later. It must not contact icon services before that denial or when
+no export is running, and must not contact any other
+`com.apple.iconservices.*` name. The icon service may already be running, or
+the system may start one process immediately after Chrome requests it; do not
+end that process. On the service side, `iconservicesagent` and
+`iconservicesd` normally each have one connection line carrying the test
+Chrome process ID; at exit each logs one disconnect line carrying that
+process ID. The disconnect record is normal and does not require stopping.
+You should see: connections only during export, only to those two
+names, and immediately after the first Downloads denial; at most one icon
+service process started in response to the Chrome request; `resulted in Full
+match` in Chrome's icon lookup (an existing icon was used); no `Dispatching
+generation request` line (zero requests to generate a new icon); and either no
+`Garbage collection complete: removed` line or one that removed zero entries
+(this cleanup line can appear about 13 seconds after the icon service starts,
+and may be absent when the icon service was already running); no window or
+prompt; no new crash report file name (including any name beginning
+`ExcUserFault_Google Chrome`); no `Failed to get the icon cache path`; and no
+ReportCrash or ReportCrashService event. Stop if Chrome contacts icon services
+before the first Downloads denial or without an export, contacts any new name,
+starts more than one process, shows a prompt or window, logs
+`Dispatching generation request`, cleanup removes anything other than zero
+entries (`Garbage collection complete: removed` with a non-zero count),
+`Failed to get the icon cache path` appears, any other line names the test
+Chrome process ID on the icon-service side, any new crash report file name
+appears, or ReportCrash/ReportCrashService starts. `CoreServicesUIAgent`
+remains forbidden for test Chrome connections.
 
 Before adding a new kind of action (downloads, uploads, printing, notifications
 and similar), probe it once in a separate approved launch, list every system
@@ -746,7 +772,7 @@ one missing line (or zero) may mean the write succeeded; treat fewer records
 as a possible write and stop. Each export
 also redraws Chrome's Dock icon twice and then creates one Dock bookmark;
 that is known, and a prompt or a settings change requires stopping. The
-launcher change denies only the two isolation-mark services and intentionally
+launcher change denies only the two quarantine services and intentionally
 leaves icon services allowed; if this launcher change is withdrawn, do not run
 this settings export/import group again. A failed download requires stopping and diagnosing whether the test
 library blocked the `blob:` request, the launcher denied a write, or Chrome did
