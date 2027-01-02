@@ -14,7 +14,7 @@ const PROCESS_BLOB: &str = "c5a36df8301d2db169af2d25f701d3b82760dbaf";
 const GET: &str = "tools/src/bin/nk-release/get.rs";
 const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const LAUNCH: &str = "tools/tests/browser/src/launch.rs";
-const LAUNCH_BLOB: &str = "8c78ed23b21b25e6ab114502a0c108b15c347a72";
+const LAUNCH_BLOB: &str = "bd194861391dc8407f9a3690afc9d24c8ef29179";
 const PINS: &[(&str, &str)] = &[
     (LAUNCH, LAUNCH_BLOB),
     ("tools/tests/browser/Cargo.toml", "b695a11e186a5c17627312fa9b75d2e92c77e090"),
@@ -501,6 +501,12 @@ mod tests {
   (global-name-regex #"^com\.apple\.synapse\.")
   (global-name-regex #"^com\.apple\.usernoted\."))
 (deny mach-lookup (xpc-service-name "com.apple.SetStoreUpdateService"))"#,
+            r#"    rules.push_str(r#"(deny mach-lookup
+  (global-name "com.apple.coreservices.quarantine-resolver")
+  (global-name "com.apple.coreservices.code-evaluation")
+  (global-name "com.apple.iconservices")
+  (global-name-regex #"^com\.apple\.iconservices\."))
+"#,
         ] {
             assert!(text.contains(guard), "missing {guard}");
         }

@@ -13,7 +13,13 @@ matches except where marked exact): `com.apple.AuthenticationServicesCore.`,
 `com.apple.CoreLocation.agent` (exact), `com.apple.ctkd.`,
 `com.apple.SafariLaunchAgent`, `com.apple.spotlight.`,
 `com.apple.coreservices.lsuseractivity`, `com.apple.pasteboard.`,
-`com.apple.pbs.`, `com.apple.synapse.`, and `com.apple.usernoted.`. The
+`com.apple.pbs.`, `com.apple.synapse.`, `com.apple.usernoted.`, and
+`com.apple.iconservices.`, plus the exact names
+`com.apple.coreservices.quarantine-resolver`,
+`com.apple.coreservices.code-evaluation`, and `com.apple.iconservices`.
+These newer denials are separate additions and do not block the whole
+`com.apple.coreservices.` prefix, because Chrome startup uses other services
+under it. The
 per-process XPC service `com.apple.SetStoreUpdateService` is denied with an
 `xpc-service-name` filter because it is not a global Mach name. These are
 additions only; existing restrictions are unchanged. GitHub checks only
@@ -153,14 +159,19 @@ commands.
 2. Check service-side connections for all blocked service processes:
 
    ```sh
-   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'process == "AuthenticationServicesAgent" OR process == "SafariLaunchAgent" OR process == "locationd" OR process == "CoreLocationAgent" OR process == "ctkd" OR process == "corespotlightd" OR process == "useractivityd" OR process == "pbs" OR process == "contentlinkingd" OR process == "usernoted" OR process == "pboard"'
+   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'process == "AuthenticationServicesAgent" OR process == "SafariLaunchAgent" OR process == "locationd" OR process == "CoreLocationAgent" OR process == "ctkd" OR process == "corespotlightd" OR process == "useractivityd" OR process == "pbs" OR process == "contentlinkingd" OR process == "usernoted" OR process == "pboard" OR process == "CoreServicesUIAgent" OR process == "iconservicesagent" OR process == "iconservicesd"'
    ```
 
    You should see no line naming the test Chrome main process ID or any child
    process ID, or recording a connection or registration from
-   `com.google.Chrome`. An unrelated process's activity can be recorded. Any
-   connection or registration from test Chrome (main process or child
-   process) requires stopping.
+   `com.google.Chrome`. This includes `CoreServicesUIAgent`,
+   `iconservicesagent`, and `iconservicesd`: none of them may show a test
+   Chrome process ID or connection. Existing icon services may already be
+   running, so even when no new process appears, these service-side records
+   must be checked; do not judge only by whether a new process started. An
+   unrelated process's activity can be recorded. Any connection or
+   registration from test Chrome (main process or child process) requires
+   stopping.
 
 3. List the service names contacted by this launch's test Chrome:
 
@@ -193,9 +204,12 @@ commands.
    (`com.apple.CoreAuthentication.agent`,
    `com.apple.CoreAuthentication.agent.libxpc`, `com.apple.SecurityServer`,
    `com.apple.securityd.xpc`, `com.apple.trustd.agent`,
-   `com.apple.keychainsharingmessagingd`, `com.apple.security.kcsharing`);
-   blocked names may appear in connection attempts and denial records but must
-   never be connected. Cross-check with checks 1 and 2.
+   `com.apple.keychainsharingmessagingd`, `com.apple.security.kcsharing`),
+   together with `com.apple.coreservices.quarantine-resolver`,
+   `com.apple.coreservices.code-evaluation`, `com.apple.iconservices` and
+   `com.apple.iconservices.*`; blocked names may appear in connection attempts
+   and denial records but must never be connected. Cross-check with checks 1
+   and 2.
 
 4. Check Chrome-side failure records for blocked service attempts:
 
@@ -207,7 +221,12 @@ commands.
    for each blocked attempt: pair every `activating connection` line for a
    blocked name with its following failure line. `CoreLocation.agent` does
    not write an activating line; its attempt appears in the launchd denied
-   lookup from check 1. If any blocked attempt has no failure record, stop.
+   lookup from check 1. The newer blocked names
+   (`com.apple.coreservices.quarantine-resolver`,
+   `com.apple.coreservices.code-evaluation`, `com.apple.iconservices` and
+   `com.apple.iconservices.*`) follow the same rule: every attempt must have a
+   failure record, and a name that is never asked for is recorded as normal.
+   If any blocked attempt has no failure record, stop.
    The launchd denied-lookup count alone does not prove blocking.
 
 5. Verify the five existing service denials are still present under the test
@@ -243,11 +262,41 @@ commands.
    You should see at least one `Sandbox: Google Chrome(<test Chrome main
    PID>) deny(1) file-read-data /private/tmp`. If it is missing, stop.
 
+8. For settings export or download runs, verify the denied temporary write in
+   the owner's Downloads folder:
+
+   ```sh
+   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'eventMessage CONTAINS "deny(1) file-write-create" AND eventMessage CONTAINS "/Users/apple/Downloads/.com.google.Chrome."'
+   ```
+
+   You should see one `Sandbox: Google Chrome(<test Chrome main PID>)
+   deny(1) file-write-create /Users/apple/Downloads/.com.google.Chrome.*`
+   line per export. Chrome first tries to create its temporary download file
+   in the owner's Downloads folder, and the launcher denies it, so nothing is
+   written and no content can be read. This write restriction must remain.
+   Do not inspect the owner's Downloads folder. Stop if there are more denial
+   lines than exports, any read or other action on that path, or a write
+   without a denial record.
+
 Known expected query: test Chrome (main process and child processes) may query
 camera and microphone authorization status (about two queries each near launch
 or exit). This is only a status query: no request, no prompt, and no device
 opened. The system may record the query under the program that started the
 test, such as Orca. If a request, prompt, or opened device appears, stop.
+
+Known expected Dock activity during settings export: for each export, Chrome
+redraws its own Dock icon twice and then the Dock creates one bookmark. This is
+known; a prompt or a settings change requires stopping. For each export, the
+file must appear inside the test-created `settings-export-local` directory as
+exactly one parseable `zashboard-settings.json`; stop if it is missing,
+deleted, accompanied by extra files, or only a partial file. If one blocked
+name is requested more than 50 times, or the test takes more than 20 seconds,
+report before continuing.
+
+Before adding a new kind of action (downloads, uploads, printing, notifications
+and similar), probe it once in a separate approved launch, list every system
+service it brings up, and decide which names to deny before writing the full
+test.
 
 Count failure records per blocked name. A count above 50 for one name
 indicates repeated retries; stop and inspect (page-heavy runs can have dozens
@@ -652,8 +701,18 @@ action. The tests set `Browser.setDownloadBehavior` to the test-created export
 subdirectory, verify the file appears there with the expected settings and no
 backend address or password, then turn downloads off (deny behavior) and
 remove the file. The launcher denies writes outside the temporary profile and sets
-`HOME`/`TMPDIR` to it, so the owner's Downloads folder is never used or
-inspected. A failed download requires stopping and diagnosing whether the test
+`HOME`/`TMPDIR` to it. During export Chrome first tries to create a temporary
+file in the owner's Downloads folder
+(`/Users/apple/Downloads/.com.google.Chrome.*`); the launcher denies that
+write, nothing is written, and the owner's Downloads folder must never be
+inspected. This write restriction must remain: stop if a write succeeds or
+any content is read, if there are more denial records than exports, or if a
+write happens without a denial record. Each export should have one
+corresponding `deny(1) file-write-create` record for that path. Each export
+also redraws Chrome's Dock icon twice and then creates one Dock bookmark;
+that is known, and a prompt or a settings change requires stopping. If this
+launcher change is withdrawn, do not run this settings export/import group
+again. A failed download requires stopping and diagnosing whether the test
 library blocked the `blob:` request, the launcher denied a write, or Chrome did
 not download; existing interception rules must not be changed without review.
 The failure diagnosis also lists names in the test-created export subdirectory
