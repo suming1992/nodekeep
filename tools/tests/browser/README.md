@@ -371,9 +371,9 @@ threshold, report before continuing:
 | `proxy_layout_search_mobile_and_options` | 3.9-8.1 seconds | 12 seconds |
 | `proxy_speed_tests` | 10.2-10.4 seconds | 15 seconds |
 | `proxy_switch_and_disconnect` | 15.4-16.0 seconds | 20 seconds |
-| `settings_backends` | no earlier value | report if above 20 seconds |
-| `settings_export_import` | no earlier value | report if above 20 seconds |
-| `settings_reset_defaults` | no earlier value | report if above 20 seconds |
+| `settings_backends` | 13.28-13.69 seconds | 20 seconds |
+| `settings_export_import` | 4.08-4.73 seconds | 12 seconds |
+| `settings_reset_defaults` | 2.61-2.88 seconds | 10 seconds |
 
 For the two possibly already-running system processes, record their process
 IDs and start times before launch, do not end or stop them, and compare after
