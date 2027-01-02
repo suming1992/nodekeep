@@ -893,3 +893,719 @@ pub(crate) fn run_proxy_case(
 ) -> Result<()> {
     run_case_with(b, site, state, viewport, "#/proxies", true, extra_settings, scenario)
 }
+
+// Settings-page additions. Existing helpers above are left untouched.
+use crate::cdp::settings_test_fs;
+use std::path::PathBuf;
+
+pub(crate) const SETTINGS_METHODS: &[&str] = &[
+    "GetVersion", "SubscribeGroups", "SubscribeOutbounds", "SubscribeStatus",
+    "SubscribeConnections", "SubscribeLog",
+];
+
+#[derive(Clone, Copy)]
+pub(crate) struct SettingsSecond {
+    pub(crate) token: &'static str,
+    pub(crate) password: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) seed: bool,
+    pub(crate) active: bool,
+}
+
+pub(crate) enum SettingsEnd {
+    Online,
+    Setup,
+}
+
+pub(crate) struct SettingsSetup {
+    pub(crate) route: &'static str,
+    pub(crate) extra_settings: &'static [(&'static str, &'static str)],
+    pub(crate) second: Option<SettingsSecond>,
+    pub(crate) end: SettingsEnd,
+    pub(crate) allowed_9090: (usize, usize),
+    pub(crate) uses_download: bool,
+}
+
+pub(crate) fn run_settings_case(
+    b: &mut Browser,
+    site: &Arc<Site>,
+    state: mock::State,
+    setup: SettingsSetup,
+    scenario: impl FnOnce(
+        &mut Browser, &Page, &mock::Mock, Option<&mock::Mock>, &str, usize,
+    ) -> Result<Expected>,
+) -> Result<()> {
+    let dropped_start = b.dropped_events();
+    let primary = mock::Mock::mounted(state, None, "/edge")?;
+    let second = match setup.second {
+        Some(spec) => {
+            let mut st = mock::State::default();
+            st.token = Some(spec.token.into());
+            Some((mock::Mock::start(st, None)?, spec))
+        }
+        None => None,
+    };
+    let primary_pusher = StatusPusher::start(primary.state.clone());
+    let second_pusher = second.as_ref().map(|(m, _)| StatusPusher::start(m.state.clone()));
+    let files = site.clone();
+    let host = Server::serve(None, move |request| {
+        if request.path == "/seed" {
+            Response::new(200, "text/html", "<title>Seed</title>")
+        } else {
+            files.file(&request.path, false)
+        }
+    })?;
+    let origin = host.url();
+    let p = b.restricted_page()?;
+    b.stable_display(&p)?;
+    let result = (|| -> Result<Expected> {
+        b.goto(&p, &format!("{origin}/seed"))?;
+        b.wait(&p, "title")?;
+        let mut backends = vec![json!({
+            "id": "synthetic-backend",
+            "endpoint": format!("http://127.0.0.1:{}/edge", primary.server.port),
+            "label": "Synthetic",
+            "password": SYNTHETIC_SECRET,
+        })];
+        let mut active = "synthetic-backend".to_string();
+        if let Some((m, spec)) = second.as_ref() {
+            if spec.seed {
+                backends.push(json!({
+                    "id": "second-backend",
+                    "endpoint": format!("http://127.0.0.1:{}", m.server.port),
+                    "label": spec.label,
+                    "password": spec.password,
+                }));
+                if spec.active {
+                    active = "second-backend".into();
+                }
+            }
+        }
+        let prefs = json!({
+            "language": "English",
+            "theme": "Light",
+            "backends": backends,
+            "active_id": active,
+            "imported": true,
+            "backends_imported": true,
+        });
+        let mut stored = BTreeMap::new();
+        stored.insert("nodekeep-rust-b/preferences-v1", prefs.to_string());
+        stored.insert("nodekeep-rust-b/proxies-v1/auto-ip-check".into(), "false".into());
+        stored.insert("nodekeep-rust-b/proxies-v1/auto-connection-check".into(), "false".into());
+        for (key, value) in setup.extra_settings {
+            stored.insert((*key).into(), (*value).into());
+        }
+        let raw = serde_json::to_string(&stored)?;
+        b.store(&p, &origin, "nodekeep-rust-b/settings-v2", &raw)?;
+        b.goto(&p, &format!("{origin}/{}", setup.route))?;
+        b.wait(&p, "#app[data-running]:not([hidden])")?;
+        b.wait(&p, "#connection-status[data-phase=online]")?;
+        if active == "second-backend" {
+            wait_streams(&second.as_ref().unwrap().0)?;
+        } else {
+            wait_streams(&primary)?;
+        }
+        verify_restricted_n(b, &p, 2)?;
+        wait_attr(b, &p, "html", "data-offline", "unavailable")?;
+        let release = b.attr(&p, "html", "data-release")?.unwrap_or_default();
+        check(
+            release == site.release()?,
+            format!("displayed release {release:?} does not match package {:?}", site.release()?),
+        )?;
+        clear_requests(&primary)?;
+        if let Some((m, _)) = second.as_ref() {
+            clear_requests(m)?;
+        }
+        let event_mark = b.events(&p).len();
+        let expected = scenario(
+            b,
+            &p,
+            &primary,
+            second.as_ref().map(|(m, _)| m),
+            &origin,
+            event_mark,
+        )?;
+        match setup.end {
+            SettingsEnd::Online => {
+                b.wait(&p, "#connection-status[data-phase=online]")?;
+            }
+            SettingsEnd::Setup => {
+                b.wait(&p, "#be-setup #backend-form")?;
+                let manager = b.node(&p, "#be-manager[open]")?;
+                check(manager == 0, format!("backend manager still open on setup page: node={manager}"))?;
+            }
+        }
+        let recovery = b.node(&p, "#recovery[data-failure]:not([hidden])")?;
+        check(recovery == 0, format!("recovery screen is visible: node={recovery}"))?;
+        verify_restricted_n(b, &p, expected.documents)?;
+        let events = b.events(&p);
+        check(events.len() < 4096, format!("page event buffer too full: {}", events.len()))?;
+        check_settings_external_requests(&events, setup.allowed_9090)?;
+        {
+            let state = primary.state.lock().map_err(|_| state_poisoned())?;
+            let extra: Vec<&str> = state.requests.iter()
+                .filter(|r| !expected.methods.contains(&r.method.as_str()))
+                .map(|r| r.method.as_str())
+                .collect();
+            check(extra.is_empty(), format!("unexpected primary mock requests: {extra:?}"))?;
+        }
+        if let Some((m, _)) = second.as_ref() {
+            let state = m.state.lock().map_err(|_| state_poisoned())?;
+            let extra: Vec<&str> = state.requests.iter()
+                .filter(|r| !expected.methods.contains(&r.method.as_str()))
+                .map(|r| r.method.as_str())
+                .collect();
+            check(extra.is_empty(), format!("unexpected second mock requests: {extra:?}"))?;
+        }
+        match &expected.disconnects {
+            ExpectedDisconnects::None => {}
+            ExpectedDisconnects::Single(id, status) => recheck_single_close(&primary, id, *status)?,
+            ExpectedDisconnects::Two(ids) => recheck_two_closes(&primary, ids)?,
+            ExpectedDisconnects::All => recheck_close_all(&primary)?,
+            ExpectedDisconnects::Calls { .. } => {
+                return Err(bad("settings cases must not use ExpectedDisconnects::Calls"));
+            }
+        }
+        let dropped = b.dropped_events().saturating_sub(dropped_start);
+        check(dropped == 0, format!("dropped CDP events in this scenario: {dropped}"))?;
+        println!(
+            "case-ready origin={origin} release={} events={}",
+            site.release()?, events.len()
+        );
+        Ok(expected)
+    })();
+    let clear_download = if setup.uses_download {
+        b.clear_settings_download_dir()
+    } else {
+        Ok(())
+    };
+    let close_result = b.close_page(p);
+    drop(second_pusher);
+    drop(primary_pusher);
+    drop(host);
+    drop(second);
+    drop(primary);
+    result?;
+    close_result?;
+    clear_download?;
+    Ok(())
+}
+
+pub(crate) fn prepare_settings_dirs() -> Result<()> {
+    settings_test_fs::create_settings_dirs()?;
+    Ok(())
+}
+
+pub(crate) fn settings_profile_root() -> Result<PathBuf> {
+    settings_test_fs::profile_root()
+}
+
+pub(crate) fn verify_settings_profile_removed(root: &PathBuf) -> Result<()> {
+    settings_test_fs::profile_removed(root)
+}
+
+pub(crate) fn clear_settings_export_file() -> Result<()> {
+    settings_test_fs::remove_file_if_exists(
+        settings_test_fs::EXPORT_DIR,
+        settings_test_fs::EXPORT_FILE,
+    )
+}
+
+pub(crate) fn wait_settings_export_file() -> Result<String> {
+    let dir = settings_test_fs::owned_dir(settings_test_fs::EXPORT_DIR)?;
+    let path = dir.join(settings_test_fs::EXPORT_FILE);
+    let mut last = String::from("missing");
+    wait_for(Duration::from_secs(10), Duration::from_millis(50), || {
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                last = "missing".into();
+                Ok(false)
+            }
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    last = "not a regular file".into();
+                    return Ok(false);
+                }
+                match std::fs::read_to_string(&path) {
+                    Ok(text) if serde_json::from_str::<Value>(&text).is_ok() => {
+                        last = format!("valid bytes={}", text.len());
+                        Ok(true)
+                    }
+                    Ok(text) => {
+                        last = format!("incomplete json bytes={}", text.len());
+                        Ok(false)
+                    }
+                    Err(_) => {
+                        last = "read pending".into();
+                        Ok(false)
+                    }
+                }
+            }
+            Err(_) => {
+                last = "metadata pending".into();
+                Ok(false)
+            }
+        }
+    }).map_err(|e| bad(&format!("waiting for exported settings file: {last}: {e}")))?;
+    let mut names: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    check(
+        names == vec![settings_test_fs::EXPORT_FILE.to_string()],
+        format!("settings export directory has unexpected entries: {names:?}"),
+    )?;
+    let bytes = settings_test_fs::read_file(
+        settings_test_fs::EXPORT_DIR,
+        settings_test_fs::EXPORT_FILE,
+    )?;
+    String::from_utf8(bytes).map_err(|_| bad("export file is not utf-8"))
+}
+
+pub(crate) fn write_settings_fixture(name: &str, text: &str) -> Result<()> {
+    settings_test_fs::write_file(settings_test_fs::FIXTURES_DIR, name, text.as_bytes())?;
+    Ok(())
+}
+
+pub(crate) fn copy_export_to_fixture(name: &str) -> Result<()> {
+    let bytes = settings_test_fs::read_file(
+        settings_test_fs::EXPORT_DIR,
+        settings_test_fs::EXPORT_FILE,
+    )?;
+    settings_test_fs::write_file(settings_test_fs::FIXTURES_DIR, name, &bytes)?;
+    Ok(())
+}
+
+pub(crate) fn remove_settings_fixture(name: &str) -> Result<()> {
+    settings_test_fs::remove_file_if_exists(settings_test_fs::FIXTURES_DIR, name)
+}
+
+#[derive(Clone)]
+pub(crate) struct StoredBackend {
+    pub id: String,
+    pub endpoint: String,
+    pub label: Option<String>,
+    password: String,
+}
+
+impl StoredBackend {
+    pub(crate) fn password_matches(&self, expected: &str) -> bool {
+        self.password == expected
+    }
+}
+
+impl std::fmt::Debug for StoredBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredBackend")
+            .field("id", &self.id)
+            .field("endpoint", &self.endpoint)
+            .field("label", &self.label)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct StoredPrefs {
+    pub active_id: Option<String>,
+    pub backends: Vec<StoredBackend>,
+    pub has_language: bool,
+    pub has_theme: bool,
+}
+
+pub(crate) fn stored_prefs(b: &mut Browser, p: &Page, origin: &str) -> Result<StoredPrefs> {
+    let map = stored_map(b, p, origin)?;
+    let raw = map
+        .get("nodekeep-rust-b/preferences-v1")
+        .ok_or_else(|| bad("missing preferences-v1"))?;
+    let value: Value = serde_json::from_str(raw).map_err(|_| bad("invalid preferences-v1 JSON"))?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| bad("preferences-v1 is not an object"))?;
+    let mut backends = Vec::new();
+    for item in obj
+        .get("backends")
+        .and_then(Value::as_array)
+        .ok_or_else(|| bad("preferences-v1 backends missing"))?
+    {
+        backends.push(StoredBackend {
+            id: item["id"].as_str().unwrap_or_default().to_owned(),
+            endpoint: item["endpoint"].as_str().unwrap_or_default().to_owned(),
+            label: item["label"].as_str().map(str::to_owned),
+            password: item["password"].as_str().unwrap_or_default().to_owned(),
+        });
+    }
+    Ok(StoredPrefs {
+        active_id: obj.get("active_id").and_then(Value::as_str).map(str::to_owned),
+        backends,
+        has_language: obj.contains_key("language"),
+        has_theme: obj.contains_key("theme"),
+    })
+}
+
+pub(crate) fn wait_stored_prefs(
+    b: &mut Browser,
+    p: &Page,
+    origin: &str,
+    what: &str,
+    mut ready: impl FnMut(&StoredPrefs) -> bool,
+) -> Result<StoredPrefs> {
+    let mut last = String::from("<no observation>");
+    wait_for(Duration::from_secs(10), Duration::from_millis(50), || {
+        let prefs = stored_prefs(b, p, origin)?;
+        let ok = ready(&prefs);
+        last = format!("{prefs:?}");
+        Ok(ok)
+    }).map_err(|e| bad(&format!("waiting for preferences ({what}): {last}: {e}")))?;
+    stored_prefs(b, p, origin)
+}
+
+pub(crate) fn raw_settings_snapshot(b: &mut Browser, p: &Page, origin: &str) -> Result<String> {
+    let outer = b.storage(p, origin)?;
+    outer
+        .get("nodekeep-rust-b/settings-v2")
+        .cloned()
+        .ok_or_else(|| bad("missing settings-v2 storage"))
+}
+
+pub(crate) fn check_settings_unchanged(before: &str, after: &str, what: &str) -> Result<()> {
+    check(
+        before == after,
+        format!(
+            "{what}: settings-v2 changed (before bytes={}, after bytes={})",
+            before.len(), after.len()
+        ),
+    )
+}
+
+const SETTINGS_9090_URL: &str = "http://127.0.0.1:9090/daemon.StartedService/GetVersion";
+
+fn settings_url_allowed(url: &str) -> bool {
+    if let Some(rest) = url
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| url.strip_prefix("ws://127.0.0.1:"))
+    {
+        let port = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        return port.len() == 5
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|p| (48100..=48199).contains(&p));
+    }
+    url.starts_with("data:") || url.starts_with("blob:") || url.starts_with("about:")
+}
+
+fn settings_9090_request_id(event: &Value) -> Option<String> {
+    if event["method"] != "Network.requestWillBeSent"
+        || event["params"]["request"]["method"] != "POST"
+        || event["params"]["request"]["url"] != SETTINGS_9090_URL
+    {
+        return None;
+    }
+    Some(event["params"]["requestId"].as_str().unwrap_or_default().to_owned())
+}
+
+pub(crate) fn wait_settings_9090_request(b: &mut Browser, p: &Page, expected: usize) -> Result<()> {
+    let mut last = String::from("<no observation>");
+    wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
+        let events = b.events(p);
+        let ids: Vec<String> = events.iter().filter_map(settings_9090_request_id).collect();
+        let blocked = events.iter().filter(|event| {
+            event["method"] == "Network.loadingFailed"
+                && event["params"]["errorText"].as_str().is_some_and(|s| {
+                    s.to_ascii_uppercase().contains("BLOCKED")
+                })
+                && ids.contains(&event["params"]["requestId"].as_str().unwrap_or_default().to_owned())
+        }).count();
+        last = format!("9090 requests={} blocked={}", ids.len(), blocked);
+        Ok(ids.len() == expected && blocked == expected)
+    }).map_err(|e| bad(&format!("waiting for blocked 9090 request: {last}: {e}")))?;
+    Ok(())
+}
+
+pub(crate) fn check_settings_external_requests(
+    events: &[Value],
+    allowed_9090: (usize, usize),
+) -> Result<()> {
+    let mut request_ids: Vec<String> = Vec::new();
+    let mut paused = 0usize;
+    let mut blocked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for event in events {
+        let method = event["method"].as_str().unwrap_or("");
+        if method == "Network.loadingFailed" {
+            if event["params"]["errorText"].as_str().is_some_and(|s| {
+                s.to_ascii_uppercase().contains("BLOCKED")
+            }) && let Some(id) = event["params"]["requestId"].as_str() {
+                blocked.insert(id.to_owned());
+            }
+            continue;
+        }
+        let mut urls: Vec<&str> = Vec::new();
+        if let Some(url) = event["params"]["request"]["url"].as_str() {
+            urls.push(url);
+        }
+        if let Some(url) = event["params"]["url"].as_str() {
+            urls.push(url);
+        }
+        for url in urls {
+            if url == SETTINGS_9090_URL {
+                if method == "Network.requestWillBeSent" && event["params"]["request"]["method"] == "POST" {
+                    request_ids.push(event["params"]["requestId"].as_str().unwrap_or_default().to_owned());
+                } else if method == "Fetch.requestPaused" {
+                    paused += 1;
+                } else {
+                    return Err(bad(&format!("unexpected 9090 request event {method}")));
+                }
+            } else if !settings_url_allowed(url) {
+                return Err(bad(&format!("non-loopback request from event {method}: {url}")));
+            }
+        }
+    }
+    if paused != request_ids.len() {
+        return Err(bad(&format!(
+            "9090 request/paused count mismatch: request={} paused={}",
+            request_ids.len(), paused
+        )));
+    }
+    if request_ids.len() < allowed_9090.0 || request_ids.len() > allowed_9090.1 {
+        return Err(bad(&format!(
+            "9090 request count {} outside expected {}..={}",
+            request_ids.len(), allowed_9090.0, allowed_9090.1
+        )));
+    }
+    for id in &request_ids {
+        if !blocked.contains(id) {
+            return Err(bad("9090 request was not blocked by the test library"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub(crate) struct SettingsEndpoint<'a> {
+    pub mock: &'a mock::Mock,
+    pub base: String,
+}
+
+#[derive(Clone)]
+pub(crate) struct OtherRule {
+    pub url: String,
+    pub min: usize,
+    pub max: usize,
+}
+
+fn service_method_from_prefix(url: &str, prefix: &str) -> Option<String> {
+    let rest = url.strip_prefix(prefix)?;
+    let method = rest.split(['?', '#']).next()?;
+    if method.is_empty() || method.contains('/') {
+        return None;
+    }
+    Some(method.to_owned())
+}
+
+fn browser_service_calls(
+    b: &Browser,
+    p: &Page,
+    mark: usize,
+    endpoints: &[SettingsEndpoint<'_>],
+) -> Result<(Vec<BTreeMap<String, usize>>, Vec<String>)> {
+    let events = b.events(p);
+    let slice = events.get(mark..).unwrap_or(&[]);
+    let mut maps: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new(); endpoints.len()];
+    let mut other: Vec<String> = Vec::new();
+    for event in slice {
+        let method = event["method"].as_str().unwrap_or("");
+        if method == "Network.requestWillBeSent" {
+            if event["params"]["request"]["method"].as_str() != Some("POST") {
+                continue;
+            }
+            let Some(url) = event["params"]["request"]["url"].as_str() else { continue };
+            let mut matched = None;
+            for (i, endpoint) in endpoints.iter().enumerate() {
+                let prefix = format!("{}/daemon.StartedService/", endpoint.base);
+                if let Some(name) = service_method_from_prefix(url, &prefix) {
+                    matched = Some((i, name));
+                    break;
+                }
+            }
+            if let Some((i, name)) = matched {
+                *maps[i].entry(name).or_insert(0) += 1;
+            } else if url.contains("/daemon.StartedService/") {
+                other.push(url.to_owned());
+            }
+        } else if method == "Network.webSocketCreated" {
+            let Some(url) = event["params"]["url"].as_str() else { continue };
+            let mut matched = None;
+            for (i, endpoint) in endpoints.iter().enumerate() {
+                let ws_base = endpoint.base.replacen("http://", "ws://", 1);
+                let prefix = format!("{}/daemon.StartedService/", ws_base);
+                if let Some(name) = service_method_from_prefix(url, &prefix) {
+                    matched = Some((i, name));
+                    break;
+                }
+            }
+            if let Some((i, name)) = matched {
+                *maps[i].entry(name).or_insert(0) += 1;
+            } else if url.contains("/daemon.StartedService/") {
+                other.push(url.to_owned());
+            }
+        }
+    }
+    Ok((maps, other))
+}
+
+pub(crate) fn check_browser_vs_mock(
+    b: &Browser,
+    p: &Page,
+    mark: usize,
+    endpoints: &[SettingsEndpoint<'_>],
+    other: &[OtherRule],
+    what: &str,
+) -> Result<()> {
+    let mut last = String::from("<no observation>");
+    let matched = wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
+        let mut mock_maps: Vec<BTreeMap<String, usize>> = Vec::new();
+        for endpoint in endpoints {
+            let state = endpoint.mock.state.lock().map_err(|_| state_poisoned())?;
+            let mut map = BTreeMap::new();
+            let mut pending = 0usize;
+            for row in &state.requests {
+                if row.status.is_none() {
+                    pending += 1;
+                    continue;
+                }
+                *map.entry(row.method.clone()).or_insert(0) += 1;
+            }
+            if pending > 0 {
+                last = format!("mock has {pending} pending request(s)");
+                return Ok(false);
+            }
+            mock_maps.push(map);
+        }
+        let (browser_maps, other_urls) = browser_service_calls(b, p, mark, endpoints)?;
+        if browser_maps != mock_maps {
+            last = format!("browser={browser_maps:?} mock={mock_maps:?}");
+            return Ok(false);
+        }
+        let mut counts = vec![0usize; other.len()];
+        for url in &other_urls {
+            let Some(i) = other.iter().position(|rule| &rule.url == url) else {
+                return Err(bad(&format!("unexpected browser service request {url}")));
+            };
+            counts[i] += 1;
+        }
+        for (i, rule) in other.iter().enumerate() {
+            if counts[i] < rule.min || counts[i] > rule.max {
+                last = format!(
+                    "other rule {} count {} outside {}..={}",
+                    rule.url, counts[i], rule.min, rule.max
+                );
+                return Ok(false);
+            }
+        }
+        last = format!("browser={browser_maps:?} mock={mock_maps:?} other={counts:?}");
+        Ok(true)
+    });
+    if matched.is_ok() {
+        Ok(())
+    } else {
+        Err(bad(&format!("{what}: browser/mock request lists differ; last seen: {last}")))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ReqExpect {
+    pub method: &'static str,
+    pub websocket: bool,
+    pub authorized: bool,
+    pub status: u16,
+    pub min: usize,
+    pub max: usize,
+}
+
+pub(crate) fn check_mock_requests(
+    mock: &mock::Mock,
+    expected: &[ReqExpect],
+    what: &str,
+) -> Result<()> {
+    wait_cond(
+        || {
+            let state = mock.state.lock().map_err(|_| state_poisoned())?;
+            let pending = state.requests.iter().filter(|r| r.status.is_none()).count();
+            Ok((pending == 0, format!("pending mock requests={pending}")))
+        },
+        &format!("{what}: mock requests settled"),
+    )?;
+    let state = mock.state.lock().map_err(|_| state_poisoned())?;
+    let mut counts: Vec<usize> = vec![0; expected.len()];
+    for row in &state.requests {
+        let Some(status) = row.status else {
+            return Err(bad(&format!("{what}: request without final status")));
+        };
+        let matched = expected.iter().position(|e| {
+            e.method == row.method
+                && e.websocket == row.websocket
+                && e.authorized == row.authorized
+                && e.status == status
+        });
+        let Some(index) = matched else {
+            return Err(bad(&format!(
+                "{what}: unexpected mock request {} websocket={} authorized={} status={}",
+                row.method, row.websocket, row.authorized, status
+            )));
+        };
+        counts[index] += 1;
+    }
+    for (index, rule) in expected.iter().enumerate() {
+        let count = counts[index];
+        if count < rule.min || count > rule.max {
+            return Err(bad(&format!(
+                "{what}: {} websocket={} authorized={} status={} count {} outside {}..={}",
+                rule.method, rule.websocket, rule.authorized, rule.status, count, rule.min, rule.max
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn settings_opens(mock: &mock::Mock) -> Result<BTreeMap<String, usize>> {
+    let state = mock.state.lock().map_err(|_| state_poisoned())?;
+    Ok(STREAM_METHODS.iter().map(|method| {
+        ((*method).to_owned(), *state.opens.get(*method).unwrap_or(&0))
+    }).collect())
+}
+
+pub(crate) fn wait_settings_opens_after(
+    mock: &mock::Mock,
+    before: &BTreeMap<String, usize>,
+    what: &str,
+) -> Result<()> {
+    wait_cond(
+        || {
+            let state = mock.state.lock().map_err(|_| state_poisoned())?;
+            let rows: Vec<(&str, usize, usize)> = STREAM_METHODS.iter().map(|method| {
+                let now = *state.opens.get(*method).unwrap_or(&0);
+                let was = *before.get(*method).unwrap_or(&0);
+                (*method, was, now)
+            }).collect();
+            let ok = rows.iter().all(|(_, was, now)| now > was);
+            Ok((ok, format!("stream opens (method, before, now)={rows:?}")))
+        },
+        what,
+    )
+}
+
+pub(crate) fn wait_settings_reload(
+    b: &mut Browser,
+    p: &Page,
+    mock: &mock::Mock,
+    documents: usize,
+    before: &BTreeMap<String, usize>,
+) -> Result<()> {
+    verify_restricted_n(b, p, documents)?;
+    b.wait(p, "#app[data-running]:not([hidden])")?;
+    b.wait(p, "#connection-status[data-phase=online]")?;
+    wait_attr(b, p, "html", "data-offline", "unavailable")?;
+    wait_settings_opens_after(mock, before, "reloaded page opened new streams")?;
+    Ok(())
+}

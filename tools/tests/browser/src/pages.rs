@@ -3,6 +3,7 @@
 mod common;
 #[path="pages/proxy.rs"]
 mod proxy;
+#[path="pages/settings.rs"] mod settings;
 use super::*;
 use common::*;
 use std::sync::Arc;

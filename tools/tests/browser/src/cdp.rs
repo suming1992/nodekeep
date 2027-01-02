@@ -913,3 +913,301 @@ impl Browser {
         self.mouse(p,json!({"type":"mouseMoved","x":left+x,"y":top+y}))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod settings_test_fs {
+    use super::*;
+    use std::{
+        collections::BTreeSet,
+        fs::{self, DirBuilder, OpenOptions},
+        io::Write,
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        path::{Path, PathBuf},
+        sync::{Mutex, OnceLock},
+    };
+
+    pub(crate) const EXPORT_DIR: &str = "settings-export-local";
+    pub(crate) const FIXTURES_DIR: &str = "settings-fixtures-local";
+    pub(crate) const EXPORT_FILE: &str = "zashboard-settings.json";
+
+    unsafe extern "C" {
+        fn getuid() -> u32;
+    }
+
+    fn current_uid() -> u32 {
+        unsafe { getuid() }
+    }
+
+    fn valid_dir_name(name: &str) -> Result<()> {
+        if name.is_empty()
+            || name.len() > 80
+            || name.starts_with('.')
+            || name.bytes().any(|b| !(b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        {
+            return Err(bad("invalid settings test directory name"));
+        }
+        Ok(())
+    }
+
+    fn valid_file_name(name: &str) -> Result<()> {
+        if name.is_empty()
+            || name.len() > 120
+            || name == "."
+            || name == ".."
+            || name.starts_with('.')
+            || name.bytes().any(|b| !(b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.'))
+        {
+            return Err(bad("invalid settings test file name"));
+        }
+        Ok(())
+    }
+
+    fn created_dirs() -> &'static Mutex<BTreeSet<PathBuf>> {
+        static CREATED: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
+        CREATED.get_or_init(|| Mutex::new(BTreeSet::new()))
+    }
+
+    pub(crate) fn profile_root() -> Result<PathBuf> {
+        let prefix = format!("nodekeep-test-{}-", std::process::id());
+        let mut found = Vec::new();
+        for entry in fs::read_dir("/private/tmp")? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|s| s.starts_with(&prefix)) {
+                found.push(entry.path());
+            }
+        }
+        if found.len() != 1 {
+            return Err(bad(&format!(
+                "expected exactly one test profile for pid, found {}",
+                found.len()
+            )));
+        }
+        let root = found.pop().unwrap();
+        let meta = fs::symlink_metadata(&root)?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+            return Err(bad("test profile is not a real directory"));
+        }
+        if meta.uid() != current_uid() {
+            return Err(bad("test profile is not owned by current user"));
+        }
+        let mode = meta.mode() & 0o777;
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            return Err(bad("test profile permissions are not owner-only 0700-style"));
+        }
+        let canonical = fs::canonicalize(&root)?;
+        if canonical.parent() != Some(Path::new("/private/tmp")) {
+            return Err(bad("test profile outside /private/tmp"));
+        }
+        if !canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|s| s.starts_with(&prefix))
+        {
+            return Err(bad("test profile name does not match pid"));
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn create_dir(name: &str) -> Result<PathBuf> {
+        valid_dir_name(name)?;
+        let root = profile_root()?;
+        let path = root.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Err(bad("settings test subdirectory already exists")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        builder.create(&path)?;
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink()
+            || !meta.file_type().is_dir()
+            || meta.uid() != current_uid()
+        {
+            return Err(bad("new settings test subdirectory metadata mismatch"));
+        }
+        let mode = meta.mode() & 0o777;
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            return Err(bad("new settings test subdirectory permissions mismatch"));
+        }
+        let canonical = fs::canonicalize(&path)?;
+        if canonical.parent() != Some(root.as_path()) {
+            return Err(bad("settings test subdirectory escaped profile"));
+        }
+        created_dirs()
+            .lock()
+            .map_err(|_| bad("settings test dir lock poisoned"))?
+            .insert(canonical.clone());
+        Ok(canonical)
+    }
+
+    pub(crate) fn create_settings_dirs() -> Result<(PathBuf, PathBuf)> {
+        let export = create_dir(EXPORT_DIR)?;
+        let fixtures = match create_dir(FIXTURES_DIR) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = fs::remove_dir(&export);
+                if let Ok(mut set) = created_dirs().lock() {
+                    set.remove(&export);
+                }
+                return Err(e);
+            }
+        };
+        Ok((export, fixtures))
+    }
+
+    pub(crate) fn owned_dir(name: &str) -> Result<PathBuf> {
+        valid_dir_name(name)?;
+        let root = profile_root()?;
+        let path = root.join(name);
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink()
+            || !meta.file_type().is_dir()
+            || meta.uid() != current_uid()
+        {
+            return Err(bad("settings test subdirectory metadata mismatch"));
+        }
+        let mode = meta.mode() & 0o777;
+        if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+            return Err(bad("settings test subdirectory permissions mismatch"));
+        }
+        let canonical = fs::canonicalize(&path)?;
+        if canonical.parent() != Some(root.as_path()) {
+            return Err(bad("settings test subdirectory escaped profile"));
+        }
+        if !created_dirs()
+            .lock()
+            .map_err(|_| bad("settings test dir lock poisoned"))?
+            .contains(&canonical)
+        {
+            return Err(bad("settings test subdirectory was not created by this test"));
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn owned_file(dir_name: &str, file_name: &str) -> Result<PathBuf> {
+        valid_file_name(file_name)?;
+        let dir = owned_dir(dir_name)?;
+        let path = dir.join(file_name);
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(bad("settings test file is not a regular file"));
+        }
+        if meta.uid() != current_uid() || meta.nlink() != 1 {
+            return Err(bad("settings test file ownership or link count mismatch"));
+        }
+        let canonical = fs::canonicalize(&path)?;
+        if canonical.parent() != Some(dir.as_path())
+            || canonical.file_name().and_then(|n| n.to_str()) != Some(file_name)
+        {
+            return Err(bad("settings test file escaped directory"));
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn write_file(dir_name: &str, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+        valid_file_name(file_name)?;
+        let dir = owned_dir(dir_name)?;
+        let path = dir.join(file_name);
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        let canonical = owned_file(dir_name, file_name)?;
+        if canonical != path {
+            return Err(bad("settings test file path changed"));
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn read_file(dir_name: &str, file_name: &str) -> Result<Vec<u8>> {
+        let path = owned_file(dir_name, file_name)?;
+        fs::read(path)
+    }
+
+    pub(crate) fn remove_file_if_exists(dir_name: &str, file_name: &str) -> Result<()> {
+        valid_file_name(file_name)?;
+        let dir = owned_dir(dir_name)?;
+        let path = dir.join(file_name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    return Err(bad("refusing to remove non-regular test file"));
+                }
+                fs::remove_file(&path)?;
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(crate) fn profile_removed(root: &Path) -> Result<()> {
+        if fs::symlink_metadata(root).is_ok() {
+            return Err(bad("test profile directory still exists"));
+        }
+        let prefix = format!("nodekeep-test-{}-", std::process::id());
+        let mut count = 0usize;
+        for entry in fs::read_dir("/private/tmp")? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|s| s.starts_with(&prefix))
+            {
+                count += 1;
+            }
+        }
+        if count != 0 {
+            return Err(bad("leftover test profile directory exists"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Browser {
+    pub(crate) fn set_settings_download_dir(&mut self, name: &str) -> Result<()> {
+        let dir = crate::cdp::settings_test_fs::owned_dir(name)?;
+        let path = dir.to_str().ok_or_else(|| bad("settings download path"))?;
+        self.send(
+            None,
+            "Browser.setDownloadBehavior",
+            json!({ "behavior": "allow", "downloadPath": path, "eventsEnabled": false }),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_settings_download_dir(&mut self) -> Result<()> {
+        self.send(
+            None,
+            "Browser.setDownloadBehavior",
+            json!({ "behavior": "deny" }),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_settings_file_input(&mut self, p: &Page, file_name: &str) -> Result<()> {
+        let path = crate::cdp::settings_test_fs::owned_file(
+            crate::cdp::settings_test_fs::FIXTURES_DIR,
+            file_name,
+        )?;
+        let node = self.node(p, "#settings-file")?;
+        if node == 0 {
+            return Err(bad("missing #settings-file input"));
+        }
+        let path = path.to_str().ok_or_else(|| bad("settings file path"))?;
+        self.send(
+            Some(p),
+            "DOM.setFileInputFiles",
+            json!({ "files": [path], "nodeId": node }),
+        )?;
+        Ok(())
+    }
+}
