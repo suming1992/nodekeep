@@ -678,7 +678,10 @@ panel's own dialog-close cancellation, both with no response received; other
 external requests still fail. The add-backend scenarios fill the port first
 and wait for automatic check results before saving; they tolerate zero or one
 request to that same 9090 URL with either outcome, without making its count
-fixed.
+fixed. Immediate submission after changing the address is covered by the
+existing `scenarios::immediate_submit` test on the first-connect page, which
+uses the same backend form code; the B1 settings scenario waits for the
+automatic check result before saving.
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::settings::settings_backends --nocapture

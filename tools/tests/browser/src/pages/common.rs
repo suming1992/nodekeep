@@ -1375,7 +1375,6 @@ fn settings_9090_error_accepted(error: &str) -> bool {
     upper.contains("BLOCKED")
         || upper.contains("ABORT")
         || upper.contains("CANCEL")
-        || upper.contains("FAILED")
 }
 
 impl Settings9090Scan {
@@ -1495,10 +1494,16 @@ pub(crate) fn wait_settings_9090_outcome(
         validate_settings_9090(&scan, allowed)?;
         Ok(true)
     });
-    if matched.is_ok() {
-        Ok(())
-    } else {
-        Err(bad(&format!("{what}: {last}; 9090 outcome not settled")))
+    match matched {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let detail = if e.kind() == io::ErrorKind::TimedOut {
+                format!("{last}; 9090 outcome not settled")
+            } else {
+                e.to_string()
+            };
+            Err(bad(&format!("{what}: {detail}")))
+        }
     }
 }
 
