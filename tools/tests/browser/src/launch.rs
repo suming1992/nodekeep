@@ -78,6 +78,21 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
 (deny lsopen)
 (deny mach-lookup (global-name-regex #"^com\.google\.(GoogleUpdater|[Kk]eystone)") (global-name-regex #"^com\.apple\.CoreAuthentication\."))
 "#));
+    rules.push_str(r#"(deny mach-lookup
+  (global-name-regex #"^com\.apple\.AuthenticationServicesCore\.")
+  (global-name-regex #"^com\.apple\.AuthenticationServices\.")
+  (global-name-regex #"^com\.apple\.locationd\.")
+  (global-name "com.apple.CoreLocation.agent")
+  (global-name-regex #"^com\.apple\.ctkd\.")
+  (global-name-regex #"^com\.apple\.SafariLaunchAgent")
+  (global-name-regex #"^com\.apple\.spotlight\.")
+  (global-name-regex #"^com\.apple\.coreservices\.lsuseractivity")
+  (global-name-regex #"^com\.apple\.pasteboard\.")
+  (global-name-regex #"^com\.apple\.pbs\.")
+  (global-name-regex #"^com\.apple\.synapse\.")
+  (global-name-regex #"^com\.apple\.usernoted\."))
+(deny mach-lookup (xpc-service-name "com.apple.SetStoreUpdateService"))
+"#);
     rules
 }
 pub(crate) struct Process {
@@ -287,6 +302,22 @@ fn offline_policy() {
     assert!(rules.contains("(deny mach-lookup"));
     assert!(rules.contains("(deny file-read* file-read-data file-write* (regex #\"/[Kk]eychains"));
     assert!(rules.contains("(deny process-exec* (regex #\"/GoogleUpdater"));
+    let added_rules = r#"(deny mach-lookup
+  (global-name-regex #"^com\.apple\.AuthenticationServicesCore\.")
+  (global-name-regex #"^com\.apple\.AuthenticationServices\.")
+  (global-name-regex #"^com\.apple\.locationd\.")
+  (global-name "com.apple.CoreLocation.agent")
+  (global-name-regex #"^com\.apple\.ctkd\.")
+  (global-name-regex #"^com\.apple\.SafariLaunchAgent")
+  (global-name-regex #"^com\.apple\.spotlight\.")
+  (global-name-regex #"^com\.apple\.coreservices\.lsuseractivity")
+  (global-name-regex #"^com\.apple\.pasteboard\.")
+  (global-name-regex #"^com\.apple\.pbs\.")
+  (global-name-regex #"^com\.apple\.synapse\.")
+  (global-name-regex #"^com\.apple\.usernoted\."))
+(deny mach-lookup (xpc-service-name "com.apple.SetStoreUpdateService"))
+"#;
+    assert_eq!(rules.matches(added_rules).count(), 1);
 }
 #[test]
 #[ignore = "isolated Chrome only"]

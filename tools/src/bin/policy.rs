@@ -14,7 +14,7 @@ const PROCESS_BLOB: &str = "c5a36df8301d2db169af2d25f701d3b82760dbaf";
 const GET: &str = "tools/src/bin/nk-release/get.rs";
 const GET_BLOB: &str = "fd5e1ad90c781ba9bef25c61692a4c8ef99ab119";
 const LAUNCH: &str = "tools/tests/browser/src/launch.rs";
-const LAUNCH_BLOB: &str = "06b31adfbe5315e765c7065dca4d69ce1b07f8d7";
+const LAUNCH_BLOB: &str = "8c78ed23b21b25e6ab114502a0c108b15c347a72";
 const PINS: &[(&str, &str)] = &[
     (LAUNCH, LAUNCH_BLOB),
     ("tools/tests/browser/Cargo.toml", "b695a11e186a5c17627312fa9b75d2e92c77e090"),
@@ -487,6 +487,20 @@ mod tests {
             "(deny mach-lookup", "GoogleUpdater", "Chrome framework=",
             "(deny lsopen)", "GoogleUpdater|[Kk]eystone", "CoreAuthentication",
             "local unix-socket", "remote unix-socket", "(Aperitif Alerts)",
+            r#"    rules.push_str(r#"(deny mach-lookup
+  (global-name-regex #"^com\.apple\.AuthenticationServicesCore\.")
+  (global-name-regex #"^com\.apple\.AuthenticationServices\.")
+  (global-name-regex #"^com\.apple\.locationd\.")
+  (global-name "com.apple.CoreLocation.agent")
+  (global-name-regex #"^com\.apple\.ctkd\.")
+  (global-name-regex #"^com\.apple\.SafariLaunchAgent")
+  (global-name-regex #"^com\.apple\.spotlight\.")
+  (global-name-regex #"^com\.apple\.coreservices\.lsuseractivity")
+  (global-name-regex #"^com\.apple\.pasteboard\.")
+  (global-name-regex #"^com\.apple\.pbs\.")
+  (global-name-regex #"^com\.apple\.synapse\.")
+  (global-name-regex #"^com\.apple\.usernoted\."))
+(deny mach-lookup (xpc-service-name "com.apple.SetStoreUpdateService"))"#,
         ] {
             assert!(text.contains(guard), "missing {guard}");
         }
