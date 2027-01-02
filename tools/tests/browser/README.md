@@ -266,17 +266,19 @@ commands.
    the owner's Downloads folder:
 
    ```sh
-   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'eventMessage CONTAINS "deny(1) file-write-create" AND eventMessage CONTAINS "/Users/apple/Downloads/.com.google.Chrome."'
+   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'eventMessage CONTAINS "deny(1) file-write-create" AND eventMessage CONTAINS "/Downloads/"'
    ```
 
    You should see one `Sandbox: Google Chrome(<test Chrome main PID>)
-   deny(1) file-write-create /Users/apple/Downloads/.com.google.Chrome.*`
-   line per export. Chrome first tries to create its temporary download file
-   in the owner's Downloads folder, and the launcher denies it, so nothing is
-   written and no content can be read. This write restriction must remain.
-   Do not inspect the owner's Downloads folder. Stop if there are more denial
-   lines than exports, any read or other action on that path, or a write
-   without a denial record.
+   deny(1) file-write-create ~/Downloads/.com.google.Chrome.*` line per
+   export. Chrome first tries to create its temporary download file in the
+   owner's Downloads folder, and the launcher denies it, so nothing is written
+   and no content can be read. This write restriction must remain. Do not
+   inspect the owner's Downloads folder. Each export must have exactly one
+   denial line: stop if the count is higher or lower than the number of
+   exports, or if any read or other action on that path appears. The system
+   log records only denied actions, so one missing line (or zero) may mean the
+   write succeeded; treat fewer lines as a possible write and stop.
 
 Known expected query: test Chrome (main process and child processes) may query
 camera and microphone authorization status (about two queries each near launch
@@ -703,12 +705,14 @@ backend address or password, then turn downloads off (deny behavior) and
 remove the file. The launcher denies writes outside the temporary profile and sets
 `HOME`/`TMPDIR` to it. During export Chrome first tries to create a temporary
 file in the owner's Downloads folder
-(`/Users/apple/Downloads/.com.google.Chrome.*`); the launcher denies that
-write, nothing is written, and the owner's Downloads folder must never be
-inspected. This write restriction must remain: stop if a write succeeds or
-any content is read, if there are more denial records than exports, or if a
-write happens without a denial record. Each export should have one
-corresponding `deny(1) file-write-create` record for that path. Each export
+(`~/Downloads/.com.google.Chrome.*`); the launcher denies that write, nothing
+is written, and the owner's Downloads folder must never be inspected. This
+write restriction must remain: each export must have exactly one
+corresponding `deny(1) file-write-create` record for that path. Stop if the
+count is lower or higher than the number of exports, or if any read or other
+action on that path appears. The system log records only denied actions, so
+one missing line (or zero) may mean the write succeeded; treat fewer records
+as a possible write and stop. Each export
 also redraws Chrome's Dock icon twice and then creates one Dock bookmark;
 that is known, and a prompt or a settings change requires stopping. If this
 launcher change is withdrawn, do not run this settings export/import group
