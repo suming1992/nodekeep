@@ -194,18 +194,19 @@ have no mutation proof. The existing 20 Manual entries above remain manual.
 
 ## Daily settings page scenarios (main 299)
 
-`scenarios::pages::settings::settings_backends` checks adding a backend with
-the address changed and saved immediately, form validation messages and
-disabled save, wrong path/password/unreachable notices, editing the active
-backend's password and reconnecting, switching between two mock backends with
-old subscriptions closing and new ones opening, deletion cancel and confirmed
-deletion of the active backend with fallback, deleting the last backend and
-returning to setup, and persistence across reload. It keeps authenticated
-requests, subscriptions and saves exact while allowing variable unauthenticated
-preview attempts; deleting the last backend expects exactly one
-`127.0.0.1:9090` request blocked by the test library, and the add-backend
-scenarios allow zero or one blocked default-port preview attempt while filling
-the port first.
+`scenarios::pages::settings::settings_backends` checks adding a backend after
+waiting for its automatic check result to be shown and then saving, form
+validation messages and disabled save, wrong path/password/unreachable notices,
+editing the active backend's password and reconnecting, switching between two
+mock backends with old subscriptions closing and new ones opening, deletion
+cancel and confirmed deletion of the active backend with fallback, deleting the
+last backend and returning to setup, and persistence across reload. It keeps
+authenticated requests, subscriptions and saves exact while allowing variable
+unauthenticated preview attempts; deleting the last backend requires exactly
+one `127.0.0.1:9090` request, accepting either a test-library block or the
+panel's own dialog-close cancellation, with no response received, and the
+add-backend scenarios allow zero or one request to that same URL with either
+outcome while filling the port first.
 
 `scenarios::pages::settings::settings_export_import` checks export cancel and
 confirmation, the downloaded `zashboard-settings.json` content and absence of

@@ -656,6 +656,9 @@ remove the file. The launcher denies writes outside the temporary profile and se
 inspected. A failed download requires stopping and diagnosing whether the test
 library blocked the `blob:` request, the launcher denied a write, or Chrome did
 not download; existing interception rules must not be changed without review.
+The failure diagnosis also lists names in the test-created export subdirectory
+only and prints any page download start/progress/complete/cancel events the
+browser emits without failing when those events are absent.
 
 Import never clicks `#st-file`. It uses the test-only CDP file-input helper on
 `#settings-file` with a file name resolved inside the test-created fixtures
@@ -669,11 +672,13 @@ defaults the page language follows the system and the actual theme name is
 applied, so assertions after that reset use storage keys, language-independent
 selectors, attributes and storage rather than English text or a fixed theme
 attribute. Deleting the last backend makes the panel probe the default
-`127.0.0.1:9090` address once; the settings test expects that exact request and
-checks that the test library blocks it, while other external requests still
-fail. The add-backend scenarios fill the port first and tolerate zero or one
-blocked 9090 preview attempt from the initial form default without making its
-count fixed.
+`127.0.0.1:9090` address once; the settings test requires exactly that one
+request to that exact address, and accepts either a test-library block or the
+panel's own dialog-close cancellation, both with no response received; other
+external requests still fail. The add-backend scenarios fill the port first
+and wait for automatic check results before saving; they tolerate zero or one
+request to that same 9090 URL with either outcome, without making its count
+fixed.
 
 ```sh
 cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::settings::settings_backends --nocapture
@@ -683,7 +688,7 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 
 | Exact test | Launches | Scope |
 |---|---:|---|
-| scenarios::pages::settings::settings_backends | 1 | Add/validate/edit/switch/delete backends, wrong address/path/password notices, active-backend reconnect, refresh persistence, blocked localhost:9090 probe after deleting the last backend |
+| scenarios::pages::settings::settings_backends | 1 | Add/validate/edit/switch/delete backends, wrong address/path/password notices, active-backend reconnect, refresh persistence, one localhost:9090 probe after deleting the last backend (blocked or panel-canceled, no response) |
 | scenarios::pages::settings::settings_export_import | 1 | Export confirmation and content without secrets, export/import round trip and cancel, malformed and invalid-value files rejected unchanged, old-version keys migrated with skip notice and connections configuration updated |
 | scenarios::pages::settings::settings_reset_defaults | 1 | Reset confirmation and cancel unchanged; confirmed reset clears settings slots, removes language/theme keys, keeps backends/active selection, connection and log history, cache keys and traffic-order marker |
 
