@@ -117,9 +117,10 @@ including `chrome_crashpad_handler`; where a check says "main process ID",
 use only the main Chrome process. The example start and end times below are
 from an earlier run; replace them with this launch's actual start and end
 times. Take the start time about 1 second before launch and the end time at
-least 5 seconds after the test finishes; the `/private/tmp` denial and the
-power-log connection appear when Chrome exits. Do not use shell variables,
-loops or conditional tests in these commands.
+least 5 seconds after the test finishes; the `/private/tmp` denial appears
+about 3-4 seconds after launch, and the power-log connection appears when
+Chrome exits. Do not use shell variables, loops or conditional tests in these
+commands.
 
 1. List launchd spawns and denied Mach lookups in this launch's time window:
 
@@ -262,6 +263,9 @@ threshold, report before continuing:
 | `proxy_layout_search_mobile_and_options` | 3.9-8.1 seconds | 12 seconds |
 | `proxy_speed_tests` | 10.2-10.4 seconds | 15 seconds |
 | `proxy_switch_and_disconnect` | 15.4-16.0 seconds | 20 seconds |
+| `settings_backends` | no earlier value | report if above 20 seconds |
+| `settings_export_import` | no earlier value | report if above 20 seconds |
+| `settings_reset_defaults` | no earlier value | report if above 20 seconds |
 
 For the two possibly already-running system processes, record their process
 IDs and start times before launch, do not end or stop them, and compare after
@@ -470,12 +474,13 @@ Then select a single approved test using the same command form as above.
 Reserve ports 48130–48134, 48140 and 48150 inside the approved range.
 Read [the assertion map](COVERAGE.md) for combined checks and omissions.
 
-### Daily connection and proxy page cases
+### Daily connection, proxy and settings page cases
 
-Run the daily page tests after changing the connections or proxy page, shared
-controls, notices, settings or stream handling they use, the browser-test mock,
-and before a release. They do not run in CI or in `browser-data`; run them
-manually on this Mac with the approval and isolation checks above.
+Run the daily page tests after changing the connections, proxies or settings
+page, shared controls, notices, settings or stream handling they use,
+the browser-test mock, and before a release. They do not run in CI or in
+`browser-data`; run them manually on this Mac with the approval and isolation
+checks above.
 
 Three ignored tests cover daily operations on the connections page. Each test
 starts Chrome once, runs independent small scenarios on fresh pages and mock
@@ -502,11 +507,11 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 | scenarios::pages::connections_disconnect | 1 | Single close success/failure, close all, filtered batch cases, navigation return, long-list scroll close |
 | scenarios::pages::connections_detail_settings_layout | 1 | Detail tabs, column settings, quick hide, narrow card layout, card sort/direction, card disconnect and reload |
 
-All three connection tests and all three proxy tests below are ignored by
-default and are not part of `browser-data`. The exact eight-test data command
-still reports 8 passed; the six daily-page ignored tests bring its filtered-out
-count from 20 to 26. The default `--lib` run without filters reports 8 passed,
-0 failed and 26 ignored.
+All three connection tests, all three proxy tests and all three settings
+tests below are ignored by default and are not part of `browser-data`. The
+exact eight-test data command still reports 8 passed; the nine daily-page
+ignored tests bring its filtered-out count from 20 to 29. The default `--lib`
+run without filters reports 8 passed, 0 failed and 29 ignored.
 
 Covered daily operations: initial rows and pushed add/update/close; search
 (case-insensitive, no match, clear); table header sort with stored sorts;
@@ -614,6 +619,83 @@ code path, fixed, not separately automated); hover tooltips; multi-tab sync;
 localized failure text. Mutation checks are not part of this suite; A5 (server
 push), B3 (speed-test failure notices) and C1 (expand/collapse reload) have no
 mutation proof.
+
+### Daily settings page cases
+
+Three ignored tests cover daily backend management, settings export/import and
+restore-default operations on the settings page. Each test starts Chrome once,
+so the three commands below use three Chrome launches for a full settings run.
+Each test runs independent small scenarios on fresh pages, origins and mock
+backends, continues after an individual failure, and reports every failure at
+the end. They use `NODEKEEP_PACKAGES/base/dist`, the same restricted loopback
+HTTP page, fixed preload script and two-second `SubscribeStatus` helper as the
+other daily tests, with reduced motion enabled. Some scenarios start a second
+mock backend on another loopback port in the same 48100-48199 range. Each
+scenario checks the complete request list on the mock side and the browser
+side, including explicitly allowed requests that the test library blocks;
+automatic preview requests that do not carry a password have variable counts,
+while authenticated requests, subscriptions and save requests are counted
+exactly.
+
+Settings file tests create two owner-only subdirectories inside the launcher's
+temporary profile (`/private/tmp/nodekeep-test-<pid>-<nonce>`): one for exports
+and one for import fixtures. The helper finds exactly one profile for the
+current process, checks that it is a real directory (not a link), owned by the
+current user with owner-only permissions, and only reads or writes those two
+test-created subdirectories; browser-written profile contents are never
+inspected. Subdirectory names avoid `Downloads` because the APFS volume is
+case-insensitive. The profile is removed by the launcher on close and the tests
+verify no `nodekeep-test-<pid>-*` directory remains.
+
+Export uses the panel's Blob and `<a download="zashboard-settings.json">`
+action. The tests set `Browser.setDownloadBehavior` to the test-created export
+subdirectory, verify the file appears there with the expected settings and no
+backend address or password, then turn downloads off (deny behavior) and
+remove the file. The launcher denies writes outside the temporary profile and sets
+`HOME`/`TMPDIR` to it, so the owner's Downloads folder is never used or
+inspected. A failed download requires stopping and diagnosing whether the test
+library blocked the `blob:` request, the launcher denied a write, or Chrome did
+not download; existing interception rules must not be changed without review.
+
+Import never clicks `#st-file`. It uses the test-only CDP file-input helper on
+`#settings-file` with a file name resolved inside the test-created fixtures
+subdirectory; the helper accepts only a file name, requires a regular file (not
+a symlink) whose real path stays inside that directory, and does not open a
+system file chooser. The real button and system picker remain manual. There is
+no copy button in these three blocks; if one is added later, the system
+pasteboard cannot be read or used as proof and the panel's "Copied
+successfully" notice alone is not proof of a successful copy. After restore
+defaults the page language follows the system and the actual theme name is
+applied, so assertions after that reset use storage keys, language-independent
+selectors, attributes and storage rather than English text or a fixed theme
+attribute. Deleting the last backend makes the panel probe the default
+`127.0.0.1:9090` address once; the settings test expects that exact request and
+checks that the test library blocks it, while other external requests still
+fail. The add-backend scenarios fill the port first and tolerate zero or one
+blocked 9090 preview attempt from the initial form default without making its
+count fixed.
+
+```sh
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::settings::settings_backends --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::settings::settings_export_import --nocapture
+cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo.toml --lib -- --ignored --exact scenarios::pages::settings::settings_reset_defaults --nocapture
+```
+
+| Exact test | Launches | Scope |
+|---|---:|---|
+| scenarios::pages::settings::settings_backends | 1 | Add/validate/edit/switch/delete backends, wrong address/path/password notices, active-backend reconnect, refresh persistence, blocked localhost:9090 probe after deleting the last backend |
+| scenarios::pages::settings::settings_export_import | 1 | Export confirmation and content without secrets, export/import round trip and cancel, malformed and invalid-value files rejected unchanged, old-version keys migrated with skip notice and connections configuration updated |
+| scenarios::pages::settings::settings_reset_defaults | 1 | Reset confirmation and cancel unchanged; confirmed reset clears settings slots, removes language/theme keys, keeps backends/active selection, connection and log history, cache keys and traffic-order marker |
+
+Manual or not covered: URL import and automatic URL import; the real system
+file chooser and choosing files by hand; a real browser's default Downloads
+folder, overwrite prompts and quarantine effects; restore-default removal of a
+custom background picture and browser IndexedDB history; backend drag
+reordering, timeout and other failure branches (HTTP 403 and similar); the rest
+of the settings page (search, customization, appearance, advanced dialogs,
+mobile layout, animations and visual checks); real sing-box and real network
+authentication; and copy actions (none exist in these three blocks). The
+existing 20 Manual entries remain manual.
 
 ### Known timing limits
 

@@ -191,3 +191,50 @@ path, fixed, not separately automated); hover tooltips; multi-tab sync;
 localized failure text. Mutation checks are not part of this suite; A5
 (server push), B3 (speed-test failure notices) and C1 (expand/collapse reload)
 have no mutation proof. The existing 20 Manual entries above remain manual.
+
+## Daily settings page scenarios (main 299)
+
+`scenarios::pages::settings::settings_backends` checks adding a backend with
+the address changed and saved immediately, form validation messages and
+disabled save, wrong path/password/unreachable notices, editing the active
+backend's password and reconnecting, switching between two mock backends with
+old subscriptions closing and new ones opening, deletion cancel and confirmed
+deletion of the active backend with fallback, deleting the last backend and
+returning to setup, and persistence across reload. It keeps authenticated
+requests, subscriptions and saves exact while allowing variable unauthenticated
+preview attempts; deleting the last backend expects exactly one
+`127.0.0.1:9090` request blocked by the test library, and the add-backend
+scenarios allow zero or one blocked default-port preview attempt while filling
+the port first.
+
+`scenarios::pages::settings::settings_export_import` checks export cancel and
+confirmation, the downloaded `zashboard-settings.json` content and absence of
+backend addresses, ids and passwords, export followed by import round trip and
+import cancel, malformed JSON and invalid-value files rejected with settings
+unchanged, and an old-version file whose legacy keys migrate (including the
+connection-page `connections-v1` mode) while unrelated settings remain and the
+skip notice survives reload. It uses the test-created export and fixture
+subdirectories inside the temporary browser profile, test-only download
+placement and file-input CDP helpers, never clicks `#st-file`, and clears the
+download behavior after each export. Requests are compared on both the mock
+and browser sides.
+
+`scenarios::pages::settings::settings_reset_defaults` checks the confirmation
+dialog and that cancel changes nothing, then confirms a reset: settings slots
+are removed, language and theme keys are removed from preferences, backends and
+the active selection remain, connection and log history arrays are kept without
+other fields, cache keys and the traffic-order marker remain, and language- or
+theme-dependent display assertions use storage and language-independent
+selectors/attributes. All three settings tests start Chrome once each (three
+launches for a full settings run), use restricted loopback HTTP pages with fixed
+preload, continuous status frames and reduced motion, and create fresh
+page/origin/mock state per scenario.
+
+Not automated here: URL import and automatic URL import; the real system file
+chooser and manual file selection; real browser Downloads directory, overwrite
+prompts and quarantine behaviour; restore-default background picture removal
+and IndexedDB history; backend drag ordering, timeout and other failure
+branches such as HTTP 403; other settings page areas (search, customization,
+appearance, advanced dialogs, mobile layout, animations and visual checks);
+real sing-box and network authentication; and copy actions (none exist in these
+three blocks). Existing 20 Manual entries above remain manual.
