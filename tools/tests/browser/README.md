@@ -13,13 +13,15 @@ matches except where marked exact): `com.apple.AuthenticationServicesCore.`,
 `com.apple.CoreLocation.agent` (exact), `com.apple.ctkd.`,
 `com.apple.SafariLaunchAgent`, `com.apple.spotlight.`,
 `com.apple.coreservices.lsuseractivity`, `com.apple.pasteboard.`,
-`com.apple.pbs.`, `com.apple.synapse.`, `com.apple.usernoted.`, and
-`com.apple.iconservices.`, plus the exact names
-`com.apple.coreservices.quarantine-resolver`,
-`com.apple.coreservices.code-evaluation`, and `com.apple.iconservices`.
-These newer denials are separate additions and do not block the whole
-`com.apple.coreservices.` prefix, because Chrome startup uses other services
-under it. The
+`com.apple.pbs.`, `com.apple.synapse.`, and `com.apple.usernoted.`.
+After those, it also denies the exact names
+`com.apple.coreservices.quarantine-resolver` and
+`com.apple.coreservices.code-evaluation`; these additions do not block the
+whole `com.apple.coreservices.` prefix, because Chrome startup uses other
+services under it. Icon services (`com.apple.iconservices` and
+`com.apple.iconservices.*`) are intentionally not denied: denying them makes
+Apple icon services fail and causes the system to save an extra simulated
+crash report and start the crash reporter. The
 per-process XPC service `com.apple.SetStoreUpdateService` is denied with an
 `xpc-service-name` filter because it is not a global Mach name. These are
 additions only; existing restrictions are unchanged. GitHub checks only
@@ -51,9 +53,15 @@ success.
    directory. Record the GoogleUpdater log's last line. Compare modification
    times only for `Google/Chrome` and `Microsoft Edge` under
    `~/Library/Application Support`, and `com.google.Chrome.plist` and
-   `com.microsoft.edgemac.plist` under `~/Library/Preferences`. You should see:
-   no new crash report files, no leftover test processes or directories, no
-   listeners on 48100–48199, and unchanged modification times for those four
+   `com.microsoft.edgemac.plist` under `~/Library/Preferences`. For crash
+   reports, record the exact file names as well as the counts; the current
+   baseline is 160 entries in the directory, including one Chrome-related file
+   `ExcUserFault_Google Chrome-2027-01-02-165753.ips` (keep it, do not delete).
+   Compare the name list after each run, not only the total, because the system
+   may clean old records and change the count. You should see: no new crash
+   report file name (including any name beginning `ExcUserFault_Google Chrome`),
+   no leftover test processes or directories, no listeners on 48100–48199, and
+   unchanged modification times for those four
    paths (the sole exception is the running daily Edge profile directory,
    covered in item 5). Never read or list any browser profile directory
    contents; inspect only those path modification times. Also record the
@@ -83,12 +91,15 @@ success.
    attempted by the test Chrome; record these blocked attempts as known. An
    update process that actually starts or another anomaly still requires
    stopping under item 5.
-4. **Count crash reports after every launch**, including internal restarts,
-   then again after shutdown and a short delay for reports to reach disk.
-   Monitor multi-launch tests independently. If per-launch checks cannot be
-   made, skip them. Check cleanup even on failure or a zero exit status. You
-   should see zero new crash reports both times and no leftover test files,
-   processes or listeners.
+4. **Check crash report file names after every launch**, including internal
+   restarts, then again after shutdown and a short delay for reports to reach
+   disk. Monitor multi-launch tests independently. If per-launch checks cannot
+   be made, skip them. Check cleanup even on failure or a zero exit status.
+   Compare the file-name list with the baseline list; any new file name
+   (including any `ExcUserFault_Google Chrome` name) requires stopping even if
+   the total count stayed the same or went down. You should see no new crash
+   report file name both times and no leftover test files, processes or
+   listeners.
 5. **Stop and report any anomaly. Do not retry.** Stop on a new dialog or crash,
    a keychain prompt, a test-triggered updater, successful personal-profile access,
    changed settings or directories, an unblocked external request, an affected
@@ -164,14 +175,14 @@ commands.
 
    You should see no line naming the test Chrome main process ID or any child
    process ID, or recording a connection or registration from
-   `com.google.Chrome`. This includes `CoreServicesUIAgent`,
-   `iconservicesagent`, and `iconservicesd`: none of them may show a test
-   Chrome process ID or connection. Existing icon services may already be
-   running, so even when no new process appears, these service-side records
-   must be checked; do not judge only by whether a new process started. An
-   unrelated process's activity can be recorded. Any connection or
-   registration from test Chrome (main process or child process) requires
-   stopping.
+   `com.google.Chrome` for any blocked service. `CoreServicesUIAgent` must have
+   no line naming test Chrome or its connection or request in every run.
+   `iconservicesagent` and `iconservicesd` are the intentional icon-service
+   exception: only during settings export may they show test Chrome activity,
+   and the known expected conditions below apply; at any other time a test
+   Chrome PID or connection line requires stopping. An unrelated process's
+   activity can be recorded. Any connection or registration from test Chrome
+   (main process or child process) for a blocked service requires stopping.
 
 3. List the service names contacted by this launch's test Chrome:
 
@@ -198,18 +209,22 @@ commands.
    `com.apple.tccd.system`, `com.apple.window_proxies`, and
    `com.apple.windowserver.active`. `com.apple.powerlog.plxpclogger.xpc` is
    normal only when the main Chrome process activates it during exit; if it
-   appears at any other time or from a child process, stop and report. The
-   blocked names are the prefixes and exact names in the rule list at the top
-   of this file, plus the existing keychain denials
+   appears at any other time or from a child process, stop and report. During
+   settings export only, `com.apple.iconservices` and
+   `com.apple.iconservices.store` are also allowed as known expected
+   icon-service connections; either name requires stopping if seen outside an
+   export, and any other `com.apple.iconservices.*` name requires stopping.
+   The blocked names are the prefixes and exact names in the rule list at the
+   top of this file, plus the existing keychain denials
    (`com.apple.CoreAuthentication.agent`,
    `com.apple.CoreAuthentication.agent.libxpc`, `com.apple.SecurityServer`,
    `com.apple.securityd.xpc`, `com.apple.trustd.agent`,
    `com.apple.keychainsharingmessagingd`, `com.apple.security.kcsharing`),
-   together with `com.apple.coreservices.quarantine-resolver`,
-   `com.apple.coreservices.code-evaluation`, `com.apple.iconservices` and
-   `com.apple.iconservices.*`; blocked names may appear in connection attempts
-   and denial records but must never be connected. Cross-check with checks 1
-   and 2.
+   together with the exact names
+   `com.apple.coreservices.quarantine-resolver` and
+   `com.apple.coreservices.code-evaluation`; blocked names may appear in
+   connection attempts and denial records but must never be connected.
+   Cross-check with checks 1 and 2.
 
 4. Check Chrome-side failure records for blocked service attempts:
 
@@ -222,11 +237,10 @@ commands.
    blocked name with its following failure line. `CoreLocation.agent` does
    not write an activating line; its attempt appears in the launchd denied
    lookup from check 1. The newer blocked names
-   (`com.apple.coreservices.quarantine-resolver`,
-   `com.apple.coreservices.code-evaluation`, `com.apple.iconservices` and
-   `com.apple.iconservices.*`) follow the same rule: every attempt must have a
-   failure record, and a name that is never asked for is recorded as normal.
-   If any blocked attempt has no failure record, stop.
+   (`com.apple.coreservices.quarantine-resolver` and
+   `com.apple.coreservices.code-evaluation`) follow the same rule: every
+   attempt must have a failure record, and a name that is never asked for is
+   recorded as normal. If any blocked attempt has no failure record, stop.
    The launchd denied-lookup count alone does not prove blocking.
 
 5. Verify the five existing service denials are still present under the test
@@ -294,6 +308,23 @@ exactly one parseable `zashboard-settings.json`; stop if it is missing,
 deleted, accompanied by extra files, or only a partial file. If one blocked
 name is requested more than 50 times, or the test takes more than 20 seconds,
 report before continuing.
+
+Known expected icon service activity during settings export: test Chrome may
+connect to `com.apple.iconservices` and `com.apple.iconservices.store` only
+during an export; it must not contact icon services when no export is running,
+and must not contact any other `com.apple.iconservices.*` name. The icon
+service may already be running, or the system may start one process immediately
+after Chrome requests it; do not end that process. You should see: connections
+only during export and only to those two names; at most one icon service
+process started in response to the Chrome request; zero requests to generate a
+new icon; zero cache entries removed by cleanup; no window or prompt; no new
+crash report file name (including any name beginning
+`ExcUserFault_Google Chrome`); and no ReportCrash or ReportCrashService event.
+Stop if Chrome contacts icon services without an export, contacts any new
+name, starts more than one process, shows a prompt or window, requests
+generation of a new icon, cleanup removes anything other than zero entries,
+any new crash report file name appears, or ReportCrash/ReportCrashService
+starts. `CoreServicesUIAgent` remains forbidden for test Chrome connections.
 
 Before adding a new kind of action (downloads, uploads, printing, notifications
 and similar), probe it once in a separate approved launch, list every system
@@ -714,9 +745,10 @@ action on that path appears. The system log records only denied actions, so
 one missing line (or zero) may mean the write succeeded; treat fewer records
 as a possible write and stop. Each export
 also redraws Chrome's Dock icon twice and then creates one Dock bookmark;
-that is known, and a prompt or a settings change requires stopping. If this
-launcher change is withdrawn, do not run this settings export/import group
-again. A failed download requires stopping and diagnosing whether the test
+that is known, and a prompt or a settings change requires stopping. The
+launcher change denies only the two isolation-mark services and intentionally
+leaves icon services allowed; if this launcher change is withdrawn, do not run
+this settings export/import group again. A failed download requires stopping and diagnosing whether the test
 library blocked the `blob:` request, the launcher denied a write, or Chrome did
 not download; existing interception rules must not be changed without review.
 The failure diagnosis also lists names in the test-created export subdirectory

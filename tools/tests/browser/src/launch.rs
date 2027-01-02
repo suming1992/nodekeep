@@ -95,9 +95,7 @@ fn policy(profile: &std::path::Path, version: &str) -> String {
 "#);
     rules.push_str(r#"(deny mach-lookup
   (global-name "com.apple.coreservices.quarantine-resolver")
-  (global-name "com.apple.coreservices.code-evaluation")
-  (global-name "com.apple.iconservices")
-  (global-name-regex #"^com\.apple\.iconservices\."))
+  (global-name "com.apple.coreservices.code-evaluation"))
 "#);
     rules
 }
@@ -324,13 +322,11 @@ fn offline_policy() {
 (deny mach-lookup (xpc-service-name "com.apple.SetStoreUpdateService"))
 "#;
     assert_eq!(rules.matches(added_rules).count(), 1);
-    let new_download_rules = r#"(deny mach-lookup
+    let new_isolation_rules = r#"(deny mach-lookup
   (global-name "com.apple.coreservices.quarantine-resolver")
-  (global-name "com.apple.coreservices.code-evaluation")
-  (global-name "com.apple.iconservices")
-  (global-name-regex #"^com\.apple\.iconservices\."))
+  (global-name "com.apple.coreservices.code-evaluation"))
 "#;
-    assert_eq!(rules.matches(new_download_rules).count(), 1);
+    assert_eq!(rules.matches(new_isolation_rules).count(), 1);
 }
 #[test]
 #[ignore = "isolated Chrome only"]
