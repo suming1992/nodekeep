@@ -1170,6 +1170,7 @@ pub(crate) fn settings_export_diagnosis(b: &Browser, p: &Page, mark: usize) -> S
     let mut blob_requests = 0usize;
     let mut blob_paused = 0usize;
     let mut blob_blocked = 0usize;
+    let mut blob_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut last_error = String::new();
     for event in slice {
         let method = event["method"].as_str().unwrap_or("");
@@ -1183,15 +1184,19 @@ pub(crate) fn settings_export_diagnosis(b: &Browser, p: &Page, mark: usize) -> S
         if urls.iter().any(|url| url.starts_with("blob:")) {
             if method == "Network.requestWillBeSent" {
                 blob_requests += 1;
+                if let Some(id) = event["params"]["requestId"].as_str() {
+                    blob_ids.insert(id.to_owned());
+                }
             } else if method == "Fetch.requestPaused" {
                 blob_paused += 1;
-            } else if method == "Network.loadingFailed" {
-                blob_blocked += 1;
             }
         }
         if method == "Network.loadingFailed" {
             if let Some(error) = event["params"]["errorText"].as_str() {
                 last_error = error.to_owned();
+            }
+            if event["params"]["requestId"].as_str().is_some_and(|id| blob_ids.contains(id)) {
+                blob_blocked += 1;
             }
         }
     }
