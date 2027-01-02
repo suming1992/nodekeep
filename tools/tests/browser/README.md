@@ -56,7 +56,8 @@ success.
    `/bin/ps -axo pid,lstart,comm | /usr/bin/grep -E 'AuthenticationServicesAgent|keychainsharingmessagingd'`
    and record the output; you should see their process IDs and start times
    (record explicitly if either is absent).
-3. Use `/usr/bin/log show --info --debug` with the run's start and end times.
+3. Use `/usr/bin/log show --info --debug` with the run's start and end times;
+   the end time must be at least 5 seconds after the test finishes.
    In zsh, bare `log` can invoke a different command. Before starting, read
    UserNotificationCenter's latest AutomaticTermination record. If present,
    it should show `_kLSApplicationWouldBeTerminatedByTALKey=1`; if it shows
@@ -110,10 +111,15 @@ success.
 
 ### Post-launch checks for blocked services
 
-Run these checks after every launch and record the output. The example start
-and end times below are from an earlier run; replace them with this launch's
-actual start and end times. Do not use shell variables, loops or conditional
-tests in these commands.
+Run these checks after every launch and record the output. In these checks,
+"test Chrome" means the main Chrome process and all of its child processes,
+including `chrome_crashpad_handler`; where a check says "main process ID",
+use only the main Chrome process. The example start and end times below are
+from an earlier run; replace them with this launch's actual start and end
+times. Take the start time about 1 second before launch and the end time at
+least 5 seconds after the test finishes; the `/private/tmp` denial and the
+power-log connection appear when Chrome exits. Do not use shell variables,
+loops or conditional tests in these commands.
 
 1. List launchd spawns and denied Mach lookups in this launch's time window:
 
@@ -121,21 +127,27 @@ tests in these commands.
    /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'process == "launchd" AND (eventMessage CONTAINS "Successfully spawned" OR eventMessage CONTAINS "denied lookup")'
    ```
 
-   You should see: denied-lookup lines for the test Chrome process ID for the
-   blocked services that Chrome asks for. For each blocked item, at least one
-   denial and no connection is normal; do not require a fixed count. If a
-   blocked item is never asked for, record that explicitly and treat it as
-   normal. A blocked item that connects, or a missing denial for a name that
-   was requested, requires stopping. The denial record location for
-   `com.apple.SetStoreUpdateService` is not yet known: To be filled after the
-   first launch. Check this output and the Chrome log for its refusal and
-   record where it appears. No launchd line should spawn
-   `AuthenticationServicesAgent`, `keychainsharingmessagingd`,
-   `SafariLaunchAgent` or another blocked service. The spawn line itself only
-   says `because ipc (mach)` and does not name the requester; compare every
-   `Successfully spawned` line with the Chrome connections and service-side
-   records from the next checks to identify who caused it. If a new system
-   process cannot be explained, stop and report.
+   You should see: denied-lookup lines for the test Chrome main process ID (or
+   a child process ID) for the blocked services that Chrome asks for. The
+   `denied lookup` lines can under-record attempts (for example, the smart
+   card made 7 attempts while launchd wrote 4 denied-lookup lines); do not
+   judge blocking from launchd counts alone. For each blocked item, at least
+   one failed attempt and no connection is normal; do not require a fixed
+   count. If a blocked item is never asked for, record that explicitly and
+   treat it as normal. A blocked item that connects, or an attempt with no
+   failure record, requires stopping. The `SetStoreUpdateService` denials
+   appear here as `denied lookup: name = com.apple.SetStoreUpdateService,
+   requestor = Google Chrome[...], error = 159: Sandbox restriction`, in the
+   kernel line `Sandbox: Google Chrome(...) deny(1) mach-lookup
+   com.apple.SetStoreUpdateService (xpc)` (note the `(xpc)` suffix), and in
+   Chrome's own `error 159` / invalidated connection lines. No launchd line
+   should spawn `AuthenticationServicesAgent`,
+   `keychainsharingmessagingd`, `SafariLaunchAgent` or another blocked
+   service. The spawn line itself only says `because ipc (mach)` and does not
+   name the requester; compare every `Successfully spawned` line with the
+   Chrome connections and service-side records from the next checks to
+   identify who caused it. If a new system process cannot be explained, stop
+   and report.
 
 2. Check service-side connections for all blocked service processes:
 
@@ -143,15 +155,16 @@ tests in these commands.
    /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'process == "AuthenticationServicesAgent" OR process == "SafariLaunchAgent" OR process == "locationd" OR process == "CoreLocationAgent" OR process == "ctkd" OR process == "corespotlightd" OR process == "useractivityd" OR process == "pbs" OR process == "contentlinkingd" OR process == "usernoted" OR process == "pboard"'
    ```
 
-   You should see no line naming the test Chrome process ID or recording a
-   connection or registration from `com.google.Chrome`. An unrelated process's
-   activity can be recorded. Any connection or registration from the test
-   Chrome process requires stopping.
+   You should see no line naming the test Chrome main process ID or any child
+   process ID, or recording a connection or registration from
+   `com.google.Chrome`. An unrelated process's activity can be recorded. Any
+   connection or registration from test Chrome (main process or child
+   process) requires stopping.
 
 3. List the service names contacted by this launch's test Chrome:
 
    ```sh
-   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate '(process == "Google Chrome" OR process BEGINSWITH "Google Chrome Helper") AND eventMessage CONTAINS "activating connection"'
+   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate '(process == "Google Chrome" OR process BEGINSWITH "Google Chrome Helper" OR process == "chrome_crashpad_handler") AND eventMessage CONTAINS "activating connection"'
    ```
 
    You should see only names from the fixed known lists below. Ignore
@@ -167,21 +180,37 @@ tests in these commands.
    `com.apple.dock.fullscreen`, `com.apple.fonts`,
    `com.apple.hiservices-xpcservice`, `com.apple.linkd.autoShortcut`,
    `com.apple.lsd.mapdb`, `com.apple.lsd.modifydb`,
-   `com.apple.metadata.mds`, `com.apple.runningboard`,
-   `com.apple.system.opendirectoryd.api`,
+   `com.apple.metadata.mds`, `com.apple.powerlog.plxpclogger.xpc`,
+   `com.apple.runningboard`, `com.apple.system.opendirectoryd.api`,
    `com.apple.SystemConfiguration.DNSConfiguration`, `com.apple.tccd`,
    `com.apple.tccd.system`, `com.apple.window_proxies`, and
-   `com.apple.windowserver.active`. The blocked names are the prefixes and
-   exact names in the rule list at the top of this file, plus the existing
-   keychain denials (`com.apple.CoreAuthentication.agent`,
+   `com.apple.windowserver.active`. `com.apple.powerlog.plxpclogger.xpc` is
+   normal only when the main Chrome process activates it during exit; if it
+   appears at any other time or from a child process, stop and report. The
+   blocked names are the prefixes and exact names in the rule list at the top
+   of this file, plus the existing keychain denials
+   (`com.apple.CoreAuthentication.agent`,
    `com.apple.CoreAuthentication.agent.libxpc`, `com.apple.SecurityServer`,
    `com.apple.securityd.xpc`, `com.apple.trustd.agent`,
    `com.apple.keychainsharingmessagingd`, `com.apple.security.kcsharing`);
    blocked names may appear in connection attempts and denial records but must
    never be connected. Cross-check with checks 1 and 2.
 
-4. Verify the five existing service denials are still present under the test
-   Chrome process ID:
+4. Check Chrome-side failure records for blocked service attempts:
+
+   ```sh
+   /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate '(process == "Google Chrome" OR process BEGINSWITH "Google Chrome Helper" OR process == "chrome_crashpad_handler") AND eventMessage CONTAINS "failed to do a bootstrap look-up"'
+   ```
+
+   You should see a `failed to do a bootstrap look-up: xpc_error=[159` line
+   for each blocked attempt: pair every `activating connection` line for a
+   blocked name with its following failure line. `CoreLocation.agent` does
+   not write an activating line; its attempt appears in the launchd denied
+   lookup from check 1. If any blocked attempt has no failure record, stop.
+   The launchd denied-lookup count alone does not prove blocking.
+
+5. Verify the five existing service denials are still present under the test
+   Chrome main process ID:
 
    ```sh
    /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'process == "launchd" AND eventMessage CONTAINS "denied lookup"'
@@ -190,32 +219,49 @@ tests in these commands.
    You should see `com.apple.CoreAuthentication.agent`,
    `com.apple.CoreAuthentication.agent.libxpc`, `com.apple.SecurityServer`,
    `com.apple.securityd.xpc` and `com.apple.trustd.agent` each denied with
-   `requestor = Google Chrome` at the test Chrome process ID. If any of
+   `requestor = Google Chrome` at the test Chrome main process ID. If any of
    these five categories is missing or has a different requestor, stop.
 
-5. Verify `/usr/bin/profiles` is still not executable by the test Chrome:
+6. Verify `/usr/bin/profiles` is still not executable by the test Chrome main
+   process:
 
    ```sh
    /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'eventMessage CONTAINS "deny" AND eventMessage CONTAINS "/usr/bin/profiles"'
    ```
 
-   You should see `Sandbox: Google Chrome(<test Chrome PID>) deny(1)
+   You should see `Sandbox: Google Chrome(<test Chrome main PID>) deny(1)
    process-exec* /usr/bin/profiles`. If it is missing, stop.
 
-6. Verify `/private/tmp` is still not readable by the test Chrome:
+7. Verify `/private/tmp` is still not readable by the test Chrome main
+   process:
 
    ```sh
    /usr/bin/log show --style compact --info --debug --start '2027-01-02 13:30:25' --end '2027-01-02 13:30:34' --predicate 'eventMessage CONTAINS "deny" AND eventMessage CONTAINS "file-read-data" AND eventMessage CONTAINS "/private/tmp"'
    ```
 
-   You should see at least one `Sandbox: Google Chrome(<test Chrome PID>)
-   deny(1) file-read-data /private/tmp`. If it is missing, stop.
+   You should see at least one `Sandbox: Google Chrome(<test Chrome main
+   PID>) deny(1) file-read-data /private/tmp`. If it is missing, stop.
 
-Count denial records per blocked name. A denial count many tens of times higher
-than the earlier connection count indicates repeated retries; stop and inspect.
-The first launch runs `scenarios::pages::connections_detail_settings_layout`,
-which previously took 4.22 seconds; if it takes more than 10 seconds, report
-before continuing.
+Known expected query: test Chrome (main process and child processes) may query
+camera and microphone authorization status (about two queries each near launch
+or exit). This is only a status query: no request, no prompt, and no device
+opened. The system may record the query under the program that started the
+test, such as Orca. If a request, prompt, or opened device appears, stop.
+
+Count failure records per blocked name. A count above 50 for one name
+indicates repeated retries; stop and inspect (page-heavy runs can have dozens
+of Spotlight and SetStoreUpdateService attempts; keep below 50). Use the group
+time thresholds below; if the measured `finished in` time exceeds the
+threshold, report before continuing:
+
+| Group | Earlier time | Report if above |
+|---|---|---|
+| `connections_detail_settings_layout` | 4.22 seconds | 10 seconds |
+| `connections_list_and_filters` | 5.3-6.9 seconds | 10 seconds |
+| `connections_disconnect` | 6.2-7.9 seconds | 12 seconds |
+| `proxy_layout_search_mobile_and_options` | 3.9-8.1 seconds | 12 seconds |
+| `proxy_speed_tests` | 10.2-10.4 seconds | 15 seconds |
+| `proxy_switch_and_disconnect` | 15.4-16.0 seconds | 20 seconds |
 
 For the two possibly already-running system processes, record their process
 IDs and start times before launch, do not end or stop them, and compare after
