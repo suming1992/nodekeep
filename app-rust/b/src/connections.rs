@@ -1,5 +1,5 @@
 use crate::wire::{ConnectionEvents, ConnectionRow as Row};
-use std::{collections::{BTreeMap, VecDeque}, rc::Rc};
+use std::{collections::{BTreeMap, HashMap, VecDeque}, rc::Rc};
 
 #[derive(Clone, Default)]
 pub struct Snapshot {
@@ -20,6 +20,18 @@ impl Connections {
     pub fn paused(&self) -> bool { self.frozen.is_some() }
     pub fn live_matching_group(&self, group: &str) -> Vec<String> { self.live.matching_group(group) }
     pub fn live_start(&self, id: &str) -> Option<i64> { self.live.active.get(id).map(|r| r.created_at) }
+    pub fn live_speeds(&self) -> HashMap<String,(i64,i64)> {
+        let mut result=HashMap::new();
+        for r in self.live.active.values(){
+            let list=if r.chain_list.is_empty(){std::slice::from_ref(&r.outbound)}else{&r.chain_list};
+            for (i,n) in list.iter().enumerate(){
+                if list[..i].contains(n){continue}
+                let pair=result.entry(n.clone()).or_insert((0i64,0i64));
+                pair.0=pair.0.saturating_add(r.speed(true,false));pair.1=pair.1.saturating_add(r.speed(false,false));
+            }
+        }
+        result
+    }
     pub fn toggle(&mut self) {
         if self.frozen.take().is_none() { self.frozen = Some(self.live.clone()); }
     }
@@ -216,6 +228,75 @@ mod tests {
         assert_eq!(c.live.closed[0].id,"10");
         send(&mut c,vec![add("10")]);
         assert_eq!(c.live.closed.len(),499);
+    }
+    fn traffic(id:&str,up:i64,down:i64)->Event {
+        Event{id:id.into(),kind:1,uplink_delta:up,downlink_delta:down,..Event::default()}
+    }
+    #[test]
+    fn live_speeds_follow_traffic_while_paused() {
+        let mut c=Connections::default();
+        let mut fallback=row("c",&[],3);
+        fallback.connection.as_mut().unwrap().outbound="Auto".into();
+        send(&mut c,vec![row("a",&["Proxy","Node-A"],1),row("b",&["Proxy","Node-B","Proxy","Node-A"],2),fallback,row("d",&["Auto","Node-A"],4)]);
+        send(&mut c,vec![traffic("a",11,101),traffic("b",23,202),traffic("c",37,303),traffic("d",41,404)]);
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(303,34)));
+        assert_eq!(c.live_speeds().get("Node-A"),Some(&(707,75)));
+        assert_eq!(c.live_speeds().get("Node-B"),Some(&(202,23)));
+        assert_eq!(c.live_speeds().get("Auto"),Some(&(707,78)));
+        c.toggle();
+        let mut added=row("e",&["Proxy","Node-C"],5);
+        added.connection.as_mut().unwrap().uplink=7;
+        added.connection.as_mut().unwrap().downlink=70;
+        send(&mut c,vec![traffic("a",50,500),traffic("b",60,600),added]);
+        send(&mut c,vec![close("d")]);
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(1170,117)));
+        assert_eq!(c.live_speeds().get("Node-A"),Some(&(1100,110)));
+        assert_eq!(c.live_speeds().get("Node-B"),Some(&(600,60)));
+        assert_eq!(c.live_speeds().get("Node-C"),Some(&(70,7)));
+        assert_eq!(c.live_speeds().get("Auto"),Some(&(303,37)));
+        assert_eq!(c.published().active.len(),4);
+        assert!(c.published().active.contains_key("d"));
+        assert!(!c.published().active.contains_key("e"));
+        assert_eq!(c.published().active["a"].speed(true,false),101);
+        assert_eq!(c.published().active["a"].speed(false,false),11);
+        assert_eq!(c.published().active["b"].speed(true,false),202);
+        assert_eq!(c.published().active["c"].speed(false,false),37);
+        c.toggle();
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(1170,117)));
+        assert_eq!(c.live_speeds().get("Auto"),Some(&(303,37)));
+        assert!(c.published().active.contains_key("e"));
+        assert!(!c.published().active.contains_key("d"));
+    }
+    #[test]
+    fn live_speeds_clear_on_paused_reset_and_clamp() {
+        let mut c=Connections::default();
+        send(&mut c,vec![row("a",&["Proxy","Node-A"],1)]);
+        send(&mut c,vec![traffic("a",13,31)]);
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(31,13)));
+        c.toggle();
+        c.disconnected();
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(0,0)));
+        assert_eq!(c.published().active["a"].speed(true,false),31);
+        assert_eq!(c.published().active["a"].speed(false,false),13);
+        let mut fresh=row("fresh",&["Proxy","Node-B"],10);
+        fresh.connection.as_mut().unwrap().uplink=29;
+        fresh.connection.as_mut().unwrap().downlink=47;
+        c.apply(ConnectionEvents{events:vec![fresh],reset:true},false);
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(47,29)));
+        assert_eq!(c.live_speeds().get("Node-B"),Some(&(47,29)));
+        assert_eq!(c.live_speeds().get("Node-A"),None);
+        assert!(c.published().active.contains_key("a"));
+        assert!(!c.published().active.contains_key("fresh"));
+        send(&mut c,vec![traffic("fresh",-5,-9)]);
+        assert_eq!(c.live_speeds().get("Proxy"),Some(&(0,0)));
+        send(&mut c,vec![close("fresh")]);
+        assert_eq!(c.live_speeds().get("Proxy"),None);
+        assert!(c.live_speeds().is_empty());
+        assert_eq!(c.published().active["a"].speed(true,false),31);
+        assert_eq!(c.published().active["a"].speed(false,false),13);
+        c.toggle();
+        assert!(c.live_speeds().is_empty());
+        assert!(c.published().active.is_empty());
     }
 }
 

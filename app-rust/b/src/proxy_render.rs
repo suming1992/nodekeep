@@ -2,17 +2,8 @@ use super::*;
 use std::fmt::Write;
 use crate::proxies::State;
 fn speeds(session:&Session)->Map<(i64,i64)>{
-    let mut result=Map::new();
-    if session.phase!=Phase::Online{return result}
-    for r in session.data.connections.published().active.values(){
-        let list=if r.chain_list.is_empty(){std::slice::from_ref(&r.outbound)}else{&r.chain_list};
-        for (i,n) in list.iter().enumerate(){
-            if list[..i].contains(n){continue}
-            let pair=result.entry(n.clone()).or_insert((0i64,0i64));
-            pair.0=pair.0.saturating_add(r.speed(true,false));pair.1=pair.1.saturating_add(r.speed(false,false));
-        }
-    }
-    result
+    if session.phase!=Phase::Online{return Map::new()}
+    session.data.connections.live_speeds()
 }
 struct Render<'a>{
     cfg:&'a Options,p:&'a State,lang:Language,speed:Map<(i64,i64)>,query:&'a str,
