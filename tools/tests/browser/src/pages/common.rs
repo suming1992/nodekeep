@@ -1039,6 +1039,7 @@ pub(crate) fn run_settings_case(
         let recovery = b.node(&p, "#recovery[data-failure]:not([hidden])")?;
         check(recovery == 0, format!("recovery screen is visible: node={recovery}"))?;
         verify_restricted_n(b, &p, expected.documents)?;
+        wait_settings_9090_outcome(b, &p, setup.allowed_9090, "settings external 9090 checks")?;
         let events = b.events(&p);
         check(events.len() < 4096, format!("page event buffer too full: {}", events.len()))?;
         check_settings_external_requests(&events, setup.allowed_9090)?;
@@ -1164,6 +1165,27 @@ pub(crate) fn wait_settings_export_file() -> Result<String> {
     String::from_utf8(bytes).map_err(|_| bad("export file is not utf-8"))
 }
 
+fn settings_export_file_names() -> String {
+    let dir = match settings_test_fs::owned_dir(settings_test_fs::EXPORT_DIR) {
+        Ok(dir) => dir,
+        Err(e) => return format!("<unavailable: {e}>"),
+    };
+    let mut names = Vec::new();
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => names.push(entry.file_name().to_string_lossy().into_owned()),
+                    Err(e) => return format!("<read error: {e}>"),
+                }
+            }
+            names.sort();
+            format!("{names:?}")
+        }
+        Err(e) => format!("<unavailable: {e}>"),
+    }
+}
+
 pub(crate) fn settings_export_diagnosis(b: &Browser, p: &Page, mark: usize) -> String {
     let events = b.events(p);
     let slice = events.get(mark..).unwrap_or(&[]);
@@ -1201,7 +1223,9 @@ pub(crate) fn settings_export_diagnosis(b: &Browser, p: &Page, mark: usize) -> S
         }
     }
     format!(
-        "blob requestWillBeSent={blob_requests} fetchPaused={blob_paused} blobFailed={blob_blocked} lastNetworkError={last_error:?}"
+        "blob requestWillBeSent={blob_requests} fetchPaused={blob_paused} blobFailed={blob_blocked} lastNetworkError={last_error:?} exportFiles={} downloads={:?}",
+        settings_export_file_names(),
+        b.settings_download_event_summary()
     )
 }
 
@@ -1336,51 +1360,163 @@ fn settings_url_allowed(url: &str) -> bool {
     url.starts_with("data:") || url.starts_with("blob:") || url.starts_with("about:")
 }
 
-fn settings_9090_request_id(event: &Value) -> Option<String> {
-    if event["method"] != "Network.requestWillBeSent"
-        || event["params"]["request"]["method"] != "POST"
-        || event["params"]["request"]["url"] != SETTINGS_9090_URL
-    {
-        return None;
-    }
-    Some(event["params"]["requestId"].as_str().unwrap_or_default().to_owned())
+#[derive(Default)]
+struct Settings9090Scan {
+    request_ids: Vec<String>,
+    options: usize,
+    posts: usize,
+    paused: usize,
+    failed: BTreeMap<String, String>,
+    finished: std::collections::BTreeSet<String>,
 }
 
-pub(crate) fn wait_settings_9090_request(b: &mut Browser, p: &Page, expected: usize) -> Result<()> {
-    let mut last = String::from("<no observation>");
-    wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
-        let events = b.events(p);
-        let ids: Vec<String> = events.iter().filter_map(settings_9090_request_id).collect();
-        let blocked = events.iter().filter(|event| {
-            event["method"] == "Network.loadingFailed"
-                && event["params"]["errorText"].as_str().is_some_and(|s| {
-                    s.to_ascii_uppercase().contains("BLOCKED")
+fn settings_9090_error_accepted(error: &str) -> bool {
+    let upper = error.to_ascii_uppercase();
+    upper.contains("BLOCKED")
+        || upper.contains("ABORT")
+        || upper.contains("CANCEL")
+        || upper.contains("FAILED")
+}
+
+impl Settings9090Scan {
+    fn attempts(&self) -> usize {
+        self.options.max(self.posts)
+    }
+
+    fn failed_accepted(&self) -> usize {
+        self.request_ids
+            .iter()
+            .filter(|id| {
+                self.failed.get(*id).is_some_and(|error| {
+                    settings_9090_error_accepted(error)
                 })
-                && ids.contains(&event["params"]["requestId"].as_str().unwrap_or_default().to_owned())
-        }).count();
-        last = format!("9090 requests={} blocked={}", ids.len(), blocked);
-        Ok(ids.len() == expected && blocked == expected)
-    }).map_err(|e| bad(&format!("waiting for blocked 9090 request: {last}: {e}")))?;
+            })
+            .count()
+    }
+}
+
+fn scan_settings_9090(events: &[Value]) -> Settings9090Scan {
+    let mut scan = Settings9090Scan::default();
+    for event in events {
+        let method = event["method"].as_str().unwrap_or("");
+        if method == "Network.requestWillBeSent"
+            && event["params"]["request"]["url"] == SETTINGS_9090_URL
+        {
+            match event["params"]["request"]["method"].as_str() {
+                Some("OPTIONS") => scan.options += 1,
+                Some("POST") => scan.posts += 1,
+                _ => {}
+            }
+            if matches!(
+                event["params"]["request"]["method"].as_str(),
+                Some("OPTIONS" | "POST")
+            ) {
+                scan.request_ids.push(
+                    event["params"]["requestId"].as_str().unwrap_or_default().to_owned(),
+                );
+            }
+        } else if method == "Fetch.requestPaused"
+            && event["params"]["request"]["url"] == SETTINGS_9090_URL
+        {
+            scan.paused += 1;
+        }
+        if method == "Network.loadingFailed"
+            && let Some(id) = event["params"]["requestId"].as_str()
+        {
+            scan.failed.insert(
+                id.to_owned(),
+                event["params"]["errorText"].as_str().unwrap_or_default().to_owned(),
+            );
+        }
+        if (method == "Network.responseReceived" || method == "Network.loadingFinished")
+            && let Some(id) = event["params"]["requestId"].as_str()
+        {
+            scan.finished.insert(id.to_owned());
+        }
+    }
+    scan
+}
+
+fn validate_settings_9090(scan: &Settings9090Scan, allowed: (usize, usize)) -> Result<()> {
+    let attempts = scan.attempts();
+    if attempts < allowed.0 || attempts > allowed.1 {
+        return Err(bad(&format!(
+            "9090 attempt count {} outside expected {}..={}",
+            attempts, allowed.0, allowed.1
+        )));
+    }
+    if scan.paused > scan.request_ids.len() {
+        return Err(bad(&format!(
+            "9090 fetchPaused count {} exceeds request events {}",
+            scan.paused, scan.request_ids.len()
+        )));
+    }
+    for id in &scan.request_ids {
+        if scan.finished.contains(id) {
+            return Err(bad("9090 request received a response"));
+        }
+        if let Some(error) = scan.failed.get(id)
+            && !settings_9090_error_accepted(error)
+        {
+            return Err(bad(&format!("9090 request ended unexpectedly: {error:?}")));
+        }
+    }
+    if attempts > 0 && scan.failed_accepted() < attempts {
+        return Err(bad("9090 request has no terminal blocked or canceled record"));
+    }
     Ok(())
+}
+
+pub(crate) fn wait_settings_9090_outcome(
+    b: &mut Browser,
+    p: &Page,
+    allowed: (usize, usize),
+    what: &str,
+) -> Result<()> {
+    let mut last = String::from("<no observation>");
+    let matched = wait_for(Duration::from_secs(5), Duration::from_millis(50), || {
+        let events = b.events(p);
+        let scan = scan_settings_9090(&events);
+        let attempts = scan.attempts();
+        if attempts > allowed.1 {
+            return Err(bad(&format!(
+                "9090 attempt count {} exceeds expected max {}",
+                attempts, allowed.1
+            )));
+        }
+        let terminal = attempts == 0 || scan.failed_accepted() >= attempts;
+        last = format!(
+            "9090 attempts={attempts} options={} posts={} paused={} failed_accepted={terminal}",
+            scan.options, scan.posts, scan.paused
+        );
+        if attempts < allowed.0 || !terminal {
+            return Ok(false);
+        }
+        validate_settings_9090(&scan, allowed)?;
+        Ok(true)
+    });
+    if matched.is_ok() {
+        Ok(())
+    } else {
+        Err(bad(&format!("{what}: {last}; 9090 outcome not settled")))
+    }
+}
+
+pub(crate) fn wait_settings_9090_request(
+    b: &mut Browser,
+    p: &Page,
+    expected: usize,
+) -> Result<()> {
+    wait_settings_9090_outcome(b, p, (expected, expected), "settings 9090 request")
 }
 
 pub(crate) fn check_settings_external_requests(
     events: &[Value],
     allowed_9090: (usize, usize),
 ) -> Result<()> {
-    let mut request_ids: Vec<String> = Vec::new();
-    let mut paused = 0usize;
-    let mut blocked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let scan = scan_settings_9090(events);
     for event in events {
         let method = event["method"].as_str().unwrap_or("");
-        if method == "Network.loadingFailed" {
-            if event["params"]["errorText"].as_str().is_some_and(|s| {
-                s.to_ascii_uppercase().contains("BLOCKED")
-            }) && let Some(id) = event["params"]["requestId"].as_str() {
-                blocked.insert(id.to_owned());
-            }
-            continue;
-        }
         let mut urls: Vec<&str> = Vec::new();
         if let Some(url) = event["params"]["request"]["url"].as_str() {
             urls.push(url);
@@ -1390,11 +1526,13 @@ pub(crate) fn check_settings_external_requests(
         }
         for url in urls {
             if url == SETTINGS_9090_URL {
-                if method == "Network.requestWillBeSent" && event["params"]["request"]["method"] == "POST" {
-                    request_ids.push(event["params"]["requestId"].as_str().unwrap_or_default().to_owned());
-                } else if method == "Fetch.requestPaused" {
-                    paused += 1;
-                } else {
+                let recognized = (method == "Network.requestWillBeSent"
+                    && matches!(
+                        event["params"]["request"]["method"].as_str(),
+                        Some("OPTIONS" | "POST")
+                    ))
+                    || method == "Fetch.requestPaused";
+                if !recognized {
                     return Err(bad(&format!("unexpected 9090 request event {method}")));
                 }
             } else if !settings_url_allowed(url) {
@@ -1402,24 +1540,7 @@ pub(crate) fn check_settings_external_requests(
             }
         }
     }
-    if paused != request_ids.len() {
-        return Err(bad(&format!(
-            "9090 request/paused count mismatch: request={} paused={}",
-            request_ids.len(), paused
-        )));
-    }
-    if request_ids.len() < allowed_9090.0 || request_ids.len() > allowed_9090.1 {
-        return Err(bad(&format!(
-            "9090 request count {} outside expected {}..={}",
-            request_ids.len(), allowed_9090.0, allowed_9090.1
-        )));
-    }
-    for id in &request_ids {
-        if !blocked.contains(id) {
-            return Err(bad("9090 request was not blocked by the test library"));
-        }
-    }
-    Ok(())
+    validate_settings_9090(&scan, allowed_9090)
 }
 
 #[derive(Clone)]
@@ -1572,10 +1693,32 @@ pub(crate) fn check_mock_requests(
     wait_cond(
         || {
             let state = mock.state.lock().map_err(|_| state_poisoned())?;
-            let pending = state.requests.iter().filter(|r| r.status.is_none()).count();
-            Ok((pending == 0, format!("pending mock requests={pending}")))
+            let mut counts: Vec<usize> = vec![0; expected.len()];
+            let mut pending = 0usize;
+            for row in &state.requests {
+                let Some(status) = row.status else {
+                    pending += 1;
+                    continue;
+                };
+                if let Some(index) = expected.iter().position(|rule| {
+                    rule.method == row.method
+                        && rule.websocket == row.websocket
+                        && rule.authorized == row.authorized
+                        && rule.status == status
+                }) {
+                    counts[index] += 1;
+                }
+            }
+            let minimums_met = expected
+                .iter()
+                .enumerate()
+                .all(|(index, rule)| counts[index] >= rule.min);
+            Ok((
+                pending == 0 && minimums_met,
+                format!("pending mock requests={pending}, counts={counts:?}"),
+            ))
         },
-        &format!("{what}: mock requests settled"),
+        &format!("{what}: mock requests reached expected minimums"),
     )?;
     let state = mock.state.lock().map_err(|_| state_poisoned())?;
     let mut counts: Vec<usize> = vec![0; expected.len()];

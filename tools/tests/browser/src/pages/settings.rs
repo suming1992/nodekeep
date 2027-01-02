@@ -202,7 +202,7 @@ fn settings_backends() -> Result<()> {
         }
     };
 
-    run("backend_add_immediate_submit_and_reload", SettingsSetup {
+    run("backend_add_save_after_auto_check_and_reload", SettingsSetup {
         route: SETTINGS_ROUTE,
         extra_settings: &[],
         second: Some(SettingsSecond {
@@ -345,6 +345,7 @@ fn settings_backends() -> Result<()> {
         wait_present(b, p, "#token[data-invalid]")?;
         let prefs = stored_prefs(b, p, origin)?;
         check(prefs.backends.len() == 1, format!("B2 saved backend after wrong password: {}", prefs.backends.len()))?;
+        b.fill(p, "#be-label", "Second")?;
         b.fill(p, "#token", SYNTHETIC_SECRET)?;
         settings_click(b, p, "#be-save", &["#be-manager"], false)?;
         wait_absent(b, p, "#be-manager[open]")?;
@@ -580,11 +581,7 @@ fn settings_backends() -> Result<()> {
         primary_rows.extend(streams(1));
         check_mock_requests(primary, &primary_rows, "B4 primary")?;
         check_mock_requests(_second, &[], "B4 second")?;
-        audit(b, p, mark, primary, Some(_second), &[OtherRule {
-            url: "http://127.0.0.1:9090/daemon.StartedService/GetVersion".into(),
-            min: 1,
-            max: 1,
-        }], "B4")?;
+        audit(b, p, mark, primary, Some(_second), &[rule_9090()], "B4")?;
         Ok(Expected {
             methods: SETTINGS_METHODS,
             documents: 2,

@@ -1179,9 +1179,52 @@ impl Browser {
         self.send(
             None,
             "Browser.setDownloadBehavior",
-            json!({ "behavior": "allow", "downloadPath": path, "eventsEnabled": false }),
+            json!({ "behavior": "allow", "downloadPath": path, "eventsEnabled": true }),
         )?;
         Ok(())
+    }
+
+    pub(crate) fn settings_download_event_summary(&self) -> Vec<String> {
+        let Ok(feed) = self.feed.lock() else {
+            return vec!["feed-lock-poisoned".into()];
+        };
+        let mut out = Vec::new();
+        for event in feed.events.iter() {
+            let method = event["method"].as_str().unwrap_or("");
+            if !matches!(
+                method,
+                "Browser.downloadWillBegin"
+                    | "Browser.downloadProgress"
+                    | "Page.downloadWillBegin"
+                    | "Page.downloadProgress"
+            ) {
+                continue;
+            }
+            let params = &event["params"];
+            let mut fields: Vec<String> = Vec::new();
+            for (key, label) in [
+                ("guid", "guid"),
+                ("suggestedFilename", "file"),
+                ("state", "state"),
+                ("receivedBytes", "received"),
+                ("totalBytes", "total"),
+            ] {
+                let Some(value) = params.get(key) else { continue };
+                if let Some(text) = value.as_str() {
+                    fields.push(format!("{label}={text}"));
+                } else if let Some(number) = value.as_i64() {
+                    fields.push(format!("{label}={number}"));
+                } else if let Some(number) = value.as_u64() {
+                    fields.push(format!("{label}={number}"));
+                }
+            }
+            if fields.is_empty() {
+                out.push(method.to_owned());
+            } else {
+                out.push(format!("{method}({})", fields.join(",")));
+            }
+        }
+        out
     }
 
     pub(crate) fn clear_settings_download_dir(&mut self) -> Result<()> {
