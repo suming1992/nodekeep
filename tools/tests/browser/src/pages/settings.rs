@@ -652,7 +652,9 @@ fn settings_export_import() -> Result<()> {
         wait_present(b, p, "#shared-confirm[open]")?;
         settings_click(b, p, "#shared-confirm [data-confirm]", &["#st-config", "#shared-confirm"], false)?;
         wait_absent(b, p, "#shared-confirm[open]")?;
-        let text = wait_settings_export_file()?;
+        let text = wait_settings_export_file().map_err(|e| {
+            bad(&format!("{e}; export events: {}", settings_export_diagnosis(b, p, mark)))
+        })?;
         let data: Value = serde_json::from_str(&text)?;
         let obj = data.as_object().ok_or_else(|| bad("exported settings is not a JSON object"))?;
         check(!obj.is_empty(), "exported settings object is empty")?;
@@ -708,7 +710,9 @@ fn settings_export_import() -> Result<()> {
         wait_present(b, p, "#shared-confirm[open]")?;
         settings_click(b, p, "#shared-confirm [data-confirm]", &["#st-config", "#shared-confirm"], false)?;
         wait_absent(b, p, "#shared-confirm[open]")?;
-        let _exported = wait_settings_export_file()?;
+        let _exported = wait_settings_export_file().map_err(|e| {
+            bad(&format!("{e}; export events: {}", settings_export_diagnosis(b, p, mark)))
+        })?;
         b.clear_settings_download_dir()?;
         copy_export_to_fixture("roundtrip.json")?;
         clear_settings_export_file()?;

@@ -1164,6 +1164,42 @@ pub(crate) fn wait_settings_export_file() -> Result<String> {
     String::from_utf8(bytes).map_err(|_| bad("export file is not utf-8"))
 }
 
+pub(crate) fn settings_export_diagnosis(b: &Browser, p: &Page, mark: usize) -> String {
+    let events = b.events(p);
+    let slice = events.get(mark..).unwrap_or(&[]);
+    let mut blob_requests = 0usize;
+    let mut blob_paused = 0usize;
+    let mut blob_blocked = 0usize;
+    let mut last_error = String::new();
+    for event in slice {
+        let method = event["method"].as_str().unwrap_or("");
+        let mut urls: Vec<&str> = Vec::new();
+        if let Some(url) = event["params"]["request"]["url"].as_str() {
+            urls.push(url);
+        }
+        if let Some(url) = event["params"]["url"].as_str() {
+            urls.push(url);
+        }
+        if urls.iter().any(|url| url.starts_with("blob:")) {
+            if method == "Network.requestWillBeSent" {
+                blob_requests += 1;
+            } else if method == "Fetch.requestPaused" {
+                blob_paused += 1;
+            } else if method == "Network.loadingFailed" {
+                blob_blocked += 1;
+            }
+        }
+        if method == "Network.loadingFailed" {
+            if let Some(error) = event["params"]["errorText"].as_str() {
+                last_error = error.to_owned();
+            }
+        }
+    }
+    format!(
+        "blob requestWillBeSent={blob_requests} fetchPaused={blob_paused} blobFailed={blob_blocked} lastNetworkError={last_error:?}"
+    )
+}
+
 pub(crate) fn write_settings_fixture(name: &str, text: &str) -> Result<()> {
     settings_test_fs::write_file(settings_test_fs::FIXTURES_DIR, name, text.as_bytes())?;
     Ok(())
