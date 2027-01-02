@@ -371,7 +371,7 @@ cargo +1.101.0 test --offline --locked --manifest-path tools/tests/browser/Cargo
 |---|---:|---|
 | scenarios::pages::proxy::proxy_switch_and_disconnect | 1 | Switch success with in-flight state, switch failure/retry, unconfirmed switch timeout/retry, automatic disconnect of only matching connections, pushed group and node updates |
 | scenarios::pages::proxy::proxy_speed_tests | 1 | Single node and group speed tests, all speed tests with disabled spinner state, success/failure notices and final delays |
-| scenarios::pages::proxy::proxy_layout_search_mobile_and_options | 1 | Expand/collapse persistence across reload, group/node search and clear, mobile panel selection and Escape, latency sorting and reorder, hide-unavailable toggle, paused connection-page automatic disconnect |
+| scenarios::pages::proxy::proxy_layout_search_mobile_and_options | 1 | Expand/collapse persistence across reload, group/node search and clear, mobile panel selection and Escape, latency sorting and reorder, hide-unavailable toggle, paused connection-page automatic disconnect, paused proxy group rates following live traffic |
 
 Covered daily proxy operations: node switch request group/outbound and selected
 state; switch failure and backend-unconfirmed notices, unchanged selection,
@@ -390,13 +390,25 @@ closing a third while paused, then switching `Proxy` to `Node-B` disconnects
 only the live matching connections (including the new matching one), does not
 disconnect the new nonmatching connection or the already closed one, never
 sends close-all, and returning to the connections page still shows `Resume` and
-the frozen three-row snapshot. The unit tests cover only the new live-list and
-live-start helper methods; they cannot catch the auto-disconnect call sites
-reverting to the frozen list. Only manually running this proxy layout browser
-test catches that call-site regression; the GitHub automatic checks
-(`browser-data`) do not run it and cannot catch it. The Proxy tab inside
-connection details switches nodes through the same code path and is fixed by
-the same change, but has no separate browser scenario here. The selector-text
+the frozen three-row snapshot. The same layout test also covers paused proxy
+group rates: with the connections page paused, a traffic update and a new
+connection arrive, the frozen list stays at one row while the sidebar live
+count changes from one to two, opening the proxy page shows exact live upload
+and download rates (`3.2 kB/s` and `9 kB/s`), and a further update while the
+proxy page is open changes them to distinct exact rates (`6.1 kB/s` and
+`17.6 kB/s`); returning to the connections page still shows `Resume` and the
+frozen one-row list. The panel unit tests cover the new live-list, live-start
+and live-speeds helper methods, including live-speed aggregation rules and
+paused updates; they cannot catch the auto-disconnect call sites or the
+`proxy_render` call site reverting to the frozen list. Only manually running
+this proxy layout browser test catches those call-site regressions; the GitHub
+automatic checks (unit tests and `browser-data`) do not run it and cannot catch
+it. A break experiment with the pre-fix package cannot prove the further
+update while the proxy page is already open, because that package stops at the
+earlier wait for the first live upload rate. The Proxy tab inside connection
+details shares the same node-switch and rate-display code and is fixed by the
+same changes, including live group rates while paused, but has no separate
+browser scenario here. The selector-text
 assertions use fixed English, concurrent URLTest requests are checked as exact
 multisets, and scenarios hold SelectOutbound/URLTest responses until the test
 releases them (the mock hold is off by default).

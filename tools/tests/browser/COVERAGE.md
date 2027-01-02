@@ -151,11 +151,23 @@ with the connections page paused, two new connections arrive (one matching
 disconnects only the live matching connections (including the new matching
 one), skips the new nonmatching connection and the already closed one, never
 sends close-all, and returning to the connections page still shows `Resume` and
-the frozen three-row snapshot. The panel unit tests cover only the new
-live-list and live-start helper methods; they cannot catch the auto-disconnect
-call sites reverting to the frozen list. That call-site regression is caught
-only by manually running this proxy layout browser test; the GitHub automatic
-checks (`browser-data`) do not run it and cannot catch it. All three proxy
+the frozen three-row snapshot. The same layout test covers paused proxy group
+rates following live traffic: with the connections page paused, an update and
+a new connection arrive (sidebar live count 1 to 2) while the frozen list stays
+one row, the proxy page shows exact live rates `3.2 kB/s` and `9 kB/s`, and a
+further update while the proxy page is open changes them to distinct exact
+rates `6.1 kB/s` and `17.6 kB/s`; returning to the connections page still
+shows `Resume` and the frozen one-row list. The panel unit tests cover the new
+live-list, live-start and live-speeds helpers; they cannot catch the
+auto-disconnect call sites or the `proxy_render` call site reverting to the
+frozen list. Those call-site regressions are caught only by manually running
+this proxy layout browser test; the GitHub automatic checks (unit tests and
+`browser-data`) do not run it and cannot catch it. A break experiment with the
+pre-fix package cannot prove the update while the proxy page is already open,
+because it fails at the earlier wait for the first live upload rate. The Proxy
+tab inside connection details shares the same node-switch and rate-display
+code and is fixed by the same changes, including live group rates while
+paused, with no separate browser scenario. All three proxy
 tests start Chrome once each (three launches for a full run) and run on
 restricted loopback HTTP pages with fixed preload, continuous status frames,
 reduced motion and fresh pages/mocks per scenario;

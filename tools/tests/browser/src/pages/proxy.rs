@@ -164,6 +164,17 @@ fn paused_state() -> mock::State {
     state
 }
 
+fn paused_speed_state() -> mock::State {
+    let mut state = proxy_state();
+    state.connections = vec![
+        connection(
+            "pause-speed-a", "speed-a.example.test", "rule-speed-a",
+            "10.0.0.11:46000", "10.0.0.6:443", 1000, 2000, &["Proxy", "Node-A"],
+        ),
+    ];
+    state
+}
+
 fn hide_state() -> mock::State {
     let mut state = proxy_state();
     for item in &mut state.outbounds.items {
@@ -1025,6 +1036,56 @@ fn proxy_layout_search_mobile_and_options() -> Result<()> {
             ],
             true,
         ))
+    }));
+
+    run("paused_proxy_rates_follow_live_traffic", paused_speed_state(), None, NO_EXTRA, Box::new(|b, p, mock, _origin| {
+        let upload = format!("{} .px-speed span[aria-label='Upload speed']", card("Proxy"));
+        let download = format!("{} .px-speed span[aria-label='Download speed']", card("Proxy"));
+        update_connection(mock, "pause-speed-a", 1000, 2000)?;
+        wait_text(b, p, "#ov-v0", "1")?;
+        wait_text(b, p, &upload, "1 kB/s")?;
+        wait_text(b, p, &download, "2 kB/s")?;
+
+        click_clear(b, p, "a[href='#/connections']", None, false)?;
+        wait_selector(b, p, "#cn-list #cn-body")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-speed-a']")?;
+        wait_text(b, p, "[data-op=active] span", "1")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Pause")?;
+        click_clear(b, p, "[data-op=pause]", None, false)?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
+        wait_text(b, p, "[data-op=active] span", "1")?;
+
+        update_connection(mock, "pause-speed-a", 1200, 3400)?;
+        let mut fresh = connection(
+            "pause-speed-new", "speed-new.example.test", "rule-speed-new",
+            "10.0.0.12:47000", "10.0.0.7:443", 2000, 5600, &["Proxy", "Node-A"],
+        );
+        fresh.uplink = 2000;
+        fresh.downlink = 5600;
+        push_connection(mock, fresh)?;
+        wait_text(b, p, "#ov-v0", "2")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-speed-a']")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-speed-new']")?;
+        wait_text(b, p, "[data-op=active] span", "1")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
+
+        click_clear(b, p, "a[href='#/proxies']", None, false)?;
+        wait_selector(b, p, &card("Proxy"))?;
+        wait_text(b, p, &upload, "3.2 kB/s")?;
+        wait_text(b, p, &download, "9 kB/s")?;
+
+        update_connection(mock, "pause-speed-a", 4100, 12000)?;
+        wait_text(b, p, &upload, "6.1 kB/s")?;
+        wait_text(b, p, &download, "17.6 kB/s")?;
+
+        click_clear(b, p, "a[href='#/connections']", None, false)?;
+        wait_selector(b, p, "#cn-list #cn-body")?;
+        wait_text(b, p, "#ov-v0", "2")?;
+        wait_attr(b, p, "[data-op=pause]", "aria-label", "Resume")?;
+        wait_text(b, p, "[data-op=active] span", "1")?;
+        wait_selector(b, p, "#cn-body tr[data-id='pause-speed-a']")?;
+        wait_absent(b, p, "#cn-body tr[data-id='pause-speed-new']")?;
+        Ok(expect_calls(&[], vec![], false))
     }));
 
     let close_result = b.close();
